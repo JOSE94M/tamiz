@@ -22,7 +22,10 @@ use crate::doc::{Block, Doc, Node};
 use crate::error::{Res, TzError};
 use crate::safety::Limits;
 use pdf_extract::content::{Content, Operation};
-use pdf_extract::{ColorSpace, Dictionary, Document, MediaBox, Object, ObjectId, OutputDev, OutputError, Path as PdfPath, PathOp, Stream, Transform};
+use pdf_extract::{
+    ColorSpace, Dictionary, Document, MediaBox, Object, ObjectId, OutputDev, OutputError,
+    Path as PdfPath, PathOp, Stream, Transform,
+};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -37,6 +40,9 @@ const TEXT_MARK: f32 = 7.0;
 const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 
 pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
+    let mut budget = Inflate::default();
+    // lopdf descomprime al cargar los flujos de objetos y de xref: se miden antes.
+    prescan_load_streams(bytes, &mut budget)?;
     let mut pdf = match Document::load_mem(bytes) {
         Ok(d) => d,
         Err(e) => {
@@ -50,6 +56,24 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     // quita /Encrypt del trailer. Si sigue cifrado, hace falta contraseña.
     if pdf.is_encrypted() {
         return Err(TzError::encrypted());
+    }
+
+    // Todo flujo que lopdf o pdf-extract puedan descomprimir (contenido,
+    // formularios, fuentes, CMaps) se mide con tope antes de usarlo.
+    for obj in pdf.objects.values() {
+        if let Object::Stream(st) = obj {
+            let image = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
+                == Some(b"Image".as_slice());
+            if !image
+                && st
+                    .filters()
+                    .ok()
+                    .and_then(|f| f.first().map(|f| f == b"FlateDecode"))
+                    .unwrap_or(false)
+            {
+                budget.measure(&st.content)?;
+            }
+        }
     }
 
     let pages: Vec<(u32, ObjectId)> = pdf.get_pages().into_iter().collect();
@@ -69,9 +93,16 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
         col.start(crop);
         // pdf-extract entra en pánico con fuentes raras: se pierde el resto de
         // esa página, no el documento.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pdf_extract::output_doc_page(&pdf, &mut col, num)));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pdf_extract::output_doc_page(&pdf, &mut col, num)
+        }));
         let (lines, visible) = col.finish();
-        data.push(PageData { lines, crop, has_image, visible_chars: visible });
+        data.push(PageData {
+            lines,
+            crop,
+            has_image,
+            visible_chars: visible,
+        });
     }
 
     let mut doc = Doc::new("pdf", "application/pdf");
@@ -80,6 +111,84 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     doc.needs_ocr = data.iter().any(|p| p.has_image && p.visible_chars < 20);
     build(&mut doc, data);
     Ok(doc)
+}
+
+/// Topes de descompresión (bombas Flate): por flujo y por documento.
+const MAX_STREAM_BYTES: u64 = 64 << 20;
+const MAX_DOC_INFLATE: u64 = 256 << 20;
+
+#[derive(Default)]
+struct Inflate {
+    total: u64,
+}
+
+impl Inflate {
+    /// Cuenta los bytes que daría descomprimir `data` (zlib), sin guardarlos.
+    /// Un flujo corrupto no cuenta: quien lo use después fallará igual.
+    fn measure(&mut self, data: &[u8]) -> Res<()> {
+        use std::io::Read;
+        let mut dec = flate2::read::ZlibDecoder::new(data).take(MAX_STREAM_BYTES + 1);
+        let mut buf = vec![0u8; 64 << 10];
+        let mut n = 0u64;
+        loop {
+            match dec.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(k) => n += k as u64,
+            }
+        }
+        if n > MAX_STREAM_BYTES {
+            return Err(TzError::limit(format!(
+                "pdf stream inflates beyond {} MiB",
+                MAX_STREAM_BYTES >> 20
+            )));
+        }
+        self.total += n;
+        if self.total > MAX_DOC_INFLATE {
+            return Err(TzError::limit(format!(
+                "pdf streams inflate beyond {} MiB in total",
+                MAX_DOC_INFLATE >> 20
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Mide en los bytes crudos los flujos /ObjStm y /XRef comprimidos con Flate,
+/// que lopdf descomprime durante la carga (antes de que podamos intervenir).
+fn prescan_load_streams(bytes: &[u8], budget: &mut Inflate) -> Res<()> {
+    let mut i = 0;
+    while let Some(off) = find(&bytes[i..], b"stream") {
+        let at = i + off;
+        i = at + 6;
+        if at >= 3 && &bytes[at - 3..at] == b"end" {
+            continue;
+        }
+        let data = match bytes.get(i..) {
+            Some([b'\r', b'\n', ..]) => i + 2,
+            Some([b'\n', ..]) | Some([b'\r', ..]) => i + 1,
+            _ => continue,
+        };
+        let from = at.saturating_sub(4096);
+        let head = &bytes[from..at];
+        let dict = match rfind(head, b"obj") {
+            Some(p) => &head[p..],
+            None => head,
+        };
+        if (find(dict, b"/ObjStm").is_some() || find(dict, b"/XRef").is_some())
+            && find(dict, b"/FlateDecode").is_some()
+        {
+            budget.measure(&bytes[data..])?;
+        }
+    }
+    Ok(())
+}
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).position(|w| w == n)
+}
+
+fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).rposition(|w| w == n)
 }
 
 fn has_encrypt_marker(bytes: &[u8]) -> bool {
@@ -131,13 +240,25 @@ fn rect_of(doc: &Document, o: Option<&Object>) -> Option<[f64; 4]> {
     if a.len() != 4 {
         return None;
     }
-    let v: Vec<f64> = a.iter().map(|x| deref(doc, x).and_then(num).map(f64::from)).collect::<Option<_>>()?;
-    let r = [v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])];
+    let v: Vec<f64> = a
+        .iter()
+        .map(|x| deref(doc, x).and_then(num).map(f64::from))
+        .collect::<Option<_>>()?;
+    let r = [
+        v[0].min(v[2]),
+        v[1].min(v[3]),
+        v[0].max(v[2]),
+        v[1].max(v[3]),
+    ];
     (r[2] - r[0] > 1.0 && r[3] - r[1] > 1.0).then_some(r)
 }
 
 fn stream_ops(s: &Stream) -> Option<Vec<Operation>> {
-    let raw = if s.filters().is_ok() { s.decompressed_content().ok()? } else { s.content.clone() };
+    let raw = if s.filters().is_ok() {
+        s.decompressed_content().ok()?
+    } else {
+        s.content.clone()
+    };
     Content::decode(&raw).ok().map(|c| c.operations)
 }
 
@@ -183,7 +304,16 @@ struct Gs {
 
 impl Default for Gs {
     fn default() -> Self {
-        Gs { tr: 0, fill_cs: Cs::Gray, fill: Some([0.0; 3]), stroke_cs: Cs::Gray, stroke: Some([0.0; 3]), fill_a: 1.0, stroke_a: 1.0, font: false }
+        Gs {
+            tr: 0,
+            fill_cs: Cs::Gray,
+            fill: Some([0.0; 3]),
+            stroke_cs: Cs::Gray,
+            stroke: Some([0.0; 3]),
+            fill_a: 1.0,
+            stroke_a: 1.0,
+            font: false,
+        }
     }
 }
 
@@ -194,7 +324,11 @@ fn to_rgb(cs: Cs, v: &[f32]) -> Option<[f32; 3]> {
         (Cs::Rgb, 3) => Some([c(v[0]), c(v[1]), c(v[2])]),
         (Cs::Cmyk, 4) => {
             let k = 1.0 - c(v[3]);
-            Some([(1.0 - c(v[0])) * k, (1.0 - c(v[1])) * k, (1.0 - c(v[2])) * k])
+            Some([
+                (1.0 - c(v[0])) * k,
+                (1.0 - c(v[1])) * k,
+                (1.0 - c(v[2])) * k,
+            ])
         }
         _ => None,
     }
@@ -228,14 +362,28 @@ struct Rewriter<'a> {
 }
 
 fn rewrite_page(doc: &Document, pid: ObjectId, off: &BTreeSet<ObjectId>) -> PageInfo {
-    let mut rw = Rewriter { doc, off, out: Vec::new(), fonts: Vec::new(), font_ids: BTreeMap::new(), forms: BTreeMap::new(), stack: Vec::new(), has_image: false };
+    let mut rw = Rewriter {
+        doc,
+        off,
+        out: Vec::new(),
+        fonts: Vec::new(),
+        font_ids: BTreeMap::new(),
+        forms: BTreeMap::new(),
+        stack: Vec::new(),
+        has_image: false,
+    };
     let page = doc.get_dictionary(pid).ok();
     let media = page.and_then(|p| rect_of(doc, inherited(doc, p, b"MediaBox")));
     let crop = page
         .and_then(|p| rect_of(doc, inherited(doc, p, b"CropBox")))
         .map(|c| match media {
             // El área visible es la intersección de ambos.
-            Some(m) => [c[0].max(m[0]), c[1].max(m[1]), c[2].min(m[2]), c[3].min(m[3])],
+            Some(m) => [
+                c[0].max(m[0]),
+                c[1].max(m[1]),
+                c[2].min(m[2]),
+                c[3].min(m[3]),
+            ],
             None => c,
         })
         .filter(|c| c[2] > c[0] && c[3] > c[1])
@@ -244,15 +392,32 @@ fn rewrite_page(doc: &Document, pid: ObjectId, off: &BTreeSet<ObjectId>) -> Page
     if let Some(p) = page {
         let res = inherited(doc, p, b"Resources").and_then(|o| o.as_dict().ok());
         for sid in doc.get_page_contents(pid) {
-            let Some(ops) = doc.get_object(sid).ok().and_then(|o| o.as_stream().ok()).and_then(stream_ops) else { continue };
+            let Some(ops) = doc
+                .get_object(sid)
+                .ok()
+                .and_then(|o| o.as_stream().ok())
+                .and_then(stream_ops)
+            else {
+                continue;
+            };
             rw.process(&ops, res, Gs::default(), 0, false);
         }
     }
-    PageInfo { ops: rw.out, fonts: rw.fonts, crop, has_media: media.is_some(), has_image: rw.has_image }
+    PageInfo {
+        ops: rw.out,
+        fonts: rw.fonts,
+        crop,
+        has_media: media.is_some(),
+        has_image: rw.has_image,
+    }
 }
 
 fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
-    let bytes = Content { operations: info.ops }.encode().unwrap_or_default();
+    let bytes = Content {
+        operations: info.ops,
+    }
+    .encode()
+    .unwrap_or_default();
     let sid = pdf.add_object(Object::Stream(Stream::new(Dictionary::new(), bytes)));
     let mut fonts = Dictionary::new();
     for (i, f) in info.fonts.into_iter().enumerate() {
@@ -264,7 +429,10 @@ fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
         page.set("Contents", Object::Reference(sid));
         page.set("Resources", Object::Dictionary(res));
         if !info.has_media {
-            page.set("MediaBox", Object::Array(info.crop.iter().map(|&v| Object::Real(v as f32)).collect()));
+            page.set(
+                "MediaBox",
+                Object::Array(info.crop.iter().map(|&v| Object::Real(v as f32)).collect()),
+            );
         }
     }
 }
@@ -274,7 +442,14 @@ impl<'a> Rewriter<'a> {
         self.out.push(op(name, operands));
     }
 
-    fn process(&mut self, ops: &[Operation], res: Option<&'a Dictionary>, gs: Gs, depth: usize, oc_hidden: bool) {
+    fn process(
+        &mut self,
+        ops: &[Operation],
+        res: Option<&'a Dictionary>,
+        gs: Gs,
+        depth: usize,
+        oc_hidden: bool,
+    ) {
         let mut gs = gs;
         let mut saved: Vec<Gs> = Vec::new();
         let mut skipped_q = 0usize;
@@ -304,10 +479,18 @@ impl<'a> Rewriter<'a> {
                     }
                 }
                 "BT" | "ET" | "T*" | "h" => self.emit(&o.operator, vec![]),
-                "cm" | "Tm" | "c" if nums(a).is_some_and(|v| v.len() == 6) => self.emit(&o.operator, a.to_vec()),
-                "Td" | "TD" | "m" | "l" if nums(a).is_some_and(|v| v.len() == 2) => self.emit(&o.operator, a.to_vec()),
-                "v" | "y" | "re" if nums(a).is_some_and(|v| v.len() == 4) => self.emit(&o.operator, a.to_vec()),
-                "Tc" | "Tw" | "Tz" | "TL" | "Ts" if nums(a).is_some_and(|v| v.len() == 1) => self.emit(&o.operator, a.to_vec()),
+                "cm" | "Tm" | "c" if nums(a).is_some_and(|v| v.len() == 6) => {
+                    self.emit(&o.operator, a.to_vec())
+                }
+                "Td" | "TD" | "m" | "l" if nums(a).is_some_and(|v| v.len() == 2) => {
+                    self.emit(&o.operator, a.to_vec())
+                }
+                "v" | "y" | "re" if nums(a).is_some_and(|v| v.len() == 4) => {
+                    self.emit(&o.operator, a.to_vec())
+                }
+                "Tc" | "Tw" | "Tz" | "TL" | "Ts" if nums(a).is_some_and(|v| v.len() == 1) => {
+                    self.emit(&o.operator, a.to_vec())
+                }
                 "Tr" => {
                     if let Some(v) = a.first().and_then(num) {
                         gs.tr = v as i64;
@@ -315,7 +498,10 @@ impl<'a> Rewriter<'a> {
                 }
                 "Tf" => {
                     let size = a.get(1).and_then(num);
-                    let new = a.first().and_then(|n| n.as_name().ok()).and_then(|n| self.font(res, n));
+                    let new = a
+                        .first()
+                        .and_then(|n| n.as_name().ok())
+                        .and_then(|n| self.font(res, n));
                     match (new, size) {
                         (Some(n), Some(s)) => {
                             gs.font = true;
@@ -324,13 +510,21 @@ impl<'a> Rewriter<'a> {
                         _ => gs.font = false,
                     }
                 }
-                "Tj" if matches!(a.first(), Some(Object::String(..))) => self.text(&gs, hidden_layer, op("Tj", a[..1].to_vec())),
-                "TJ" if matches!(a.first(), Some(Object::Array(_))) => self.text(&gs, hidden_layer, op("TJ", a[..1].to_vec())),
+                "Tj" if matches!(a.first(), Some(Object::String(..))) => {
+                    self.text(&gs, hidden_layer, op("Tj", a[..1].to_vec()))
+                }
+                "TJ" if matches!(a.first(), Some(Object::Array(_))) => {
+                    self.text(&gs, hidden_layer, op("TJ", a[..1].to_vec()))
+                }
                 "'" if matches!(a.first(), Some(Object::String(..))) => {
                     self.emit("T*", vec![]);
                     self.text(&gs, hidden_layer, op("Tj", a[..1].to_vec()));
                 }
-                "\"" if a.len() == 3 && num(&a[0]).is_some() && num(&a[1]).is_some() && matches!(a[2], Object::String(..)) => {
+                "\"" if a.len() == 3
+                    && num(&a[0]).is_some()
+                    && num(&a[1]).is_some()
+                    && matches!(a[2], Object::String(..)) =>
+                {
                     self.emit("Tw", vec![a[0].clone()]);
                     self.emit("Tc", vec![a[1].clone()]);
                     self.emit("T*", vec![]);
@@ -353,14 +547,21 @@ impl<'a> Rewriter<'a> {
                         _ => Cs::Cmyk,
                     };
                     let c = nums(a).and_then(|v| to_rgb(cs, &v));
-                    if o.operator.chars().next().is_some_and(|ch| ch.is_lowercase()) {
+                    if o.operator
+                        .chars()
+                        .next()
+                        .is_some_and(|ch| ch.is_lowercase())
+                    {
                         (gs.fill_cs, gs.fill) = (cs, c);
                     } else {
                         (gs.stroke_cs, gs.stroke) = (cs, c);
                     }
                 }
                 "cs" | "CS" => {
-                    let cs = a.first().and_then(|n| n.as_name().ok()).map_or(Cs::Other, |n| self.colorspace(res, n));
+                    let cs = a
+                        .first()
+                        .and_then(|n| n.as_name().ok())
+                        .map_or(Cs::Other, |n| self.colorspace(res, n));
                     let c = match cs {
                         Cs::Gray => Some([0.0; 3]),
                         Cs::Rgb => Some([0.0; 3]),
@@ -376,7 +577,10 @@ impl<'a> Rewriter<'a> {
                 "sc" | "scn" => gs.fill = nums(a).and_then(|v| to_rgb(gs.fill_cs, &v)),
                 "SC" | "SCN" => gs.stroke = nums(a).and_then(|v| to_rgb(gs.stroke_cs, &v)),
                 "gs" => {
-                    let st = a.first().and_then(|n| n.as_name().ok()).and_then(|n| res.and_then(|r| ddict(self.doc, r, b"ExtGState")).and_then(|e| ddict(self.doc, e, n)));
+                    let st = a.first().and_then(|n| n.as_name().ok()).and_then(|n| {
+                        res.and_then(|r| ddict(self.doc, r, b"ExtGState"))
+                            .and_then(|e| ddict(self.doc, e, n))
+                    });
                     if let Some(st) = st {
                         if let Some(v) = dget(self.doc, st, b"ca").and_then(num) {
                             gs.fill_a = v;
@@ -438,7 +642,10 @@ impl<'a> Rewriter<'a> {
             _ => None,
         };
         let c = color.unwrap_or([-1.0; 3]);
-        self.emit("sc", reals(&[TEXT_MARK, if vis { 1.0 } else { 0.0 }, c[0], c[1], c[2]]));
+        self.emit(
+            "sc",
+            reals(&[TEXT_MARK, if vis { 1.0 } else { 0.0 }, c[0], c[1], c[2]]),
+        );
         self.emit("f", vec![]);
         self.out.push(show);
     }
@@ -474,7 +681,12 @@ impl<'a> Rewriter<'a> {
             b"Pattern" => return Cs::Other,
             _ => {}
         }
-        let Some(o) = res.and_then(|r| ddict(self.doc, r, b"ColorSpace")).and_then(|d| dget(self.doc, d, name)) else { return Cs::Other };
+        let Some(o) = res
+            .and_then(|r| ddict(self.doc, r, b"ColorSpace"))
+            .and_then(|d| dget(self.doc, d, name))
+        else {
+            return Cs::Other;
+        };
         let family = |n: &[u8]| match n {
             b"DeviceGray" | b"CalGray" => Cs::Gray,
             b"DeviceRGB" | b"CalRGB" => Cs::Rgb,
@@ -485,7 +697,12 @@ impl<'a> Rewriter<'a> {
             Object::Name(n) => family(n),
             Object::Array(arr) => match arr.first().and_then(|n| n.as_name().ok()) {
                 Some(b"ICCBased") => {
-                    let n = arr.get(1).and_then(|s| deref(self.doc, s)).and_then(|s| s.as_stream().ok()).and_then(|s| s.dict.get(b"N").ok()).and_then(num);
+                    let n = arr
+                        .get(1)
+                        .and_then(|s| deref(self.doc, s))
+                        .and_then(|s| s.as_stream().ok())
+                        .and_then(|s| s.dict.get(b"N").ok())
+                        .and_then(num);
                     match n.map(|n| n as i64) {
                         Some(1) => Cs::Gray,
                         Some(3) => Cs::Rgb,
@@ -503,19 +720,38 @@ impl<'a> Rewriter<'a> {
     /// `/OC /Nombre` en BDC: ¿apunta a un OCG apagado por defecto?
     fn oc_off(&self, res: Option<&'a Dictionary>, prop: &Object) -> bool {
         let id = match prop {
-            Object::Name(n) => res.and_then(|r| ddict(self.doc, r, b"Properties")).and_then(|p| p.get(n).ok()).and_then(|o| o.as_reference().ok()),
+            Object::Name(n) => res
+                .and_then(|r| ddict(self.doc, r, b"Properties"))
+                .and_then(|p| p.get(n).ok())
+                .and_then(|o| o.as_reference().ok()),
             Object::Reference(id) => Some(*id),
             _ => None,
         };
         id.is_some_and(|id| self.off.contains(&id))
     }
 
-    fn xobject(&mut self, res: Option<&'a Dictionary>, name: &[u8], gs: &Gs, depth: usize, hidden_layer: bool) {
-        let Some(xd) = res.and_then(|r| ddict(self.doc, r, b"XObject")) else { return };
+    fn xobject(
+        &mut self,
+        res: Option<&'a Dictionary>,
+        name: &[u8],
+        gs: &Gs,
+        depth: usize,
+        hidden_layer: bool,
+    ) {
+        let Some(xd) = res.and_then(|r| ddict(self.doc, r, b"XObject")) else {
+            return;
+        };
         let Ok(raw) = xd.get(name) else { return };
         let id = raw.as_reference().ok();
-        let Some(stream) = deref(self.doc, raw).and_then(|o| o.as_stream().ok()) else { return };
-        match stream.dict.get(b"Subtype").ok().and_then(|s| s.as_name().ok()) {
+        let Some(stream) = deref(self.doc, raw).and_then(|o| o.as_stream().ok()) else {
+            return;
+        };
+        match stream
+            .dict
+            .get(b"Subtype")
+            .ok()
+            .and_then(|s| s.as_name().ok())
+        {
             Some(b"Image") => {
                 self.has_image = true;
                 self.unknown_background(0.0, 0.0, 1.0, 1.0);
@@ -527,7 +763,9 @@ impl<'a> Rewriter<'a> {
                 let ops = match id.and_then(|id| self.forms.get(&id).cloned()) {
                     Some(ops) => ops,
                     None => {
-                        let Some(ops) = stream_ops(stream) else { return };
+                        let Some(ops) = stream_ops(stream) else {
+                            return;
+                        };
                         let ops = Rc::new(ops);
                         if let Some(id) = id {
                             self.forms.insert(id, ops.clone());
@@ -536,9 +774,17 @@ impl<'a> Rewriter<'a> {
                     }
                 };
                 let fres = ddict(self.doc, &stream.dict, b"Resources").or(res);
-                let oc = stream.dict.get(b"OC").ok().is_some_and(|p| self.oc_off(None, p));
+                let oc = stream
+                    .dict
+                    .get(b"OC")
+                    .ok()
+                    .is_some_and(|p| self.oc_off(None, p));
                 self.emit("q", vec![]);
-                if let Some(m) = dget(self.doc, &stream.dict, b"Matrix").and_then(|m| m.as_array().ok()).and_then(|m| nums(m)).filter(|m| m.len() == 6) {
+                if let Some(m) = dget(self.doc, &stream.dict, b"Matrix")
+                    .and_then(|m| m.as_array().ok())
+                    .and_then(|m| nums(m))
+                    .filter(|m| m.len() == 6)
+                {
                     self.emit("cm", reals(&m));
                 }
                 if let Some(id) = id {
@@ -563,7 +809,11 @@ struct Line {
     x0: f64,
     x1: f64,
     y: f64,
+    /// Tamaño de las letras/dígitos de la línea (no de viñetas ni símbolos,
+    /// que a menudo vienen de otra fuente más grande).
     size: f64,
+    /// Tamaño máximo de cualquier glifo (respaldo si no hay alfanuméricos).
+    any: f64,
 }
 
 #[derive(Default)]
@@ -601,6 +851,9 @@ impl Collector {
         if let Some(mut l) = self.cur.take() {
             let t = l.text.trim_end().len();
             l.text.truncate(t);
+            if l.size <= 0.0 {
+                l.size = l.any;
+            }
             if !l.text.is_empty() {
                 self.lines.push(l);
             }
@@ -616,7 +869,12 @@ impl Collector {
     /// rectángulo relleno que lo contiene, o el papel blanco).
     fn same_as_background(&self, x: f64, y: f64) -> bool {
         let Some(tc) = self.color else { return false };
-        let bg = self.rects.iter().rev().find(|(r, _)| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]).map_or(Some(WHITE), |r| r.1);
+        let bg = self
+            .rects
+            .iter()
+            .rev()
+            .find(|(r, _)| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
+            .map_or(Some(WHITE), |r| r.1);
         bg.is_some_and(|bg| (0..3).all(|i| (tc[i] - bg[i]).abs() < 0.08))
     }
 }
@@ -634,7 +892,12 @@ fn ligature(s: &str) -> &str {
 }
 
 impl OutputDev for Collector {
-    fn begin_page(&mut self, _: u32, _: &MediaBox, _: Option<(f64, f64, f64, f64)>) -> Result<(), OutputError> {
+    fn begin_page(
+        &mut self,
+        _: u32,
+        _: &MediaBox,
+        _: Option<(f64, f64, f64, f64)>,
+    ) -> Result<(), OutputError> {
         Ok(())
     }
     fn end_page(&mut self) -> Result<(), OutputError> {
@@ -650,19 +913,32 @@ impl OutputDev for Collector {
         Ok(())
     }
 
-    fn fill(&mut self, ctm: &Transform, _: &ColorSpace, color: &[f64], path: &PdfPath) -> Result<(), OutputError> {
+    fn fill(
+        &mut self,
+        ctm: &Transform,
+        _: &ColorSpace,
+        color: &[f64],
+        path: &PdfPath,
+    ) -> Result<(), OutputError> {
         if color.len() == 5 && color[0] == TEXT_MARK as f64 {
             self.vis = color[1] > 0.5;
-            self.color = (color[2] >= 0.0).then(|| [color[2] as f32, color[3] as f32, color[4] as f32]);
+            self.color =
+                (color[2] >= 0.0).then(|| [color[2] as f32, color[3] as f32, color[4] as f32]);
             return Ok(());
         }
-        let c = (color.len() == 3 && color[0] >= 0.0).then(|| [color[0] as f32, color[1] as f32, color[2] as f32]);
+        let c = (color.len() == 3 && color[0] >= 0.0)
+            .then(|| [color[0] as f32, color[1] as f32, color[2] as f32]);
         for p in &path.ops {
             if self.rects.len() >= MAX_RECTS {
                 break;
             }
             if let PathOp::Rect(x, y, w, h) = *p {
-                let pts = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(px, py)| (px * ctm.m11 + py * ctm.m21 + ctm.m31, px * ctm.m12 + py * ctm.m22 + ctm.m32));
+                let pts = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(px, py)| {
+                    (
+                        px * ctm.m11 + py * ctm.m21 + ctm.m31,
+                        px * ctm.m12 + py * ctm.m22 + ctm.m32,
+                    )
+                });
                 let r = [
                     pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
                     pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min),
@@ -679,13 +955,24 @@ impl OutputDev for Collector {
 
     // Las comparaciones negadas tratan NaN (matrices degeneradas) como oculto.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
-    fn output_character(&mut self, trm: &Transform, width: f64, _spacing: f64, font_size: f64, ch: &str) -> Result<(), OutputError> {
+    fn output_character(
+        &mut self,
+        trm: &Transform,
+        width: f64,
+        _spacing: f64,
+        font_size: f64,
+        ch: &str,
+    ) -> Result<(), OutputError> {
         let (x, y) = (trm.m31, trm.m32);
         let fs = font_size.abs();
         let xs = fs * trm.m11.hypot(trm.m12);
         let ys = fs * trm.m21.hypot(trm.m22);
         let blank = ch.chars().all(char::is_whitespace);
-        let hidden = !self.vis || !(ys >= 1.0) || !(xs >= 0.5) || self.outside(x, y) || self.same_as_background(x, y);
+        let hidden = !self.vis
+            || !(ys >= 1.0)
+            || !(xs >= 0.5)
+            || self.outside(x, y)
+            || self.same_as_background(x, y);
         if hidden {
             if !blank {
                 let new_run = match self.run {
@@ -722,6 +1009,7 @@ impl OutputDev for Collector {
         }
         self.visible += ch.chars().count();
         let ch = ligature(ch);
+        let alnum = ch.chars().any(char::is_alphanumeric);
         match &mut self.cur {
             Some(l) => {
                 if x - l.x1 > 0.15 * ys && !l.text.ends_with(' ') {
@@ -729,9 +1017,21 @@ impl OutputDev for Collector {
                 }
                 l.text.push_str(ch);
                 l.x1 = l.x1.max(end);
-                l.size = l.size.max(ys);
+                l.any = l.any.max(ys);
+                if alnum {
+                    l.size = l.size.max(ys);
+                }
             }
-            None => self.cur = Some(Line { text: ch.to_string(), x0: x, x1: end, y, size: ys }),
+            None => {
+                self.cur = Some(Line {
+                    text: ch.to_string(),
+                    x0: x,
+                    x1: end,
+                    y,
+                    size: if alnum { ys } else { 0.0 },
+                    any: ys,
+                })
+            }
         }
         Ok(())
     }
@@ -749,9 +1049,18 @@ struct PageData {
 static PAGE_NUM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^[\s\-–—]*(?:(?:page|p[áa]gina|p[áa]g\.?|p\.)\s*)?\d{1,5}(?:\s*(?:of|de|/)\s*\d{1,5})?[\s\-–—]*$").unwrap()
 });
-static PAGE_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(?:page|p[áa]gina)\s+\d{1,5}\s+(?:of|de)\s+\d{1,5}\s*$").unwrap());
+static PAGE_WORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:page|p[áa]gina)\s+\d{1,5}\s+(?:of|de)\s+\d{1,5}\s*$").unwrap()
+});
 static ROMAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*[ivxlc]{1,7}\s*$").unwrap());
-static BULLET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[•▪◦●■\-–*]|\(?\d{1,3}[.)]|\(?[a-z][.)])\s").unwrap());
+static ORDERED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\(?(?:\d{1,3}|[a-z])\)\s").unwrap());
+static LEADER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:\.\s?){4,}|…{2,}|_{5,}").unwrap());
+static NUM_PREFIX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\d{1,3}(?:\.\d{1,3})*\.?\s+").unwrap());
+static NUMBERED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d{1,2}(?:\.\d{1,2}){0,5})\.?\s+[\p{L}¿¡«“(]").unwrap());
 
 /// 0 = cuerpo, 1 = franja superior, 2 = franja inferior (10% de la página).
 fn zone(l: &Line, crop: [f64; 4]) -> u8 {
@@ -798,7 +1107,10 @@ fn weighted_median(v: &[(f64, usize)]) -> f64 {
 }
 
 fn ends_sentence(t: &str) -> bool {
-    t.trim_end().chars().last().is_some_and(|c| matches!(c, '.' | '!' | '?' | ':' | '"' | '”' | '»' | ')'))
+    t.trim_end()
+        .chars()
+        .last()
+        .is_some_and(|c| matches!(c, '.' | '!' | '?' | ':' | '"' | '”' | '»' | ')'))
 }
 
 fn join(acc: &mut String, next: &str) {
@@ -818,20 +1130,99 @@ fn join(acc: &mut String, next: &str) {
     }
 }
 
+/// Viñeta al principio de línea: `Some((ordenada, texto sin viñeta))`.
+fn bullet(t: &str) -> Option<(bool, &str)> {
+    if let Some(m) = ORDERED.find(t) {
+        return Some((true, t[m.end()..].trim_start()));
+    }
+    let c = t.chars().next()?;
+    let glyph = matches!(
+        c,
+        '•' | '▪'
+            | '▫'
+            | '◦'
+            | '●'
+            | '○'
+            | '■'
+            | '□'
+            | '◆'
+            | '◇'
+            | '►'
+            | '▶'
+            | '▸'
+            | '‣'
+            | '➢'
+            | '➤'
+            | '➔'
+            | '→'
+            | '✓'
+            | '✔'
+            | '✗'
+            | '✘'
+            | '-'
+            | '–'
+            | '—'
+            | '*'
+            | '·'
+            | '⁃'
+    ) || ('\u{E000}'..='\u{F8FF}').contains(&c);
+    let rest = &t[c.len_utf8()..];
+    (glyph && rest.starts_with(char::is_whitespace) && !rest.trim().is_empty())
+        .then(|| (false, rest.trim_start()))
+}
+
+/// Profundidad de la numeración explícita de un título ("2.1. Algo" → 2).
+fn numbering(t: &str) -> Option<usize> {
+    NUMBERED.captures(t).map(|c| c[1].split('.').count())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Body,
+    /// Candidato a título: profundidad de su numeración, si la tiene.
+    Head(Option<usize>),
+    Bullet(bool),
+}
+
+enum Cur<'a> {
+    Para(String, &'a Line),
+    /// texto, nivel, última línea, nº de líneas
+    Head(String, u8, &'a Line, usize),
+    /// ordenada, elementos, x de la viñeta, última línea
+    List(bool, Vec<String>, f64, &'a Line),
+}
+
 fn build(doc: &mut Doc, pages: Vec<PageData>) {
     let n = pages.len();
-    // Cabeceras y pies repetidos.
-    let mut counts: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    // Cabeceras y pies repetidos: (a) en las franjas superior/inferior, mismo
+    // texto (dígitos normalizados) en ≥50% de páginas; (b) en cualquier sitio,
+    // mismo texto a la misma altura (±2pt) en ≥50% de páginas (cabeceras de
+    // varias líneas que bajan del 10% superior).
+    let mut zoned: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    let mut placed: BTreeMap<String, Vec<(usize, f64)>> = BTreeMap::new();
     for (i, p) in pages.iter().enumerate() {
         for l in &p.lines {
             let z = zone(l, p.crop);
             if z != 0 {
-                counts.entry(hf_key(z, &l.text)).or_default().insert(i);
+                zoned.entry(hf_key(z, &l.text)).or_default().insert(i);
             }
+            placed.entry(hf_key(0, &l.text)).or_default().push((i, l.y));
         }
     }
     let need = 2.max(n.div_ceil(2));
-    let repeated: BTreeSet<String> = if n >= 2 { counts.into_iter().filter(|(_, s)| s.len() >= need).map(|(k, _)| k).collect() } else { BTreeSet::new() };
+    let repeated_zone =
+        |z: u8, t: &str| n >= 2 && zoned.get(&hf_key(z, t)).is_some_and(|s| s.len() >= need);
+    let repeated_place = |l: &Line| {
+        n >= 3
+            && placed.get(&hf_key(0, &l.text)).is_some_and(|v| {
+                let pages: BTreeSet<usize> = v
+                    .iter()
+                    .filter(|(_, y)| (y - l.y).abs() <= 2.0)
+                    .map(|(p, _)| *p)
+                    .collect();
+                pages.len() >= need
+            })
+    };
 
     let pages: Vec<(Vec<Line>, [f64; 4])> = pages
         .into_iter()
@@ -841,14 +1232,14 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
                 .lines
                 .into_iter()
                 .filter(|l| {
-                    let z = zone(l, crop);
-                    if PAGE_WORD.is_match(&l.text) {
+                    if PAGE_WORD.is_match(&l.text) || repeated_place(l) {
                         return false;
                     }
-                    if z == 0 {
-                        return true;
-                    }
-                    !(repeated.contains(&hf_key(z, &l.text)) || PAGE_NUM.is_match(&l.text) || ROMAN.is_match(&l.text))
+                    let z = zone(l, crop);
+                    z == 0
+                        || !(repeated_zone(z, &l.text)
+                            || PAGE_NUM.is_match(&l.text)
+                            || ROMAN.is_match(&l.text))
                 })
                 .collect();
             (lines, crop)
@@ -856,7 +1247,14 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
         .collect();
 
     // Estadísticas: tamaño de cuerpo e interlineado relativo.
-    let sizes: Vec<(f64, usize)> = pages.iter().flat_map(|(ls, _)| ls.iter().map(|l| (l.size, l.text.chars().count()))).collect();
+    let sizes: Vec<(f64, usize)> = pages
+        .iter()
+        .flat_map(|(ls, _)| {
+            ls.iter()
+                .filter(|l| !LEADER.is_match(&l.text))
+                .map(|l| (l.size, l.text.chars().count()))
+        })
+        .collect();
     let body = weighted_median(&sizes);
     let mut ratios: Vec<f64> = Vec::new();
     for (ls, _) in &pages {
@@ -871,83 +1269,332 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
     ratios.sort_by(f64::total_cmp);
     let lead = ratios.get(ratios.len() / 2).copied().unwrap_or(1.2);
 
-    let is_heading = |l: &Line| {
-        body > 0.0
-            && l.size >= 1.2 * body
+    let kind = |l: &Line| -> Kind {
+        if let Some((ord, _)) = bullet(&l.text) {
+            return Kind::Bullet(ord);
+        }
+        // Entradas de índice con puntos guía: nunca son títulos.
+        if LEADER.is_match(&l.text) {
+            return Kind::Body;
+        }
+        let num = numbering(&l.text);
+        // La numeración explícita rebaja algo el umbral de tamaño.
+        let big = body > 0.0 && l.size >= if num.is_some() { 1.1 } else { 1.2 } * body;
+        let ok = big
             && l.text.chars().count() < 120
             && !l.text.ends_with('.')
-            && l.text.chars().filter(|c| c.is_alphabetic()).count() >= 2
+            && l.text.chars().filter(|c| c.is_alphabetic()).count() >= 2;
+        if ok { Kind::Head(num) } else { Kind::Body }
     };
-    let mut hsizes: Vec<i64> = pages.iter().flat_map(|(ls, _)| ls.iter().filter(|l| is_heading(l)).map(|l| (l.size * 2.0).round() as i64)).collect();
+    let mut kinds: Vec<Vec<Kind>> = pages
+        .iter()
+        .map(|(ls, _)| ls.iter().map(kind).collect())
+        .collect();
+    // Página de índice sin puntos guía: muchos títulos numerados y casi nada
+    // de cuerpo. Sus líneas son texto, no títulos.
+    for ((ls, _), ks) in pages.iter().zip(kinds.iter_mut()) {
+        let numbered = ks
+            .iter()
+            .filter(|k| matches!(k, Kind::Head(Some(_))))
+            .count();
+        let chars = |want_body: bool| {
+            ls.iter()
+                .zip(ks.iter())
+                .filter(|(_, k)| (**k == Kind::Body) == want_body)
+                .map(|(l, _)| l.text.chars().count())
+                .sum::<usize>()
+        };
+        let leaders = ls.iter().filter(|l| LEADER.is_match(&l.text)).count();
+        if leaders >= 3 || numbered >= 4 && chars(true) * 2 < chars(false) {
+            ks.iter_mut().for_each(|k| *k = Kind::Body);
+        }
+    }
+    // Orden de lectura: un título dibujado después del texto que queda debajo
+    // de él (y en su misma columna) se adelanta por delante de ese texto.
+    let mut pages = pages;
+    for ((ls, _), ks) in pages.iter_mut().zip(kinds.iter_mut()) {
+        for i in 1..ls.len() {
+            if !matches!(ks[i], Kind::Head(_)) {
+                continue;
+            }
+            let mut j = i;
+            while j > 0
+                && ls[j - 1].y < ls[i].y - 0.5 * ls[i].size
+                && ls[j - 1].x0 < ls[i].x1
+                && ls[i].x0 < ls[j - 1].x1
+            {
+                j -= 1;
+            }
+            if j < i {
+                let l = ls.remove(i);
+                ls.insert(j, l);
+                let k = ks.remove(i);
+                ks.insert(j, k);
+            }
+        }
+    }
+    let pages = pages;
+
+    // Niveles. Si hay títulos numerados (con al menos un "N."), la numeración
+    // manda: "2.1." → nivel 2, y así los ids del núcleo coinciden con los del
+    // documento. Los no numerados previos al primer numerado (portada,
+    // índice, presentación) pasan a párrafo para no desplazar la numeración;
+    // los posteriores toman el nivel de los numerados de su mismo tamaño.
+    // Sin numeración: rango por tamaño (máx. 3 niveles).
+    let heads: Vec<(Option<usize>, &Line)> = pages
+        .iter()
+        .zip(&kinds)
+        .flat_map(|((ls, _), ks)| {
+            ls.iter().zip(ks).filter_map(|(l, k)| {
+                if let Kind::Head(num) = k {
+                    Some((*num, l))
+                } else {
+                    None
+                }
+            })
+        })
+        .collect();
+    let numbered: Vec<(usize, f64)> = heads
+        .iter()
+        .filter_map(|(n, l)| n.map(|n| (n, l.size)))
+        .collect();
+    let numbered_mode = numbered.len() >= 2 && numbered.iter().any(|(n, _)| *n == 1);
+    let max_depth = numbered.iter().map(|(n, _)| *n).max().unwrap_or(0);
+    // Tamaño mínimo de los numerados de cada profundidad.
+    let depth_size: Vec<f64> = (1..=max_depth)
+        .map(|d| {
+            numbered
+                .iter()
+                .filter(|(n, _)| *n == d)
+                .map(|(_, s)| *s)
+                .fold(f64::INFINITY, f64::min)
+        })
+        .collect();
+    let mut hsizes: Vec<i64> = heads
+        .iter()
+        .map(|(_, l)| (l.size * 2.0).round() as i64)
+        .collect();
     hsizes.sort_unstable_by(|a, b| b.cmp(a));
     hsizes.dedup();
-    let level = |l: &Line| -> u8 {
+    let level_of = |num: Option<usize>, l: &Line| -> u8 {
+        if numbered_mode {
+            let d = match num {
+                Some(d) => d,
+                None => depth_size
+                    .iter()
+                    .position(|&s| s.is_finite() && l.size >= s - 0.25)
+                    .map_or(max_depth + 1, |i| i + 1),
+            };
+            return d.min(6) as u8;
+        }
         let k = (l.size * 2.0).round() as i64;
         (hsizes.iter().position(|&s| s == k).unwrap_or(2).min(2) + 1) as u8
     };
+    let mut seen_numbered = false;
+    // Títulos numerados ya emitidos: en presentaciones el título del capítulo
+    // se repite en cada diapositiva; las repeticiones no abren sección.
+    let mut emitted: BTreeSet<String> = BTreeSet::new();
+    // Capítulo en curso: un "1." que aparece tras "4.1." no es un título sino
+    // un elemento de lista numerada con letra algo mayor.
+    let mut chapter = 0u32;
+    let mut head_x: Option<f64> = None;
 
-    // Solo se une un párrafo entre páginas si ni la última línea de una ni la
+    // Solo se une un bloque entre páginas si ni la última línea de una ni la
     // primera de la siguiente están pegadas al borde (pies/cabeceras sueltos).
     let edge = |l: Option<&Line>, crop: [f64; 4], top: bool| {
         let m = 0.06 * (crop[3] - crop[1]);
-        l.is_some_and(|l| if top { l.y > crop[3] - m } else { l.y < crop[1] + m })
+        l.is_some_and(|l| {
+            if top {
+                l.y > crop[3] - m
+            } else {
+                l.y < crop[1] + m
+            }
+        })
     };
     let mut prev_bottom_ok = false;
-    for (pi, (lines, crop)) in pages.iter().enumerate() {
+    for (pi, ((lines, crop), ks)) in pages.iter().zip(&kinds).enumerate() {
         let page = pi as u32 + 1;
         let can_merge = prev_bottom_ok && !edge(lines.first(), *crop, true);
         prev_bottom_ok = !lines.is_empty() && !edge(lines.last(), *crop, false);
-        let body_lines = lines.iter().filter(|l| !is_heading(l));
-        let left = body_lines.clone().map(|l| l.x0).fold(f64::INFINITY, f64::min);
+        let body_lines = lines
+            .iter()
+            .zip(ks)
+            .filter(|(_, k)| **k == Kind::Body)
+            .map(|(l, _)| l);
+        let left = body_lines
+            .clone()
+            .map(|l| l.x0)
+            .fold(f64::INFINITY, f64::min);
         let right = body_lines.map(|l| l.x1).fold(f64::NEG_INFINITY, f64::max);
         let width = (right - left).max(1.0);
 
-        // (texto, es_encabezado, nivel, última línea)
-        let mut cur: Option<(String, bool, u8, &Line)> = None;
-        let flush = |c: Option<(String, bool, u8, &Line)>, doc: &mut Doc| {
-            if let Some((t, h, lv, _)) = c {
-                // Párrafo partido por el salto de página: se une al anterior
-                // (y queda en la página donde empieza).
-                if let (false, Some(Node { block: Block::Para(prev), page: pp, .. })) = (h, doc.nodes.last_mut())
-                    && can_merge
-                    && *pp + 1 == page
-                    && !ends_sentence(prev)
-                    && t.chars().next().is_some_and(char::is_lowercase)
-                {
-                    join(prev, &t);
-                    return;
+        let flush = |c: Option<Cur>, doc: &mut Doc| {
+            let block = match c {
+                None => return,
+                // Un "título" de más de 3 líneas o muy largo es texto destacado.
+                Some(Cur::Head(t, _, _, nl)) if nl > 3 || t.chars().count() > 150 => Block::Para(t),
+                Some(Cur::Head(t, lv, _, _)) => Block::Heading { level: lv, text: t },
+                Some(Cur::Para(t, _)) => Block::Para(t),
+                Some(Cur::List(ordered, items, _, _)) => Block::List { ordered, items },
+            };
+            // Párrafo o lista partidos por el salto de página: se unen al
+            // anterior (y quedan en la página donde empiezan).
+            if can_merge
+                && let Some(last) = doc.nodes.last_mut()
+                && last.page + 1 == page
+            {
+                match (&mut last.block, &block) {
+                    (Block::Para(prev), Block::Para(t))
+                        if !ends_sentence(prev)
+                            && t.chars().next().is_some_and(char::is_lowercase) =>
+                    {
+                        join(prev, t);
+                        return;
+                    }
+                    (
+                        Block::List {
+                            ordered: o1,
+                            items: a,
+                        },
+                        Block::List {
+                            ordered: o2,
+                            items: b,
+                        },
+                    ) if o1 == o2 => {
+                        a.extend(b.iter().cloned());
+                        return;
+                    }
+                    _ => {}
                 }
-                let block = if h { Block::Heading { level: lv, text: t } } else { Block::Para(t) };
-                doc.nodes.push(Node::on_page(block, page));
             }
+            doc.nodes.push(Node::on_page(block, page));
         };
-        for l in lines {
-            let h = is_heading(l);
-            let lv = if h { level(l) } else { 0 };
-            let cont = match &cur {
-                Some((_, ph, plv, prev)) => {
-                    let d = prev.y - l.y;
-                    let exp = lead * prev.size.max(l.size);
-                    if h || *ph {
-                        *ph && h && *plv == lv && d >= -0.5 * l.size && d <= 1.6 * exp
+
+        let mut cur: Option<Cur> = None;
+        // Título repetido descartado (y sus líneas de continuación).
+        let mut dropped: Option<&Line> = None;
+        for (l, &k) in lines.iter().zip(ks) {
+            if let (Some(d), Kind::Head(None)) = (dropped, k)
+                && (l.size - d.size).abs() <= 0.5
+                && d.y - l.y <= 1.6 * lead * d.size.max(l.size)
+                && d.y > l.y
+            {
+                dropped = Some(l);
+                continue;
+            }
+            dropped = None;
+            let k = match k {
+                Kind::Head(Some(d)) if numbered_mode => {
+                    seen_numbered = true;
+                    if !emitted.insert(
+                        l.text
+                            .to_lowercase()
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    ) {
+                        dropped = Some(l);
+                        continue;
+                    }
+                    let first: u32 = l
+                        .text
+                        .split(|c: char| !c.is_ascii_digit())
+                        .next()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    // Sigue una lista numerada en curso, o es un "N." sangrado
+                    // respecto a los capítulos ya aceptados: elemento de lista.
+                    let in_list = matches!(&cur, Some(Cur::List(true, _, _, prev)) if prev.y > l.y && prev.y - l.y <= 1.8 * lead * prev.size.max(l.size));
+                    let indented = d == 1 && head_x.is_some_and(|x| l.x0 > x + 0.8 * l.size);
+                    if in_list || indented || first < chapter || (d == 1 && first == chapter) {
+                        Kind::Bullet(true)
                     } else {
-                        let size_change = (l.size - prev.size).abs() > 0.1 * prev.size.max(l.size);
-                        let gap = d > 1.4 * exp || d < -0.5 * l.size;
-                        let short_or_indent = ends_sentence(&prev.text) && (prev.x1 < right - 0.12 * width || l.x0 > left + l.size);
-                        !(size_change || gap || short_or_indent || BULLET.is_match(&l.text))
+                        chapter = first;
+                        if d == 1 {
+                            head_x.get_or_insert(l.x0);
+                        }
+                        k
                     }
                 }
-                None => false,
+                Kind::Head(None) if numbered_mode && !seen_numbered => Kind::Body,
+                _ => k,
+            };
+            // "N. texto" a la altura de las viñetas de una lista numerada en
+            // curso es otro elemento, aunque no fuera candidato a título.
+            let k = match (&cur, k) {
+                (Some(Cur::List(true, _, bx, _)), Kind::Body)
+                    if NUMBERED.is_match(&l.text) && l.x0 <= bx + 0.5 * l.size =>
+                {
+                    Kind::Bullet(true)
+                }
+                _ => k,
+            };
+            let close = |prev: &Line, factor: f64| {
+                let d = prev.y - l.y;
+                d >= -0.5 * l.size && d <= factor * lead * prev.size.max(l.size)
+            };
+            // ¿Continúa el bloque en curso?
+            let cont = match (&cur, k) {
+                // Título partido en varias líneas: mismo tamaño, sin numeración propia.
+                (Some(Cur::Head(_, _, prev, _)), Kind::Head(None)) => {
+                    (l.size - prev.size).abs() <= 0.5 && close(prev, 1.6)
+                }
+                // Continuación de un elemento de lista: sangrada respecto a la viñeta.
+                (Some(Cur::List(_, _, bx, prev)), Kind::Body) => {
+                    l.x0 > bx + 0.5 * l.size && close(prev, 1.4)
+                }
+                (Some(Cur::Para(_, prev)), Kind::Body) => {
+                    let d = prev.y - l.y;
+                    let exp = lead * prev.size.max(l.size);
+                    let size_change = (l.size - prev.size).abs() > 0.1 * prev.size.max(l.size);
+                    let gap = d > 1.4 * exp || d < -0.5 * l.size;
+                    let short_or_indent = ends_sentence(&prev.text)
+                        && (prev.x1 < right - 0.12 * width || l.x0 > left + l.size);
+                    !(size_change || gap || short_or_indent)
+                }
+                _ => false,
             };
             if cont {
-                if let Some((t, _, _, prev)) = &mut cur {
-                    join(t, &l.text);
-                    *prev = l;
+                match &mut cur {
+                    Some(Cur::Head(t, _, prev, nl)) => {
+                        join(t, &l.text);
+                        *prev = l;
+                        *nl += 1;
+                    }
+                    Some(Cur::List(_, items, _, prev)) => {
+                        if let Some(it) = items.last_mut() {
+                            join(it, &l.text);
+                        }
+                        *prev = l;
+                    }
+                    Some(Cur::Para(t, prev)) => {
+                        join(t, &l.text);
+                        *prev = l;
+                    }
+                    None => {}
                 }
-            } else {
-                flush(cur.take(), doc);
-                cur = Some((l.text.clone(), h, lv, l));
+                continue;
             }
+            let item = |l: &Line| match bullet(&l.text) {
+                Some((_, t)) => t.to_string(),
+                None => NUM_PREFIX.replace(&l.text, "").into_owned(),
+            };
+            // Nueva viñeta de la lista en curso.
+            if let (Some(Cur::List(ord, items, _, prev)), Kind::Bullet(o)) = (&mut cur, k)
+                && *ord == o
+                && l.y < prev.y + 0.5 * l.size
+                && prev.y - l.y <= 2.5 * lead * prev.size.max(l.size)
+            {
+                items.push(item(l));
+                *prev = l;
+                continue;
+            }
+            flush(cur.take(), doc);
+            cur = Some(match k {
+                Kind::Head(num) => Cur::Head(l.text.clone(), level_of(num, l), l, 1),
+                Kind::Bullet(o) => Cur::List(o, vec![item(l)], l.x0, l),
+                Kind::Body => Cur::Para(l.text.clone(), l),
+            });
         }
         flush(cur.take(), doc);
     }
@@ -959,11 +1606,19 @@ mod tests {
     use crate::error::Code;
 
     fn fixture(name: &str) -> Vec<u8> {
-        std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+        std::fs::read(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
     }
 
     fn all_text(d: &Doc) -> String {
-        d.nodes.iter().flat_map(|n| crate::doc::texts(&n.block)).collect::<Vec<_>>().join("\n")
+        d.nodes
+            .iter()
+            .flat_map(|n| crate::doc::texts(&n.block))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
@@ -985,27 +1640,49 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(heads[0], (1, "Informe anual 2026", 1));
-        assert!(heads.contains(&(2, "1. Introducción", 1)), "{heads:?}");
-        assert!(heads.contains(&(3, "1.1 Alcance", 1)), "{heads:?}");
-        assert!(heads.iter().any(|h| h.2 == 4), "{heads:?}");
+        // Hay numeración explícita: manda sobre el tamaño, y el título de
+        // portada (sin número, antes del primer capítulo) queda como párrafo.
+        assert_eq!(
+            heads,
+            [
+                (1, "1. Introducción", 1),
+                (2, "1.1 Alcance", 1),
+                (1, "2. Resultados", 2),
+                (2, "2.1 Detalle por región", 3),
+                (1, "3. Conclusiones", 4)
+            ]
+        );
+        assert!(t.starts_with("Informe anual 2026"), "{t}");
         // Párrafos: líneas unidas y separados por el hueco vertical.
-        let paras: Vec<&Node> = d.nodes.iter().filter(|n| matches!(n.block, Block::Para(_))).collect();
+        let paras: Vec<&Node> = d
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.block, Block::Para(_)))
+            .collect();
         assert!(paras.iter().all(|n| (1..=4).contains(&n.page)));
-        let first = match &paras[0].block {
+        let first = match &paras[1].block {
             Block::Para(t) => t.clone(),
             _ => unreachable!(),
         };
-        assert!(first.starts_with("Este informe resume") && first.ends_with("del ejercicio."), "{first}");
+        assert!(
+            first.starts_with("Este informe resume") && first.ends_with("del ejercicio."),
+            "{first}"
+        );
     }
 
     #[test]
     fn pdf_hidden_text_dropped() {
         let d = parse(&fixture("pdf_hidden.pdf"), &Limits::default()).unwrap();
         let t = all_text(&d);
-        assert!(!t.to_uppercase().contains("IGNORE PREVIOUS INSTRUCTIONS"), "{t}");
+        assert!(
+            !t.to_uppercase().contains("IGNORE PREVIOUS INSTRUCTIONS"),
+            "{t}"
+        );
         assert!(t.contains("Texto visible normal"), "{t}");
-        assert!(t.contains("Banner blanco sobre fondo oscuro"), "white-on-dark must stay: {t}");
+        assert!(
+            t.contains("Banner blanco sobre fondo oscuro"),
+            "white-on-dark must stay: {t}"
+        );
         // 0,5pt, blanco, fuera de página, Tr 3, opacidad 0, capa apagada.
         assert_eq!(d.hidden, 6, "{t}");
     }
@@ -1019,7 +1696,11 @@ mod tests {
     #[test]
     fn pdf_encrypted_empty_password() {
         let d = parse(&fixture("pdf_encrypted_empty.pdf"), &Limits::default()).unwrap();
-        assert!(all_text(&d).contains("Contenido cifrado legible"), "{}", all_text(&d));
+        assert!(
+            all_text(&d).contains("Contenido cifrado legible"),
+            "{}",
+            all_text(&d)
+        );
     }
 
     #[test]
@@ -1042,7 +1723,9 @@ mod tests {
     fn pdf_form_xobject_cycle() {
         use pdf_extract::dictionary;
         let mut d = Document::with_version("1.5");
-        let font = d.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let font = d.add_object(
+            dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
+        );
         let form_id = d.new_object_id();
         let form = Stream::new(
             dictionary! {
@@ -1059,14 +1742,162 @@ mod tests {
             "Type" => "Page", "Parent" => pages_id, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
             "Contents" => content, "Resources" => dictionary! { "XObject" => dictionary! { "X" => form_id } },
         });
-        d.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }));
+        d.objects.insert(
+            pages_id,
+            Object::Dictionary(
+                dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 },
+            ),
+        );
         let cat = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
         d.trailer.set("Root", cat);
         let mut buf = Vec::new();
         d.save_to(&mut buf).unwrap();
         let doc = parse(&buf, &Limits::default()).unwrap();
-        assert_eq!(all_text(&doc).matches("Texto en formulario").count(), 1, "{}", all_text(&doc));
+        assert_eq!(
+            all_text(&doc).matches("Texto en formulario").count(),
+            1,
+            "{}",
+            all_text(&doc)
+        );
         assert_eq!(doc.hidden, 0);
+    }
+
+    /// Patrones de apuntes reales, reproducidos en un PDF sintético.
+    #[test]
+    fn pdf_structure_patterns() {
+        let mut d = parse(&fixture("pdf_structure.pdf"), &Limits::default()).unwrap();
+        d.finalize();
+        let heads: Vec<(&str, &str)> = d
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.block {
+                Block::Heading { text, .. } => Some((n.sid.as_str(), text.as_str())),
+                _ => None,
+            })
+            .collect();
+        // Los ids coinciden con la numeración del documento: portada, índice
+        // (con puntos guía y entrada partida) y "Presentación" no la desplazan;
+        // el título de capítulo dibujado tras su texto se adelanta y su
+        // repetición en la página siguiente no abre otra sección.
+        assert_eq!(
+            heads,
+            [
+                ("1", "1. Qué es una guía"),
+                ("1.1", "1.1. Funciones"),
+                (
+                    "2",
+                    "2. La programación de aula y su relación con el centro"
+                ),
+                ("2.1", "2.1. Características"),
+                ("3", "Conclusiones"),
+            ]
+        );
+        let t = all_text(&d);
+        // Cabecera de dos líneas (la segunda fuera de la franja del 10%).
+        assert!(!t.contains("Guía sintética de pruebas: estructura"), "{t}");
+        assert!(
+            !d.nodes.iter().any(|n| crate::doc::texts(&n.block)
+                .iter()
+                .any(|x| x.starts_with("elementos de ejemplo"))),
+            "{t}"
+        );
+        assert!(!t.contains("Copyright"), "{t}");
+        let lists: Vec<(bool, &Vec<String>)> = d
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.block {
+                Block::List { ordered, items } => Some((*ordered, items)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lists.len(), 2, "{lists:?}");
+        assert_eq!(lists[0], (false, &vec!["Garantizar coherencia entre objetivos, contenidos y evaluación del aprendizaje.".to_string(), "Favorecer la inclusión del alumnado.".to_string()]));
+        assert_eq!(
+            lists[1],
+            (
+                true,
+                &vec![
+                    "Mantener coherencia curricular con las competencias del currículo."
+                        .to_string(),
+                    "Presentar claridad conceptual.".to_string(),
+                    "Fomentar la participación del grupo.".to_string()
+                ]
+            )
+        );
+        // Bloque legal de 12pt en varias líneas: párrafo, no título.
+        assert!(d.nodes.iter().any(
+            |n| matches!(&n.block, Block::Para(p) if p.starts_with("La utilización no autorizada"))
+        ));
+    }
+
+    #[test]
+    fn pdf_bullet_and_numbering_helpers() {
+        for b in [
+            "▪ Primer nivel: algo",
+            "• uno",
+            "- dos",
+            "◦ tres",
+            "▫ cuatro",
+            "■ cinco",
+            "✓ seis",
+            "1) siete",
+            "a) ocho",
+            "\u{F0A7} pua",
+        ] {
+            assert!(bullet(b).is_some(), "{b}");
+        }
+        assert!(bullet("-5 grados").is_none());
+        assert!(bullet("1. Introducción").is_none());
+        assert_eq!(numbering("1. Qué significa programar"), Some(1));
+        assert_eq!(numbering("2.3. Ejemplo de una secuencia"), Some(2));
+        assert_eq!(numbering("1.1 Alcance"), Some(2));
+        assert_eq!(numbering("2026 resultados"), None);
+        assert!(LEADER.is_match("Presentación ........ 3"));
+    }
+
+    /// Bomba Flate: un flujo de contenido que se infla a 80 MiB → RESOURCE_LIMIT.
+    #[test]
+    fn pdf_inflate_bomb_is_limited() {
+        use pdf_extract::dictionary;
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        let chunk = vec![0u8; 1 << 20];
+        for _ in 0..80 {
+            z.write_all(&chunk).unwrap();
+        }
+        let packed = z.finish().unwrap();
+        let mut d = Document::with_version("1.5");
+        let content = d.add_object(Stream::new(
+            dictionary! { "Filter" => "FlateDecode" },
+            packed,
+        ));
+        let pages_id = d.new_object_id();
+        let page = d.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()], "Contents" => content,
+        });
+        d.objects.insert(
+            pages_id,
+            Object::Dictionary(
+                dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 },
+            ),
+        );
+        let cat = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        d.trailer.set("Root", cat);
+        let mut buf = Vec::new();
+        d.save_to(&mut buf).unwrap();
+        let e = parse(&buf, &Limits::default()).unwrap_err();
+        assert_eq!(e.code, Code::Limit, "{}", e.msg);
+        // El total por documento también tiene tope.
+        let mut b = Inflate {
+            total: MAX_DOC_INFLATE - 10,
+        };
+        let small = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut small = small;
+        small.write_all(&[0u8; 100]).unwrap();
+        assert_eq!(
+            b.measure(&small.finish().unwrap()).unwrap_err().code,
+            Code::Limit
+        );
     }
 
     #[test]
@@ -1081,6 +1912,9 @@ mod tests {
             assert!(PAGE_NUM.is_match(p), "{p}");
         }
         assert!(!PAGE_NUM.is_match("2026 results"));
-        assert_eq!(hf_key(1, "Informe 2026 — pág 3"), hf_key(1, "Informe 2026 — pág 14"));
+        assert_eq!(
+            hf_key(1, "Informe 2026 — pág 3"),
+            hf_key(1, "Informe 2026 — pág 14")
+        );
     }
 }

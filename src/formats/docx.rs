@@ -4,13 +4,14 @@
 
 use crate::doc::{Block, Doc, Node};
 use crate::error::{Res, TzError};
-use crate::safety::{read_entry, Limits, Zip};
-use quick_xml::events::{BytesStart, Event};
+use crate::safety::{Limits, Zip, read_entry};
 use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
 use std::collections::HashMap;
 
 pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
-    let xml = read_entry(z, "word/document.xml", lim)?.ok_or_else(|| TzError::parse("docx: word/document.xml missing"))?;
+    let xml = read_entry(z, "word/document.xml", lim)?
+        .ok_or_else(|| TzError::parse("docx: word/document.xml missing"))?;
     let styles = match read_entry(z, "word/styles.xml", lim)? {
         Some(b) => parse_styles(&b)?,
         None => HashMap::new(),
@@ -19,7 +20,10 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         Some(b) => parse_numbering(&b)?,
         None => Numbering::default(),
     };
-    let mut doc = Doc::new("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    let mut doc = Doc::new(
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
     let (nodes, hidden) = parse_document(&xml, &styles, &numbering)?;
     doc.nodes = nodes;
     doc.hidden = hidden;
@@ -33,7 +37,14 @@ fn local(e: &BytesStart) -> String {
 }
 
 fn attr(e: &BytesStart, key: &str) -> Option<String> {
-    e.attributes().flatten().find(|a| a.key.local_name().as_ref() == key).and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
+    e.attributes()
+        .flatten()
+        .find(|a| a.key.local_name().as_ref() == key)
+        .and_then(|a| {
+            a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .ok()
+                .map(|v| v.into_owned())
+        })
 }
 
 /// Resuelve una referencia general (`&amp;`, `&#x41;`).
@@ -49,7 +60,9 @@ fn resolve_ref(name: &str) -> Option<char> {
                 Some(h) => (h, 16),
                 None => (&n[1..], 10),
             };
-            u32::from_str_radix(digits, radix).ok().and_then(char::from_u32)
+            u32::from_str_radix(digits, radix)
+                .ok()
+                .and_then(char::from_u32)
         }
         _ => None,
     }
@@ -61,8 +74,107 @@ fn xml_err(e: impl std::fmt::Display) -> TzError {
 
 // ---------- estilos ----------
 
+/// Propiedades de run (directas o heredadas de un estilo).
+#[derive(Default, Clone)]
+struct RProps {
+    vanish: Option<bool>,
+    sz: Option<u32>,
+    color: Option<String>,
+    theme: Option<String>,
+    fill: Option<String>,
+    highlight: Option<String>,
+}
+
+impl RProps {
+    fn fill_from(&mut self, o: &RProps) {
+        self.vanish = self.vanish.or(o.vanish);
+        self.sz = self.sz.or(o.sz);
+        if self.color.is_none() && self.theme.is_none() {
+            self.color.clone_from(&o.color);
+            self.theme.clone_from(&o.theme);
+        }
+        if self.fill.is_none() {
+            self.fill.clone_from(&o.fill);
+        }
+        if self.highlight.is_none() {
+            self.highlight.clone_from(&o.highlight);
+        }
+    }
+
+    /// Aplica una etiqueta hija de `w:rPr`.
+    fn set(&mut self, name: &str, e: &BytesStart) {
+        match name {
+            "vanish" => {
+                self.vanish = Some(!attr(e, "val").is_some_and(|v| {
+                    matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off")
+                }))
+            }
+            "sz" => self.sz = attr(e, "val").and_then(|v| v.parse().ok()),
+            "color" => {
+                self.color = attr(e, "val").map(|v| v.to_ascii_lowercase());
+                self.theme = attr(e, "themeColor").map(|v| v.to_ascii_lowercase());
+            }
+            "shd" => self.fill = attr(e, "fill").map(|v| v.to_ascii_lowercase()),
+            "highlight" => self.highlight = attr(e, "val").map(|v| v.to_ascii_lowercase()),
+            _ => {}
+        }
+    }
+}
+
+fn near_white(hex: &str) -> bool {
+    hex.len() == 6
+        && hex.is_ascii()
+        && (0..3).all(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).is_ok_and(|v| v >= 0xF0))
+}
+
+/// Combina las propiedades del run con las de `rStyle` y del estilo de párrafo.
+fn effective(
+    styles: &HashMap<String, Style>,
+    run: &RProps,
+    rstyle: Option<&str>,
+    pstyle: Option<&str>,
+) -> RProps {
+    let mut out = run.clone();
+    for sid in [rstyle, pstyle].into_iter().flatten() {
+        let mut cur = styles.get(sid);
+        for _ in 0..12 {
+            let Some(st) = cur else { break };
+            out.fill_from(&st.rpr);
+            cur = st.based_on.as_deref().and_then(|b| styles.get(b));
+        }
+    }
+    out
+}
+
+/// `fill_area`: sombreado de párrafo o celda, si lo hay.
+fn run_hidden(p: &RProps, area_fill: Option<&str>) -> bool {
+    if p.vanish == Some(true) || p.sz.is_some_and(|s| s < 2) {
+        return true;
+    }
+    let theme_white = p
+        .theme
+        .as_deref()
+        .is_some_and(|t| matches!(t, "background1" | "bg1"));
+    let color = p.color.as_deref().filter(|c| *c != "auto");
+    let white = theme_white || color.is_some_and(near_white);
+    let hl = match p.highlight.as_deref() {
+        Some("none") | None => None,
+        Some("white") => Some("ffffff"),
+        Some(_) => Some("000000"),
+    };
+    let fill = hl
+        .or(p.fill.as_deref())
+        .or(area_fill)
+        .filter(|f| *f != "auto" && !f.is_empty());
+    match fill {
+        None => white,
+        Some(f) => (white && near_white(f)) || color.is_some_and(|c| c == f),
+    }
+}
+
 #[derive(Default, Clone)]
 struct Style {
+    rpr: RProps,
     name: String,
     based_on: Option<String>,
     outline: Option<u8>,
@@ -73,7 +185,7 @@ fn parse_styles(xml: &[u8]) -> Res<HashMap<String, Style>> {
     let mut r = Reader::from_reader(xml);
     let mut map = HashMap::new();
     let mut cur: Option<(String, Style)> = None;
-    let (mut in_ppr, mut in_numpr) = (false, false);
+    let (mut in_ppr, mut in_numpr, mut in_rpr) = (false, false, false);
     let mut num_id: Option<String> = None;
     let mut ilvl = 0u8;
     loop {
@@ -105,6 +217,12 @@ fn parse_styles(xml: &[u8]) -> Res<HashMap<String, Style>> {
                     }
                 }
                 "pPr" => in_ppr = cur.is_some(),
+                "rPr" => in_rpr = cur.is_some() && !in_ppr,
+                "vanish" | "sz" | "color" | "shd" | "highlight" if in_rpr => {
+                    if let Some((_, s)) = cur.as_mut() {
+                        s.rpr.set(name.as_str(), e);
+                    }
+                }
                 "outlineLvl" if in_ppr => {
                     if let Some((_, s)) = cur.as_mut() {
                         s.outline = attr(e, "val").and_then(|v| v.parse().ok());
@@ -116,7 +234,9 @@ fn parse_styles(xml: &[u8]) -> Res<HashMap<String, Style>> {
                     ilvl = 0;
                 }
                 "numId" if in_numpr => num_id = attr(e, "val"),
-                "ilvl" if in_numpr => ilvl = attr(e, "val").and_then(|v| v.parse().ok()).unwrap_or(0),
+                "ilvl" if in_numpr => {
+                    ilvl = attr(e, "val").and_then(|v| v.parse().ok()).unwrap_or(0)
+                }
                 _ => {}
             }
         }
@@ -129,6 +249,7 @@ fn parse_styles(xml: &[u8]) -> Res<HashMap<String, Style>> {
                     }
                 }
                 "pPr" => in_ppr = false,
+                "rPr" => in_rpr = false,
                 "style" => {
                     if let Some((id, s)) = cur.take() {
                         map.insert(id, s);
@@ -175,7 +296,9 @@ fn name_level(name: &str) -> Option<u8> {
     if matches!(n.as_str(), "title" | "título" | "titulo") {
         return Some(1);
     }
-    let rest = ["heading", "título", "titulo"].iter().find_map(|p| n.strip_prefix(p))?;
+    let rest = ["heading", "título", "titulo"]
+        .iter()
+        .find_map(|p| n.strip_prefix(p))?;
     let d: u8 = rest.trim().parse().ok()?;
     (1..=9).contains(&d).then(|| d.min(6))
 }
@@ -192,16 +315,25 @@ struct Numbering {
 
 impl Numbering {
     fn ordered(&self, num_id: &str, ilvl: u8) -> bool {
-        let Some(abs) = self.nums.get(num_id) else { return false };
-        let Some(f) = self.fmts.get(&(abs.clone(), ilvl)) else { return false };
-        f.starts_with("decimal") || f.contains("Letter") || f.contains("Roman") || f.contains("ordinal") || f.contains("cardinal")
+        let Some(abs) = self.nums.get(num_id) else {
+            return false;
+        };
+        let Some(f) = self.fmts.get(&(abs.clone(), ilvl)) else {
+            return false;
+        };
+        f.starts_with("decimal")
+            || f.contains("Letter")
+            || f.contains("Roman")
+            || f.contains("ordinal")
+            || f.contains("cardinal")
     }
 }
 
 fn parse_numbering(xml: &[u8]) -> Res<Numbering> {
     let mut r = Reader::from_reader(xml);
     let mut n = Numbering::default();
-    let (mut abs, mut num, mut lvl): (Option<String>, Option<String>, Option<u8>) = (None, None, None);
+    let (mut abs, mut num, mut lvl): (Option<String>, Option<String>, Option<u8>) =
+        (None, None, None);
     let mut in_override = false;
     loop {
         let ev = r.read_event().map_err(xml_err)?;
@@ -221,7 +353,9 @@ fn parse_numbering(xml: &[u8]) -> Res<Numbering> {
             let e = e.unwrap();
             match name.as_str() {
                 "abstractNum" => abs = attr(e, "abstractNumId"),
-                "lvl" if abs.is_some() && !in_override => lvl = attr(e, "ilvl").and_then(|v| v.parse().ok()),
+                "lvl" if abs.is_some() && !in_override => {
+                    lvl = attr(e, "ilvl").and_then(|v| v.parse().ok())
+                }
                 "numFmt" if abs.is_some() => {
                     if let (Some(a), Some(l), Some(f)) = (&abs, lvl, attr(e, "val")) {
                         n.fmts.entry((a.clone(), l)).or_insert(f);
@@ -260,10 +394,8 @@ fn parse_numbering(xml: &[u8]) -> Res<Numbering> {
 #[derive(Default)]
 struct Run {
     text: String,
-    vanish: bool,
-    sz: Option<u32>,
-    color: Option<String>,
-    shaded: bool,
+    p: RProps,
+    rstyle: Option<String>,
 }
 
 #[derive(Default)]
@@ -273,6 +405,8 @@ struct Para {
     outline: Option<u8>,
     num: Option<(String, u8)>,
     run: Option<Run>,
+    /// Sombreado del párrafo o de la celda que lo contiene.
+    fill: Option<String>,
 }
 
 #[derive(Default)]
@@ -280,6 +414,7 @@ struct Table {
     rows: Vec<Vec<String>>,
     row: Vec<String>,
     cell: Option<Vec<String>>,
+    cell_fill: Option<String>,
 }
 
 struct Pending {
@@ -299,7 +434,10 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn flush_list(&mut self) {
         if let Some(l) = self.list.take() {
-            self.nodes.push(Node::new(Block::List { ordered: l.ordered, items: l.items }));
+            self.nodes.push(Node::new(Block::List {
+                ordered: l.ordered,
+                items: l.items,
+            }));
         }
     }
 
@@ -321,26 +459,50 @@ impl Ctx<'_> {
         if let Some(level) = level {
             return self.push(Block::Heading { level, text });
         }
-        let num = p.num.or_else(|| p.style.as_deref().and_then(|s| style_num(self.styles, s)));
+        let num = p
+            .num
+            .or_else(|| p.style.as_deref().and_then(|s| style_num(self.styles, s)));
         match num {
             Some((id, lvl)) if id != "0" => {
                 let ordered = self.numbering.ordered(&id, lvl);
-                if self.list.as_ref().is_some_and(|l| lvl == 0 && l.num_id != id) {
+                if self
+                    .list
+                    .as_ref()
+                    .is_some_and(|l| lvl == 0 && l.num_id != id)
+                {
                     self.flush_list();
                 }
-                self.list.get_or_insert_with(|| Pending { ordered, num_id: id, items: Vec::new() }).items.push(text);
+                self.list
+                    .get_or_insert_with(|| Pending {
+                        ordered,
+                        num_id: id,
+                        items: Vec::new(),
+                    })
+                    .items
+                    .push(text);
             }
             _ => self.push(Block::Para(text)),
         }
     }
 }
 
-fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbering) -> Res<(Vec<Node>, u32)> {
+fn parse_document(
+    xml: &[u8],
+    styles: &HashMap<String, Style>,
+    numbering: &Numbering,
+) -> Res<(Vec<Node>, u32)> {
     let mut r = Reader::from_reader(xml);
-    let mut cx = Ctx { styles, numbering, nodes: Vec::new(), list: None, hidden: 0 };
+    let mut cx = Ctx {
+        styles,
+        numbering,
+        nodes: Vec::new(),
+        list: None,
+        hidden: 0,
+    };
     let mut paras: Vec<Para> = Vec::new();
     let mut tables: Vec<Table> = Vec::new();
-    let (mut in_t, mut in_ppr, mut in_rpr, mut in_numpr) = (false, false, false, false);
+    let (mut in_t, mut in_ppr, mut in_rpr, mut in_numpr, mut in_tcpr) =
+        (false, false, false, false, false);
     let (mut del, mut fallback, mut ppr_change) = (0u32, 0u32, 0u32);
     let mut num_id: Option<String> = None;
     let mut ilvl = 0u8;
@@ -362,7 +524,10 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
                 continue;
             }
             Event::GeneralRef(rf) if in_t && del == 0 && fallback == 0 => {
-                if let (Some(run), Some(c)) = (paras.last_mut().and_then(|p| p.run.as_mut()), resolve_ref(rf)) {
+                if let (Some(run), Some(c)) = (
+                    paras.last_mut().and_then(|p| p.run.as_mut()),
+                    resolve_ref(rf),
+                ) {
                     run.text.push(c);
                 }
                 continue;
@@ -398,7 +563,10 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
             let e = e.unwrap();
             match name.as_str() {
                 "del" => del += 1,
-                "p" => paras.push(Para::default()),
+                "p" => paras.push(Para {
+                    fill: tables.last().and_then(|t| t.cell_fill.clone()),
+                    ..Para::default()
+                }),
                 "pPr" => in_ppr = true,
                 "pPrChange" => ppr_change += 1,
                 "numPr" if in_ppr && ppr_change == 0 => {
@@ -407,7 +575,9 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
                     ilvl = 0;
                 }
                 "numId" if in_numpr => num_id = attr(e, "val"),
-                "ilvl" if in_numpr => ilvl = attr(e, "val").and_then(|v| v.parse().ok()).unwrap_or(0),
+                "ilvl" if in_numpr => {
+                    ilvl = attr(e, "val").and_then(|v| v.parse().ok()).unwrap_or(0)
+                }
                 "pStyle" if in_ppr && ppr_change == 0 => {
                     if let Some(p) = paras.last_mut() {
                         p.style = attr(e, "val");
@@ -424,40 +594,38 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
                     }
                 }
                 "rPr" => in_rpr = paras.last().is_some_and(|p| p.run.is_some()),
-                "vanish" if in_rpr => {
-                    let off = attr(e, "val").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off"));
+                "vanish" | "sz" | "color" | "highlight" if in_rpr => {
                     if let Some(run) = cur_run(&mut paras) {
-                        run.vanish = !off;
-                    }
-                }
-                "sz" if in_rpr => {
-                    if let Some(run) = cur_run(&mut paras) {
-                        run.sz = attr(e, "val").and_then(|v| v.parse().ok());
-                    }
-                }
-                "color" if in_rpr => {
-                    if let Some(run) = cur_run(&mut paras) {
-                        run.color = attr(e, "val").map(|v| v.to_ascii_lowercase());
+                        run.p.set(name.as_str(), e);
                     }
                 }
                 "shd" if in_rpr => {
-                    let fill = attr(e, "fill").map(|v| v.to_ascii_lowercase());
                     if let Some(run) = cur_run(&mut paras) {
-                        run.shaded = fill.is_some_and(|f| f != "auto" && !f.is_empty());
+                        run.p.set("shd", e);
                     }
                 }
-                "highlight" if in_rpr => {
-                    let none = attr(e, "val").is_none_or(|v| v.eq_ignore_ascii_case("none"));
-                    if let Some(run) = cur_run(&mut paras) {
-                        run.shaded |= !none;
+                "shd" if in_tcpr => {
+                    if let Some(t) = tables.last_mut() {
+                        t.cell_fill = attr(e, "fill").map(|v| v.to_ascii_lowercase());
                     }
                 }
+                "shd" if in_ppr && ppr_change == 0 => {
+                    if let Some(p) = paras.last_mut() {
+                        p.fill = attr(e, "fill").map(|v| v.to_ascii_lowercase());
+                    }
+                }
+                "rStyle" if in_rpr => {
+                    if let Some(run) = cur_run(&mut paras) {
+                        run.rstyle = attr(e, "val");
+                    }
+                }
+                "tcPr" => in_tcpr = true,
                 "t" if !close => in_t = true,
                 "tab" | "br" | "cr" if !in_ppr && !in_rpr => {
-                    if del == 0 {
-                        if let Some(run) = cur_run(&mut paras) {
-                            run.text.push(' ');
-                        }
+                    if del == 0
+                        && let Some(run) = cur_run(&mut paras)
+                    {
+                        run.text.push(' ');
                     }
                 }
                 "noBreakHyphen" if del == 0 && !in_rpr => {
@@ -467,7 +635,10 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
                 }
                 "tbl" => tables.push(Table::default()),
                 "tr" if tables.len() == 1 => tables[0].row.clear(),
-                "tc" if tables.len() == 1 => tables[0].cell = Some(Vec::new()),
+                "tc" if tables.len() == 1 => {
+                    tables[0].cell = Some(Vec::new());
+                    tables[0].cell_fill = None;
+                }
                 _ => {}
             }
         }
@@ -478,6 +649,7 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
                 "pPr" => in_ppr = false,
                 "pPrChange" => ppr_change = ppr_change.saturating_sub(1),
                 "rPr" => in_rpr = false,
+                "tcPr" => in_tcpr = false,
                 "numPr" if in_numpr => {
                     in_numpr = false;
                     if let (Some(p), Some(n)) = (paras.last_mut(), num_id.take()) {
@@ -485,18 +657,17 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
                     }
                 }
                 "r" => {
-                    if let Some(p) = paras.last_mut() {
-                        if let Some(run) = p.run.take() {
-                            let hide = run.vanish
-                                || run.sz.is_some_and(|s| s < 2)
-                                || (!run.shaded && run.color.as_deref() == Some("ffffff"));
-                            if hide {
-                                if !run.text.trim().is_empty() {
-                                    cx.hidden += 1;
-                                }
-                            } else {
-                                p.text.push_str(&run.text);
+                    if let Some(p) = paras.last_mut()
+                        && let Some(run) = p.run.take()
+                    {
+                        let eff =
+                            effective(styles, &run.p, run.rstyle.as_deref(), p.style.as_deref());
+                        if run_hidden(&eff, p.fill.as_deref()) {
+                            if !run.text.trim().is_empty() {
+                                cx.hidden += 1;
                             }
+                        } else {
+                            p.text.push_str(&run.text);
                         }
                     }
                 }
@@ -505,10 +676,10 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
                         match tables.first_mut() {
                             Some(t) => {
                                 let s = p.text.trim().to_string();
-                                if !s.is_empty() {
-                                    if let Some(c) = t.cell.as_mut() {
-                                        c.push(s);
-                                    }
+                                if !s.is_empty()
+                                    && let Some(c) = t.cell.as_mut()
+                                {
+                                    c.push(s);
                                 }
                             }
                             None => cx.emit(p),
@@ -527,12 +698,16 @@ fn parse_document(xml: &[u8], styles: &HashMap<String, Style>, numbering: &Numbe
                     t.rows.push(row);
                 }
                 "tbl" => {
-                    if let Some(t) = tables.pop() {
-                        if tables.is_empty() {
-                            let rows: Vec<Vec<String>> = t.rows.into_iter().filter(|r| r.iter().any(|c| !c.is_empty())).collect();
-                            if !rows.is_empty() {
-                                cx.push(Block::Table { name: None, rows });
-                            }
+                    if let Some(t) = tables.pop()
+                        && tables.is_empty()
+                    {
+                        let rows: Vec<Vec<String>> = t
+                            .rows
+                            .into_iter()
+                            .filter(|r| r.iter().any(|c| !c.is_empty()))
+                            .collect();
+                        if !rows.is_empty() {
+                            cx.push(Block::Table { name: None, rows });
                         }
                     }
                 }
@@ -561,7 +736,11 @@ mod tests {
             let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
             let o = zip::write::SimpleFileOptions::default();
             w.start_file("word/document.xml", o).unwrap();
-            write!(w, "<w:document {ns}><w:body>{doc_body}</w:body></w:document>").unwrap();
+            write!(
+                w,
+                "<w:document {ns}><w:body>{doc_body}</w:body></w:document>"
+            )
+            .unwrap();
             w.start_file("word/styles.xml", o).unwrap();
             write!(w, "<w:styles {ns}>{styles}</w:styles>").unwrap();
             w.start_file("word/numbering.xml", o).unwrap();
@@ -587,7 +766,9 @@ mod tests {
     }
 
     fn p(style: &str, text: &str) -> String {
-        format!("<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+        format!(
+            "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
+        )
     }
 
     #[test]
@@ -606,20 +787,67 @@ mod tests {
         );
         let d = run(&body);
         let b: Vec<_> = d.nodes.iter().map(|n| n.block.clone()).collect();
-        assert_eq!(b[0], Block::Heading { level: 1, text: "Titulo".into() });
-        assert_eq!(b[1], Block::Heading { level: 1, text: "Cap".into() });
-        assert_eq!(b[2], Block::Heading { level: 2, text: "Custom".into() });
-        assert_eq!(b[3], Block::Heading { level: 1, text: "Hijo".into() });
+        assert_eq!(
+            b[0],
+            Block::Heading {
+                level: 1,
+                text: "Titulo".into()
+            }
+        );
+        assert_eq!(
+            b[1],
+            Block::Heading {
+                level: 1,
+                text: "Cap".into()
+            }
+        );
+        assert_eq!(
+            b[2],
+            Block::Heading {
+                level: 2,
+                text: "Custom".into()
+            }
+        );
+        assert_eq!(
+            b[3],
+            Block::Heading {
+                level: 1,
+                text: "Hijo".into()
+            }
+        );
         assert_eq!(b[4], Block::Para("Hola & adi os-".into()));
-        assert_eq!(b[5], Block::List { ordered: true, items: vec!["uno".into(), "dos".into()] });
-        assert_eq!(b[6], Block::List { ordered: false, items: vec!["viñeta".into()] });
-        assert_eq!(b[7], Block::Table { name: None, rows: vec![vec!["A".into(), "B b2".into()], vec!["n".into(), "2".into()]] });
+        assert_eq!(
+            b[5],
+            Block::List {
+                ordered: true,
+                items: vec!["uno".into(), "dos".into()]
+            }
+        );
+        assert_eq!(
+            b[6],
+            Block::List {
+                ordered: false,
+                items: vec!["viñeta".into()]
+            }
+        );
+        assert_eq!(
+            b[7],
+            Block::Table {
+                name: None,
+                rows: vec![
+                    vec!["A".into(), "B b2".into()],
+                    vec!["n".into(), "2".into()]
+                ]
+            }
+        );
         assert_eq!(d.hidden, 0);
     }
 
     #[test]
     fn skips_deletions_and_fields() {
-        let d = run("<w:p><w:r><w:t>ok</w:t></w:r><w:del><w:r><w:delText>borrado</w:delText></w:r></w:del><w:r><w:instrText>HYPERLINK x</w:instrText></w:r><w:r><w:webHidden/><w:t> 12</w:t></w:r></w:p>");
+        let d = run(
+            "<w:p><w:r><w:t>ok</w:t></w:r><w:del><w:r><w:delText>borrado</w:delText></w:r></w:del><w:r><w:instrText>HYPERLINK x</w:instrText></w:r><w:r><w:webHidden/><w:t> 12</w:t></w:r></w:p>",
+        );
         assert_eq!(d.nodes[0].block, Block::Para("ok 12".into()));
         assert_eq!(d.hidden, 0);
     }
@@ -640,6 +868,53 @@ mod tests {
         assert!(!all.contains("IGNORE"), "{all}");
         assert!(all.contains("visible shown onblack"), "{all}");
         assert_eq!(d.hidden, 3);
+    }
+
+    #[test]
+    fn hidden_gaps() {
+        let a = "IGNORE";
+        let r = |rpr: &str, t: &str| format!("<w:r><w:rPr>{rpr}</w:rPr><w:t>{t}</w:t></w:r>");
+        let body = format!(
+            "<w:p>{}{}{}{}{}{}{}{}{}{}</w:p>\
+             <w:tbl><w:tr><w:tc><w:tcPr><w:shd w:fill=\"000000\"/></w:tcPr><w:p>{}</w:p></w:tc></w:tr></w:tbl>",
+            r(
+                "<w:color w:val=\"FFFFFF\"/><w:shd w:val=\"clear\" w:fill=\"FFFFFF\"/>",
+                &format!("{a}1")
+            ),
+            r("<w:color w:val=\"FAFAFA\"/>", &format!("{a}2")),
+            r(
+                "<w:color w:val=\"000000\" w:themeColor=\"background1\"/>",
+                &format!("{a}3")
+            ),
+            r("<w:rStyle w:val=\"Hid\"/>", &format!("{a}4")),
+            r("<w:rStyle w:val=\"Kid\"/>", &format!("{a}5")),
+            r("<w:rStyle w:val=\"Wht\"/>", &format!("{a}6")),
+            r(
+                "<w:color w:val=\"336699\"/><w:shd w:fill=\"336699\"/>",
+                &format!("{a}7")
+            ),
+            r(
+                "<w:color w:val=\"FFFFFF\"/><w:shd w:fill=\"1F1F1F\"/>",
+                "ok1"
+            ),
+            r(
+                "<w:color w:val=\"000000\" w:themeColor=\"background1\"/><w:shd w:fill=\"222222\"/>",
+                " ok2"
+            ),
+            r("", " ok3"),
+            r("<w:color w:val=\"FFFFFF\"/>", "ok4")
+        );
+        let styles = "<w:style w:styleId=\"Hid\"><w:name w:val=\"H\"/><w:rPr><w:vanish/></w:rPr></w:style>\
+            <w:style w:styleId=\"Kid\"><w:name w:val=\"K\"/><w:basedOn w:val=\"Hid\"/></w:style>\
+            <w:style w:styleId=\"Wht\"><w:name w:val=\"W\"/><w:rPr><w:color w:val=\"FFFFFF\"/></w:rPr></w:style>";
+        let bytes = build(&body, styles, "");
+        let lim = Limits::default();
+        let mut z = open_zip(&bytes, &lim).unwrap();
+        let d = parse(&mut z, &lim).unwrap();
+        let all = format!("{:?}", d.nodes);
+        assert!(!all.contains(a), "{all}");
+        assert!(all.contains("ok1 ok2 ok3") && all.contains("ok4"), "{all}");
+        assert_eq!(d.hidden, 7);
     }
 
     #[test]

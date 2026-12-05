@@ -46,12 +46,10 @@ fn strip_comments(text: &str) -> (Vec<String>, u32) {
             out.push(line.to_string());
             continue;
         }
-        if !in_comment {
-            if let Some((c, n, _)) = fence_open(line) {
-                fence = Some((c, n));
-                out.push(line.to_string());
-                continue;
-            }
+        if !in_comment && let Some((c, n, _)) = fence_open(line) {
+            fence = Some((c, n));
+            out.push(line.to_string());
+            continue;
         }
         let (clean, had) = strip_line(line, &mut in_comment, &mut hidden);
         if had && clean.trim().is_empty() {
@@ -115,7 +113,10 @@ fn blocks(ls: &[String], doc: &mut Doc) {
                 i += 1;
             }
             i += 1; // línea de cierre (o final del documento)
-            doc.nodes.push(Node::new(Block::Code { lang, text: body.join("\n") }));
+            doc.nodes.push(Node::new(Block::Code {
+                lang,
+                text: body.join("\n"),
+            }));
             continue;
         }
         if let Some((level, text)) = atx(t) {
@@ -164,7 +165,10 @@ fn blocks(ls: &[String], doc: &mut Doc) {
             }
             para.push(ls[i].trim());
             if let Some(level) = ls.get(i + 1).and_then(|u| setext_level(u)) {
-                doc.nodes.push(Node::new(Block::Heading { level, text: para.join(" ") }));
+                doc.nodes.push(Node::new(Block::Heading {
+                    level,
+                    text: para.join(" "),
+                }));
                 para.clear();
                 i += 2;
                 break;
@@ -255,7 +259,10 @@ fn list_marker(line: &str) -> Option<(bool, &str)> {
     let digits = t.bytes().take_while(u8::is_ascii_digit).count();
     if (1..=9).contains(&digits) {
         let after = &t[digits..];
-        if let Some(rest) = after.strip_prefix(". ").or_else(|| after.strip_prefix(") ")) {
+        if let Some(rest) = after
+            .strip_prefix(". ")
+            .or_else(|| after.strip_prefix(") "))
+        {
             return Some((true, rest.trim()));
         }
     }
@@ -307,7 +314,9 @@ fn is_table_start(ls: &[String], i: usize) -> bool {
 
 fn is_delim_row(s: &str) -> bool {
     let t = s.trim();
-    t.contains('|') && t.contains('-') && t.chars().all(|c| matches!(c, '|' | ':' | '-' | ' ' | '\t'))
+    t.contains('|')
+        && t.contains('-')
+        && t.chars().all(|c| matches!(c, '|' | ':' | '-' | ' ' | '\t'))
 }
 
 /// Celdas de una fila de tabla: sin pipes de borde, `\|` es un pipe literal.
@@ -369,10 +378,22 @@ mod tests {
         assert_eq!(
             blocks_of(&d),
             [
-                Block::Heading { level: 1, text: "Uno".into() },
-                Block::Heading { level: 2, text: "Dos".into() },
-                Block::Heading { level: 1, text: "Título".into() },
-                Block::Heading { level: 2, text: "Sub".into() },
+                Block::Heading {
+                    level: 1,
+                    text: "Uno".into()
+                },
+                Block::Heading {
+                    level: 2,
+                    text: "Dos".into()
+                },
+                Block::Heading {
+                    level: 1,
+                    text: "Título".into()
+                },
+                Block::Heading {
+                    level: 2,
+                    text: "Sub".into()
+                },
                 Block::Para("#sin-espacio".into()),
             ]
         );
@@ -380,13 +401,21 @@ mod tests {
 
     #[test]
     fn fenced_code_is_verbatim() {
-        let d = md("```rust extra\n# no es título\n<!-- no es comentario -->\n  indent\n```\n\n~~~\nx\n~~~\n");
+        let d = md(
+            "```rust extra\n# no es título\n<!-- no es comentario -->\n  indent\n```\n\n~~~\nx\n~~~\n",
+        );
         assert_eq!(d.hidden, 0);
         assert_eq!(
             blocks_of(&d),
             [
-                Block::Code { lang: Some("rust".into()), text: "# no es título\n<!-- no es comentario -->\n  indent".into() },
-                Block::Code { lang: None, text: "x".into() },
+                Block::Code {
+                    lang: Some("rust".into()),
+                    text: "# no es título\n<!-- no es comentario -->\n  indent".into()
+                },
+                Block::Code {
+                    lang: None,
+                    text: "x".into()
+                },
             ]
         );
     }
@@ -397,8 +426,14 @@ mod tests {
         assert_eq!(
             blocks_of(&d),
             [
-                Block::List { ordered: false, items: vec!["uno sigue aquí".into(), "anidado".into(), "dos".into()] },
-                Block::List { ordered: true, items: vec!["primero".into(), "segundo".into()] },
+                Block::List {
+                    ordered: false,
+                    items: vec!["uno sigue aquí".into(), "anidado".into(), "dos".into()]
+                },
+                Block::List {
+                    ordered: true,
+                    items: vec!["primero".into(), "segundo".into()]
+                },
             ]
         );
     }
@@ -424,7 +459,10 @@ mod tests {
         let d = md("> cita\n> segunda\n\nuna\notra línea\n\n---\n");
         assert_eq!(
             blocks_of(&d),
-            [Block::Para("cita segunda".into()), Block::Para("una otra línea".into())]
+            [
+                Block::Para("cita segunda".into()),
+                Block::Para("una otra línea".into())
+            ]
         );
     }
 
@@ -441,7 +479,13 @@ mod tests {
         let d = parse("primera\nlínea\n\n\nsegunda\n", false).unwrap();
         assert_eq!(d.format, "txt");
         assert_eq!(d.mime, "text/plain");
-        assert_eq!(blocks_of(&d), [Block::Para("primera línea".into()), Block::Para("segunda".into())]);
+        assert_eq!(
+            blocks_of(&d),
+            [
+                Block::Para("primera línea".into()),
+                Block::Para("segunda".into())
+            ]
+        );
     }
 
     #[test]

@@ -11,6 +11,11 @@ pub struct Limits {
     pub max_unzipped_bytes: u64,
     /// Ratio máximo descomprimido/comprimido para entradas > 1 MiB.
     pub max_ratio: u64,
+    /// Tope real por entrada leída.
+    pub max_entry_bytes: u64,
+    /// Bytes descomprimidos leídos ya en este archivo (presupuesto común a
+    /// todas las lecturas; `main::load` lo pone a 0 por archivo).
+    pub read_total: std::cell::Cell<u64>,
 }
 
 impl Default for Limits {
@@ -18,8 +23,10 @@ impl Default for Limits {
         Limits {
             max_file_bytes: 256 << 20,
             max_zip_entries: 20_000,
-            max_unzipped_bytes: 1 << 30,
+            max_unzipped_bytes: 512 << 20,
             max_ratio: 200,
+            max_entry_bytes: 256 << 20,
+            read_total: std::cell::Cell::new(0),
         }
     }
 }
@@ -29,23 +36,38 @@ pub type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
 /// Abre un zip y valida TODAS las entradas antes de leer nada: número,
 /// tamaño total declarado y ratio de compresión.
 pub fn open_zip<'a>(bytes: &'a [u8], lim: &Limits) -> Res<Zip<'a>> {
-    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| TzError::parse(format!("zip: {e}")))?;
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| TzError::parse(format!("zip: {e}")))?;
     if z.len() > lim.max_zip_entries {
-        return Err(TzError::limit(format!("zip has {} entries (max {})", z.len(), lim.max_zip_entries)));
+        return Err(TzError::limit(format!(
+            "zip has {} entries (max {})",
+            z.len(),
+            lim.max_zip_entries
+        )));
     }
     let mut total: u64 = 0;
     for i in 0..z.len() {
-        let f = z.by_index_raw(i).map_err(|e| TzError::parse(format!("zip entry: {e}")))?;
+        let f = z
+            .by_index_raw(i)
+            .map_err(|e| TzError::parse(format!("zip entry: {e}")))?;
         if f.encrypted() {
             return Err(TzError::encrypted());
         }
         let (u, c) = (f.size(), f.compressed_size().max(1));
         total = total.saturating_add(u);
         if total > lim.max_unzipped_bytes {
-            return Err(TzError::limit(format!("zip expands beyond {} bytes", lim.max_unzipped_bytes)));
+            return Err(TzError::limit(format!(
+                "zip expands beyond {} bytes",
+                lim.max_unzipped_bytes
+            )));
         }
         if u > (1 << 20) && u / c > lim.max_ratio {
-            return Err(TzError::limit(format!("zip entry '{}' compression ratio {} > {}", f.name().unwrap_or_default(), u / c, lim.max_ratio)));
+            return Err(TzError::limit(format!(
+                "zip entry '{}' compression ratio {} > {}",
+                f.name().unwrap_or_default(),
+                u / c,
+                lim.max_ratio
+            )));
         }
     }
     Ok(z)
@@ -59,12 +81,18 @@ pub fn read_entry(z: &mut Zip, name: &str, lim: &Limits) -> Res<Option<Vec<u8>>>
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(TzError::parse(format!("zip entry '{name}': {e}"))),
     };
-    let cap = lim.max_unzipped_bytes;
+    let left = lim.max_unzipped_bytes.saturating_sub(lim.read_total.get());
+    let cap = lim.max_entry_bytes.min(left);
     let mut buf = Vec::new();
-    f.take(cap + 1).read_to_end(&mut buf).map_err(|e| TzError::parse(format!("zip entry '{name}': {e}")))?;
+    f.take(cap + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| TzError::parse(format!("zip entry '{name}': {e}")))?;
     if buf.len() as u64 > cap {
-        return Err(TzError::limit(format!("zip entry '{name}' expands beyond {cap} bytes")));
+        return Err(TzError::limit(format!(
+            "zip entry '{name}' exceeds the decompression budget"
+        )));
     }
+    lim.read_total.set(lim.read_total.get() + buf.len() as u64);
     Ok(Some(buf))
 }
 
@@ -77,10 +105,16 @@ pub fn read_entry_str(z: &mut Zip, name: &str, lim: &Limits) -> Res<Option<Strin
 pub fn limit_memory(mb: u64) {
     #[cfg(unix)]
     unsafe {
-        let bytes = (mb << 20) as libc::rlim_t;
-        let mut cur = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        let bytes = mb.saturating_mul(1 << 20) as libc::rlim_t;
+        let mut cur = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
         if libc::getrlimit(libc::RLIMIT_AS, &mut cur) == 0 {
-            let lim = libc::rlimit { rlim_cur: bytes.min(cur.rlim_max), rlim_max: cur.rlim_max };
+            let lim = libc::rlimit {
+                rlim_cur: bytes.min(cur.rlim_max),
+                rlim_max: cur.rlim_max,
+            };
             libc::setrlimit(libc::RLIMIT_AS, &lim);
         }
     }
@@ -91,8 +125,16 @@ pub fn limit_memory(mb: u64) {
 pub fn watchdog(ms: u64) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(ms));
-        let e = TzError::new(Code::Timeout, format!("processing exceeded {ms} ms"), "narrow the request (--pages/--section/fewer files) or raise --timeout-ms");
-        let _ = writeln!(std::io::stderr(), "{}", serde_json::json!({ "error": e.to_json(None) }));
+        let e = TzError::new(
+            Code::Timeout,
+            format!("processing exceeded {ms} ms"),
+            "narrow the request (--pages/--section/fewer files) or raise --timeout-ms",
+        );
+        let _ = writeln!(
+            std::io::stderr(),
+            "{}",
+            serde_json::json!({ "error": e.to_json(None) })
+        );
         std::process::exit(Code::Timeout.exit());
     });
 }
@@ -117,7 +159,7 @@ impl StdoutMute {
             if dn >= 0 {
                 libc::close(dn);
             }
-            return StdoutMute { saved };
+            StdoutMute { saved }
         }
         #[cfg(not(unix))]
         StdoutMute {}

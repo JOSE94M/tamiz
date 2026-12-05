@@ -10,7 +10,7 @@ pub mod text;
 
 use crate::doc::Doc;
 use crate::error::{Code, Res, TzError};
-use crate::safety::{open_zip, read_entry_str, Limits};
+use crate::safety::{Limits, open_zip, read_entry_str};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,15 +21,32 @@ pub enum SheetKind {
 }
 
 pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let head = &bytes[..bytes.len().min(1024)];
 
-    if head.windows(5).any(|w| w == b"%PDF-") {
+    // %PDF- al principio (tras espacios/BOM), o en el primer KiB si la
+    // extensión es .pdf (la especificación tolera basura previa).
+    let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let lead = trimmed
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(0);
+    if trimmed[lead..].starts_with(b"%PDF-")
+        || ext == "pdf" && head.windows(5).any(|w| w == b"%PDF-")
+    {
         return pdf::parse(bytes, lim);
     }
     if bytes.starts_with(b"PK\x03\x04") {
         let mut z = open_zip(bytes, lim)?;
-        let names: Vec<String> = z.file_names().filter_map(Result::ok).map(|n| n.into_owned()).collect();
+        let names: Vec<String> = z
+            .file_names()
+            .filter_map(Result::ok)
+            .map(|n| n.into_owned())
+            .collect();
         let has = |n: &str| names.iter().any(|x| x == n);
         let mimetype = read_entry_str(&mut z, "mimetype", lim)?.unwrap_or_default();
         if has("word/document.xml") {
@@ -38,17 +55,29 @@ pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
         if has("xl/workbook.xml") {
             return sheet::parse(bytes, SheetKind::Xlsx, lim);
         }
-        if mimetype.trim() == "application/epub+zip" || has("META-INF/container.xml") && ext == "epub" {
+        if mimetype.trim() == "application/epub+zip"
+            || has("META-INF/container.xml") && ext == "epub"
+        {
             return epub::parse(&mut z, lim);
         }
         if mimetype.contains("opendocument.spreadsheet") {
             return sheet::parse(bytes, SheetKind::Ods, lim);
         }
-        return Err(unsupported(&format!("zip container ({})", if mimetype.is_empty() { "unknown" } else { mimetype.trim() })));
+        return Err(unsupported(&format!(
+            "zip container ({})",
+            if mimetype.is_empty() {
+                "unknown"
+            } else {
+                mimetype.trim()
+            }
+        )));
     }
     if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
         // OOXML cifrado = contenedor OLE con el flujo "EncryptedPackage".
-        let needle: Vec<u8> = "EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let needle: Vec<u8> = "EncryptedPackage"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
         if bytes.windows(needle.len()).any(|w| w == needle.as_slice()) {
             return Err(TzError::encrypted());
         }
@@ -59,18 +88,25 @@ pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
     }
 
     let text = decode_text(bytes).ok_or_else(|| {
-        let mime = infer::get(bytes).map(|t| t.mime_type()).unwrap_or("application/octet-stream");
+        let mime = infer::get(bytes)
+            .map(|t| t.mime_type())
+            .unwrap_or("application/octet-stream");
         unsupported(mime)
     })?;
-    let lower_head: String = text.chars().take(512).collect::<String>().to_ascii_lowercase();
+    let lower_head: String = text
+        .chars()
+        .take(512)
+        .collect::<String>()
+        .to_ascii_lowercase();
     match ext.as_str() {
         "html" | "htm" | "xhtml" => html::parse(&text),
         "csv" => data::csv(&text, b','),
         "tsv" | "tab" => data::csv(&text, b'\t'),
         "json" => data::json(&text),
         "md" | "markdown" | "mdx" => text::parse(&text, true),
-        _ if lower_head.contains("<!doctype html") || lower_head.contains("<html") => html::parse(&text),
-        "txt" | "text" | "log" | "" => text::parse(&text, false),
+        _ if lower_head.contains("<!doctype html") || lower_head.contains("<html") => {
+            html::parse(&text)
+        }
         _ => text::parse(&text, false),
     }
 }
@@ -83,7 +119,18 @@ fn decode_text(b: &[u8]) -> Option<String> {
     }
     for (bom, le) in [([0xFF, 0xFE], true), ([0xFE, 0xFF], false)] {
         if let Some(rest) = b.strip_prefix(&bom) {
-            let u: Vec<u16> = rest.chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
+            let u: Vec<u16> = rest
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| {
+                    if le {
+                        u16::from_le_bytes(c)
+                    } else {
+                        u16::from_be_bytes(c)
+                    }
+                })
+                .collect();
             return Some(String::from_utf16_lossy(&u));
         }
     }
@@ -97,5 +144,9 @@ fn decode_text(b: &[u8]) -> Option<String> {
 }
 
 pub fn unsupported(what: &str) -> TzError {
-    TzError::new(Code::Unsupported, format!("unsupported format: {what}"), "supported: pdf docx xlsx xls ods epub html md txt csv tsv json; convert the file first")
+    TzError::new(
+        Code::Unsupported,
+        format!("unsupported format: {what}"),
+        "supported: pdf docx xlsx xls ods epub html md txt csv tsv json; convert the file first",
+    )
 }

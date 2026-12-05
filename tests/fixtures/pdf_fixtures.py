@@ -20,7 +20,7 @@ def text(x, y, size, s, font="F1"):
     return b"BT /%s %g Tf %g %g Td (" % (font.encode(), size, x, y) + esc(s) + b") Tj ET\n"
 
 
-def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b""):
+def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b"", media=b"0 0 612 792"):
     """pages: lista de contenidos (bytes). extra_objs: {num: bytes} ya numerados desde 100."""
     objs = {}
     font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
@@ -32,8 +32,8 @@ def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b""):
         n += 2
         objs[content_id] = b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream"
         objs[page_id] = (
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R "
-            b"/Resources << /Font << /F1 3 0 R >> %s >> >>" % (content_id, resources)
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [%s] /Contents %d 0 R "
+            b"/Resources << /Font << /F1 3 0 R >> %s >> >>" % (media, content_id, resources)
         )
         kids.append(page_id)
     objs[2] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (b" ".join(b"%d 0 R" % k for k in kids), len(kids))
@@ -131,7 +131,70 @@ def encrypted():
             )
 
 
+def structure():
+    """Patrones de apuntes reales (sintéticos): portada, índice con puntos guía,
+    cabecera de dos líneas, viñetas con glifo más grande, títulos numerados,
+    lista numerada con número mayor, título dibujado tras el texto, título de
+    capítulo repetido y bloque legal final de 12pt."""
+    def header(n):
+        return (text(85, 790, 14, "Guía sintética de pruebas: estructura y")
+                + text(85, 754, 14, "elementos de ejemplo (I)")
+                + text(256, 32, 8, "© Copyright Ejemplo. Todos los derechos reservados")
+                + text(111, 31, 10, str(n)))
+
+    def bullet(y, first, rest=()):
+        c = text(103, y, 12, "\u2022") + text(121, y, 10, first)
+        for i, r in enumerate(rest):
+            c += text(121, y - 14 * (i + 1), 10, r)
+        return c
+
+    def item(y, n, first, rest=()):
+        c = text(103, y, 11, "%d. %s" % (n, first))
+        for i, r in enumerate(rest):
+            c += text(121, y - 14 * (i + 1), 10, r)
+        return c
+
+    lorem = [
+        "La planificación docente organiza el proceso de enseñanza y aprendizaje en",
+        "torno a objetivos claros y criterios de evaluación conocidos de antemano.",
+    ]
+    p1 = text(82, 560, 36, "Guía sintética") + text(82, 515, 36, "de pruebas") + text(77, 360, 22, "Estructura y elementos de ejemplo (I)")
+    p2 = header(2) + text(85, 730, 12, "Índice")
+    toc = [("Presentación", 3), ("1. Qué es una guía", 3), ("1.1. Funciones", 3)]
+    y = 680
+    for t, n in toc:
+        p2 += text(85, y, 11, t + " " + "." * 60 + " %d" % n)
+        y -= 20
+    p2 += text(85, y, 11, "2. La programación de aula y su relación con")
+    p2 += text(106, y - 14, 11, "el centro " + "." * 60 + " 4")
+    y -= 34
+    for t, n in [("2.1. Características", 4), ("Conclusiones", 5)]:
+        p2 += text(85, y, 11, t + " " + "." * 60 + " %d" % n)
+        y -= 20
+    p3 = header(3) + text(85, 728, 14, "Presentación") + para(85, 700, 10, 14, lorem)
+    p3 += text(85, 640, 14, "1. Qué es una guía") + para(85, 612, 10, 14, lorem)
+    p3 += text(85, 560, 12, "1.1. Funciones") + text(85, 533, 10, "Entre sus funciones destacan:")
+    p3 += bullet(512, "Garantizar coherencia entre objetivos, contenidos y", ["evaluación del aprendizaje."])
+    p3 += bullet(470, "Favorecer la inclusión del alumnado.")
+    p3 += para(85, 440, 10, 14, lorem)
+    # Página 4: el título del capítulo se dibuja después del texto.
+    p4 = header(4) + para(85, 660, 10, 14, lorem)
+    p4 += text(85, 600, 12, "2.1. Características") + text(85, 575, 10, "Un buen material debe:")
+    p4 += item(552, 1, "Mantener coherencia curricular con las", ["competencias del currículo."])
+    p4 += item(517, 2, "Presentar claridad conceptual.")
+    p4 += item(496, 3, "Fomentar la participación del grupo.")
+    p4 += text(85, 718, 14, "2. La programación de aula y su relación con") + text(106, 698, 14, "el centro")
+    # Página 5: título de capítulo repetido (estilo diapositiva).
+    p5 = header(5) + text(85, 718, 14, "2. La programación de aula y su relación con") + text(106, 698, 14, "el centro")
+    p5 += para(85, 670, 10, 14, lorem) + text(85, 610, 14, "Conclusiones") + para(85, 582, 10, 14, lorem)
+    legal = ["La utilización no autorizada de esta obra, así", "como los perjuicios ocasionados en los", "derechos de propiedad intelectual e industrial",
+             "de la entidad editora, darán lugar al", "ejercicio de las acciones que legalmente le", "correspondan."]
+    p6 = para(190, 400, 12, 17, legal)
+    write_pdf(os.path.join(HERE, "pdf_structure.pdf"), [p1, p2, p3, p4, p5, p6], media=b"0 0 595 842")
+
+
 if __name__ == "__main__":
+    structure()
     multipage()
     hidden()
     scanned()

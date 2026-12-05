@@ -49,16 +49,32 @@ pub type Res<T> = Result<T, TzError>;
 
 impl TzError {
     pub fn new(code: Code, msg: impl Into<String>, action: impl Into<String>) -> Self {
-        TzError { code, msg: msg.into(), action: action.into() }
+        TzError {
+            code,
+            msg: msg.into(),
+            action: action.into(),
+        }
     }
     pub fn parse(msg: impl Into<String>) -> Self {
-        Self::new(Code::Parse, msg, "file is corrupt or malformed; try `tamiz probe` or skip this file")
+        Self::new(
+            Code::Parse,
+            msg,
+            "file is corrupt or malformed; try `tamiz probe` or skip this file",
+        )
     }
     pub fn limit(msg: impl Into<String>) -> Self {
-        Self::new(Code::Limit, msg, "treat the file as hostile (zip bomb) or oversized and skip it; only the size cap is adjustable (--max-file-mb)")
+        Self::new(
+            Code::Limit,
+            msg,
+            "treat the file as hostile (zip bomb) or oversized and skip it; only the size cap is adjustable (--max-file-mb)",
+        )
     }
     pub fn encrypted() -> Self {
-        Self::new(Code::Encrypted, "file is encrypted or password-protected", "ask the user for a decrypted copy; tamiz never handles passwords")
+        Self::new(
+            Code::Encrypted,
+            "file is encrypted or password-protected",
+            "ask the user for a decrypted copy; tamiz never handles passwords",
+        )
     }
 
     pub fn to_json(&self, path: Option<&str>) -> serde_json::Value {

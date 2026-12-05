@@ -1515,6 +1515,7 @@ dependencies = [
  "calamine",
  "clap",
  "csv",
+ "flate2",
  "glob",
  "infer",
  "libc",
@@ -1524,6 +1525,7 @@ dependencies = [
  "scraper",
  "serde_json",
  "tiktoken-rs",
+ "unicode-normalization",
  "zip",
 ]
 

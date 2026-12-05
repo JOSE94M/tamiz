@@ -1,26 +1,32 @@
 //! Perfil anatómico (HU-02) y mapa estructural (outline) en JSON compacto.
 
-use crate::doc::{Block, Doc};
-use crate::render::{self, Fmt};
-use serde_json::{json, Value};
-
-fn depth(sid: &str) -> usize {
-    sid.split('.').count()
-}
+use crate::doc::{Block, Doc, bare_title, depth, section_ends};
+use crate::render;
+use serde_json::{Value, json};
 
 /// [id, título, tokens de la sección completa, (página)] por encabezado.
 fn sections(doc: &Doc, tok: &[usize], max_depth: usize, limit: usize) -> Vec<Value> {
     let n = &doc.nodes;
+    let ends = section_ends(n);
+    let mut cum = vec![0usize; tok.len() + 1];
+    for (i, t) in tok.iter().enumerate() {
+        cum[i + 1] = cum[i] + t;
+    }
     let mut out = Vec::new();
     for (i, node) in n.iter().enumerate() {
-        let Block::Heading { text, .. } = &node.block else { continue };
+        let Block::Heading { text, .. } = &node.block else {
+            continue;
+        };
         let d = depth(&node.sid);
         if d > max_depth {
             continue;
         }
-        let end = n[i + 1..].iter().position(|m| matches!(m.block, Block::Heading { .. }) && depth(&m.sid) <= d).map_or(n.len(), |p| i + 1 + p);
-        let t: usize = tok[i..end].iter().sum();
-        let mut v = vec![json!(node.sid), json!(text), json!(t)];
+        let t = cum[ends[i]] - cum[i];
+        let mut v = vec![
+            json!(node.sid),
+            json!(bare_title(&node.sid, text)),
+            json!(t),
+        ];
         if doc.pages > 0 {
             v.push(json!(node.page));
         }
@@ -39,7 +45,14 @@ fn tables(doc: &Doc, tok: &[usize]) -> Vec<Value> {
     for (i, n) in doc.nodes.iter().enumerate() {
         match &n.block {
             Block::Heading { .. } => sec = n.sid.clone(),
-            Block::Table { name, rows } => out.push(json!([out.len(), sec, name, rows.len(), rows.first().map_or(0, |r| r.len()), tok[i]])),
+            Block::Table { name, rows } => out.push(json!([
+                out.len(),
+                sec,
+                name,
+                rows.len(),
+                rows.first().map_or(0, |r| r.len()),
+                tok[i]
+            ])),
             _ => {}
         }
     }
@@ -78,10 +91,30 @@ pub fn outline(path: &str, doc: &Doc) -> Value {
 pub fn probe(path: &str, bytes: u64, doc: &Doc) -> Value {
     let tok = render::node_tokens(&doc.nodes);
     let total: usize = tok.iter().sum();
-    let table_tok: usize = doc.nodes.iter().zip(&tok).filter(|(n, _)| matches!(n.block, Block::Table { .. })).map(|(_, t)| t).sum();
-    let ratio = |x: usize| if total == 0 { 0.0 } else { (x as f64 * 100.0 / total as f64).round() / 100.0 };
-    let n_sections = doc.nodes.iter().filter(|n| matches!(n.block, Block::Heading { .. })).count();
-    let n_tables = doc.nodes.iter().filter(|n| matches!(n.block, Block::Table { .. })).count();
+    let table_tok: usize = doc
+        .nodes
+        .iter()
+        .zip(&tok)
+        .filter(|(n, _)| matches!(n.block, Block::Table { .. }))
+        .map(|(_, t)| t)
+        .sum();
+    let ratio = |x: usize| {
+        if total == 0 {
+            0.0
+        } else {
+            (x as f64 * 100.0 / total as f64).round() / 100.0
+        }
+    };
+    let n_sections = doc
+        .nodes
+        .iter()
+        .filter(|n| matches!(n.block, Block::Heading { .. }))
+        .count();
+    let n_tables = doc
+        .nodes
+        .iter()
+        .filter(|n| matches!(n.block, Block::Table { .. }))
+        .count();
 
     let next = if total == 0 {
         if doc.needs_ocr { "ocr" } else { "skip" }
@@ -117,6 +150,5 @@ pub fn probe(path: &str, bytes: u64, doc: &Doc) -> Value {
     if !top.is_empty() {
         v["outline"] = Value::Array(top);
     }
-    let _ = Fmt::Md;
     v
 }

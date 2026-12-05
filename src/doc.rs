@@ -3,12 +3,24 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
     /// `level`: 1 = más alto. El id de sección lo calcula `Doc::finalize`.
-    Heading { level: u8, text: String },
+    Heading {
+        level: u8,
+        text: String,
+    },
     Para(String),
-    List { ordered: bool, items: Vec<String> },
+    List {
+        ordered: bool,
+        items: Vec<String>,
+    },
     /// `rows[0]` es la cabecera cuando existe. `name`: nombre de hoja o título.
-    Table { name: Option<String>, rows: Vec<Vec<String>> },
-    Code { lang: Option<String>, text: String },
+    Table {
+        name: Option<String>,
+        rows: Vec<Vec<String>>,
+    },
+    Code {
+        lang: Option<String>,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,10 +34,18 @@ pub struct Node {
 
 impl Node {
     pub fn new(block: Block) -> Self {
-        Node { block, page: 0, sid: String::new() }
+        Node {
+            block,
+            page: 0,
+            sid: String::new(),
+        }
     }
     pub fn on_page(block: Block, page: u32) -> Self {
-        Node { block, page, sid: String::new() }
+        Node {
+            block,
+            page,
+            sid: String::new(),
+        }
     }
 }
 
@@ -52,7 +72,11 @@ pub struct Doc {
 
 impl Doc {
     pub fn new(format: &'static str, mime: &'static str) -> Self {
-        Doc { format, mime, ..Default::default() }
+        Doc {
+            format,
+            mime,
+            ..Default::default()
+        }
     }
 
     /// Sanea todo el texto, descarta nodos vacíos y numera las secciones.
@@ -111,16 +135,60 @@ impl Doc {
 /// Todos los textos de un bloque (para escaneos).
 pub fn texts(b: &Block) -> Vec<&str> {
     match b {
-        Block::Heading { text, .. } | Block::Para(text) | Block::Code { text, .. } => vec![text.as_str()],
+        Block::Heading { text, .. } | Block::Para(text) | Block::Code { text, .. } => {
+            vec![text.as_str()]
+        }
         Block::List { items, .. } => items.iter().map(String::as_str).collect(),
-        Block::Table { name, rows } => name.iter().map(String::as_str).chain(rows.iter().flatten().map(String::as_str)).collect(),
+        Block::Table { name, rows } => name
+            .iter()
+            .map(String::as_str)
+            .chain(rows.iter().flatten().map(String::as_str))
+            .collect(),
     }
 }
 
-/// Invisibles usados para ocultar instrucciones (no los habituales de
-/// PDFs como el guion blando o el BOM).
+/// Invisibles sin uso legítimo en texto corriente y usados para ocultar
+/// instrucciones: etiquetas Unicode, selectores de variación suplementarios
+/// overrides bidi (no los embeddings/isolates de textos RTL) y rellenos Hangul. (El ancho cero y el guion blando abundan en webs y
+/// PDFs normales: se limpian pero no puntúan.)
 pub fn is_suspicious(c: char) -> bool {
-    matches!(c, '\u{200B}' | '\u{200C}' | '\u{2060}'..='\u{2064}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}')
+    matches!(c, '\u{202D}' | '\u{202E}' | '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}' | '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}')
+}
+
+/// Título sin la numeración propia cuando coincide con el id ("2.1. X" con
+/// id 2.1 -> "X"): evita pagar dos veces el número en outline/probe.
+pub fn bare_title<'a>(sid: &str, text: &'a str) -> &'a str {
+    text.strip_prefix(sid)
+        .filter(|r| r.is_empty() || r.starts_with(['.', ' ', ')', '-']))
+        .map(|r| r.trim_start_matches(['.', ')', '-']).trim_start())
+        .filter(|r| !r.is_empty())
+        .unwrap_or(text)
+}
+
+/// Profundidad de un id de sección ("3.2" -> 2).
+pub fn depth(sid: &str) -> usize {
+    sid.bytes().filter(|&b| b == b'.').count() + 1
+}
+
+/// Para cada encabezado, índice (exclusivo) donde acaba su sección con
+/// subsecciones; para el resto, el propio índice + 1. Una pasada con pila.
+pub fn section_ends(nodes: &[Node]) -> Vec<usize> {
+    let mut ends: Vec<usize> = (1..=nodes.len()).collect();
+    let mut open: Vec<(usize, usize)> = Vec::new(); // (índice, profundidad)
+    for (i, n) in nodes.iter().enumerate() {
+        if matches!(n.block, Block::Heading { .. }) {
+            let d = depth(&n.sid);
+            while open.last().is_some_and(|&(_, od)| od >= d) {
+                let (j, _) = open.pop().unwrap();
+                ends[j] = i;
+            }
+            open.push((i, d));
+        }
+    }
+    for (j, _) in open {
+        ends[j] = nodes.len();
+    }
+    ends
 }
 
 /// Numeración por anidamiento real (no por nivel nominal): un documento que
@@ -140,7 +208,11 @@ fn number_sections(nodes: &mut [Node]) {
                 counters.resize(depth, 0);
             }
             counters[depth - 1] += 1;
-            n.sid = counters.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(".");
+            n.sid = counters
+                .iter()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join(".");
         }
     }
 }
@@ -153,7 +225,9 @@ pub fn is_invisible(c: char) -> bool {
         '\u{0}'..='\u{8}' | '\u{B}'..='\u{1F}' | '\u{7F}'..='\u{9F}'
         | '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
         | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
-        | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
+        | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}'
+        | '\u{61C}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}'
+        | '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180E}' | '\u{3164}' | '\u{FFA0}')
 }
 
 /// Texto en línea: quita invisibles y colapsa todo espacio (incluidos saltos)
@@ -181,10 +255,19 @@ pub fn clean_inline(s: &str) -> String {
 /// Código: conserva la indentación, quita invisibles, normaliza saltos y
 /// espacios finales.
 pub fn clean_code(s: &str) -> String {
-    let s: String = s.chars().filter(|&c| c == '\t' || c == '\n' || !is_invisible(c)).collect();
+    let s: String = s
+        .chars()
+        .filter(|&c| c == '\t' || c == '\n' || !is_invisible(c))
+        .collect();
     let lines: Vec<&str> = s.lines().map(|l| l.trim_end()).collect();
-    let start = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
-    let end = lines.iter().rposition(|l| !l.is_empty()).map_or(start, |i| i + 1);
+    let start = lines
+        .iter()
+        .position(|l| !l.is_empty())
+        .unwrap_or(lines.len());
+    let end = lines
+        .iter()
+        .rposition(|l| !l.is_empty())
+        .map_or(start, |i| i + 1);
     lines[start..end].join("\n")
 }
 
@@ -196,7 +279,10 @@ mod tests {
     fn sections_numbered_by_nesting() {
         let mut d = Doc::new("md", "text/markdown");
         for (l, t) in [(2, "a"), (3, "b"), (3, "c"), (2, "d"), (1, "e")] {
-            d.nodes.push(Node::new(Block::Heading { level: l, text: t.into() }));
+            d.nodes.push(Node::new(Block::Heading {
+                level: l,
+                text: t.into(),
+            }));
         }
         d.finalize();
         let ids: Vec<_> = d.nodes.iter().map(|n| n.sid.as_str()).collect();
@@ -205,6 +291,29 @@ mod tests {
 
     #[test]
     fn strips_invisible_and_bidi() {
-        assert_eq!(clean_inline(" a\u{200B}b \u{202E}c\n\n d\u{E0041} "), "ab c d");
+        assert_eq!(
+            clean_inline(" a\u{200B}b \u{202E}c\n\n d\u{E0041} "),
+            "ab c d"
+        );
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    #[test]
+    fn ends_cover_subsections() {
+        let mut d = Doc::new("md", "text/markdown");
+        let h = |l, t: &str| {
+            Node::new(Block::Heading {
+                level: l,
+                text: t.into(),
+            })
+        };
+        let p = |t: &str| Node::new(Block::Para(t.into()));
+        d.nodes = vec![h(1, "a"), p("x"), h(2, "b"), p("y"), h(1, "c"), p("z")];
+        d.finalize();
+        assert_eq!(section_ends(&d.nodes), vec![4, 2, 4, 4, 6, 6]);
     }
 }
