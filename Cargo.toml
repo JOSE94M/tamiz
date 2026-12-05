@@ -2,6 +2,12 @@
 name = "tamiz"
 version = "0.1.0"
 edition = "2024"
+description = "Deterministic, token-efficient document extractor for LLM agents (PDF, DOCX, XLSX, EPUB, HTML) with prompt-injection defenses"
+license = "MIT"
+repository = "https://github.com/JOSE94M/tamiz"
+readme = "README.md"
+keywords = ["llm", "pdf", "docx", "prompt-injection", "cli"]
+categories = ["command-line-utilities", "text-processing"]
 
 [dependencies]
 calamine = "0.39.0"

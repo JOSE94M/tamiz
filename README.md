@@ -1,5 +1,12 @@
 # tamiz
 
+> **EN:** Deterministic, token-efficient document extractor for LLM agents.
+> PDF, DOCX, XLSX/XLS/ODS, EPUB, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
+> `probe` → `outline` → `extract --section/--pages/--table/--sheet` under a hard
+> token budget. Hidden-text removal, prompt-injection scoring and an escaped
+> `<untrusted_document>` envelope. Offline, no telemetry. Machine contract:
+> `tamiz schema`. Includes a Claude Code skill in `skill/`.
+
 Convierte documentos en contexto denso y determinista para agentes de IA
 (máquina a máquina). Sin colores, sin barras de progreso, sin preguntas:
 `stdout` lleva solo los datos y `stderr` solo JSON.
@@ -14,6 +21,12 @@ cargo install --path . --locked
 ```
 
 El binario queda en `~/.cargo/bin/tamiz`.
+
+Skill para Claude Code (opcional), para que el agente lo use solo cuando haga falta:
+
+```bash
+mkdir -p ~/.claude/skills/tamiz && ln -sf "$PWD/skill/SKILL.md" ~/.claude/skills/tamiz/SKILL.md
+```
 
 ## Uso típico (lo que hace el agente)
 
