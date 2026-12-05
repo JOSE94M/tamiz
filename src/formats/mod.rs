@@ -5,6 +5,7 @@ pub mod docx;
 pub mod epub;
 pub mod html;
 pub mod pdf;
+pub mod pptx;
 pub mod sheet;
 pub mod text;
 
@@ -51,6 +52,9 @@ pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
         let mimetype = read_entry_str(&mut z, "mimetype", lim)?.unwrap_or_default();
         if has("word/document.xml") {
             return docx::parse(&mut z, lim);
+        }
+        if has("ppt/presentation.xml") {
+            return pptx::parse(&mut z, lim);
         }
         if has("xl/workbook.xml") {
             return sheet::parse(bytes, SheetKind::Xlsx, lim);
@@ -147,6 +151,6 @@ pub fn unsupported(what: &str) -> TzError {
     TzError::new(
         Code::Unsupported,
         format!("unsupported format: {what}"),
-        "supported: pdf docx xlsx xls ods epub html md txt csv tsv json; convert the file first",
+        "supported: pdf docx pptx xlsx xls ods epub html md txt csv tsv json; convert the file first",
     )
 }

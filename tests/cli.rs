@@ -117,3 +117,12 @@ fn batch_envelope_and_escaping() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn page_marks_only_on_paginated() {
+    let o = run(&["tests/fixtures/pdf_multipage.pdf", "--page-marks"]);
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.starts_with("[p.1]\n") && s.contains("\n[p.2]\n"), "{s}");
+    let o = run(&["tests/fixtures/text_notes.md", "--page-marks"]);
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("[p."));
+}

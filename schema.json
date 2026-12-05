@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "tamiz",
   "description": "Deterministic document->LLM context extractor. stdout=data only; stderr=JSON only; same input+args => identical bytes. `tamiz FILE...` = `tamiz extract FILE...`. Workflow: probe -> (outline) -> extract with selectors.",
-  "formats_in": ["pdf", "docx", "xlsx", "xls", "ods", "epub", "html", "md", "txt", "csv", "tsv", "json"],
+  "formats_in": ["pdf", "docx", "pptx", "xlsx", "xls", "ods", "epub", "html", "md", "txt", "csv", "tsv", "json"],
   "commands": {
     "schema": {"out": "this document"},
     "probe": {
@@ -38,6 +38,7 @@
         "--on-overflow": {"enum": ["head", "sample", "outline"], "default": "head", "desc": "head=truncate; sample=evenly spaced table rows; outline=section map only"},
         "--strict-budget": {"type": "bool", "desc": "exit 12 instead of degrading"},
         "--sandbox": {"type": "bool", "desc": "force <untrusted_document> envelope for a single file"},
+        "--page-marks": {"type": "bool", "desc": "insert [p.N] line when the page/slide changes (paginated formats) to cite exact pages"},
         "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
         "--max-file-mb": {"type": "int", "default": 256},
         "--timeout-ms": {"type": "int", "default": 30000, "desc": "per file"},

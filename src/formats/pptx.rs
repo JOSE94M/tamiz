@@ -1,0 +1,998 @@
+//! PPTX → AST. Cada diapositiva es una página. El XML de cada parte se carga
+//! en un árbol mínimo (profundidad acotada) para ordenar las formas por
+//! posición. Capa 1 antiinyección: se descartan (y cuentan) runs con fuente
+//! < 1 pt, texto blanco sin relleno oscuro y formas fuera de la diapositiva.
+
+use crate::doc::{Block, Doc, Node};
+use crate::error::{Res, TzError};
+use crate::safety::{Limits, Zip, read_entry};
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
+use std::collections::HashMap;
+
+const MAX_SLIDES: usize = 5000;
+const MAX_DEPTH: usize = 128;
+
+pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
+    let pres_xml = read_entry(z, "ppt/presentation.xml", lim)?
+        .ok_or_else(|| TzError::parse("pptx: ppt/presentation.xml missing"))?;
+    let pres = parse_xml(&pres_xml)?;
+    let rels = match read_entry(z, "ppt/_rels/presentation.xml.rels", lim)? {
+        Some(b) => parse_rels(&b, "ppt")?,
+        None => HashMap::new(),
+    };
+    let size = pres.child("sldSz").map_or((9_144_000, 6_858_000), |s| {
+        (num(s, "cx", 9_144_000), num(s, "cy", 6_858_000))
+    });
+    let notes_size = pres.child("notesSz").map_or((6_858_000, 9_144_000), |s| {
+        (num(s, "cx", 6_858_000), num(s, "cy", 9_144_000))
+    });
+    let ids: Vec<&El> = pres
+        .child("sldIdLst")
+        .map(|l| l.kids.iter().filter(|k| k.name == "sldId").collect())
+        .unwrap_or_default();
+    if ids.len() > MAX_SLIDES {
+        return Err(TzError::limit(format!(
+            "pptx has {} slides (max {MAX_SLIDES})",
+            ids.len()
+        )));
+    }
+
+    let mut doc = Doc::new(
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    );
+    doc.pages = ids.len() as u32;
+    for (i, id) in ids.iter().enumerate() {
+        let page = i as u32 + 1;
+        let rid = id
+            .attr("r:id")
+            .ok_or_else(|| TzError::parse("pptx: sldId without r:id"))?;
+        let rel = rels
+            .get(rid)
+            .ok_or_else(|| TzError::parse(format!("pptx: relationship {rid} not found")))?;
+        let path = rel.target.clone();
+        let bytes = read_entry(z, &path, lim)?
+            .ok_or_else(|| TzError::parse(format!("pptx: slide part {path} missing")))?;
+        let slide = parse_xml(&bytes)?;
+        if matches!(slide.attr("show"), Some("0" | "false")) {
+            doc.hidden += 1;
+            continue;
+        }
+        let dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+        let file = path.rsplit('/').next().unwrap_or("").to_string();
+        let srels = match read_entry(z, &format!("{dir}/_rels/{file}.rels"), lim)? {
+            Some(b) => parse_rels(&b, &dir)?,
+            None => HashMap::new(),
+        };
+        let bg_dark = background_dark(z, lim, &slide, &srels)?;
+        let mut hidden = 0u32;
+        let mut blocks = slide_blocks(&slide, size, bg_dark, false, &mut hidden);
+        let notes = srels.values().find(|r| r.kind.ends_with("/notesSlide"));
+        if let Some(n) = notes
+            && let Some(nb) = read_entry(z, &n.target, lim)?
+        {
+            let nx = parse_xml(&nb)?;
+            let mut items = collect_root(&nx, notes_size, bg_dark, true, &mut hidden);
+            items.sort_by_key(|it| (it.y, it.x));
+            let text = items
+                .into_iter()
+                .flat_map(|it| it.blocks)
+                .filter_map(|b| match b {
+                    Block::Para(t) => Some(t),
+                    Block::List { items, .. } => Some(items.join(" ")),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !text.trim().is_empty() {
+                blocks.push(Block::Para(format!("Notas: {text}")));
+            }
+        }
+        doc.hidden += hidden;
+        doc.nodes
+            .extend(blocks.into_iter().map(|b| Node::on_page(b, page)));
+    }
+    Ok(doc)
+}
+
+// ---------- árbol XML ----------
+
+#[derive(Default, Debug)]
+struct El {
+    name: String,
+    attrs: Vec<(String, String)>,
+    kids: Vec<El>,
+    text: String,
+}
+
+impl El {
+    fn child(&self, name: &str) -> Option<&El> {
+        self.kids.iter().find(|k| k.name == name)
+    }
+    fn attr(&self, key: &str) -> Option<&str> {
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn num(e: &El, key: &str, default: i64) -> i64 {
+    e.attr(key).and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+fn xml_err(e: impl std::fmt::Display) -> TzError {
+    TzError::parse(format!("pptx xml: {e}"))
+}
+
+fn make_el(e: &BytesStart) -> El {
+    let mut attrs = Vec::new();
+    for a in e.attributes().flatten() {
+        let Ok(v) = a.normalized_value(quick_xml::XmlVersion::Implicit1_0) else {
+            continue;
+        };
+        let v = v.into_owned();
+        // Con prefijo se guarda también el nombre completo (`r:id` ≠ `id`).
+        let full = a.key.as_ref().to_string();
+        let local = a.key.local_name().as_ref().to_string();
+        if full != local {
+            attrs.push((full, v.clone()));
+        }
+        attrs.push((local, v));
+    }
+    El {
+        name: e.local_name().as_ref().to_string(),
+        attrs,
+        ..Default::default()
+    }
+}
+
+fn resolve_ref(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        n if n.starts_with('#') => {
+            let (digits, radix) = match n[1..].strip_prefix(['x', 'X']) {
+                Some(h) => (h, 16),
+                None => (&n[1..], 10),
+            };
+            u32::from_str_radix(digits, radix)
+                .ok()
+                .and_then(char::from_u32)
+        }
+        _ => None,
+    }
+}
+
+/// Devuelve el elemento raíz.
+fn parse_xml(xml: &[u8]) -> Res<El> {
+    let mut r = Reader::from_reader(xml);
+    let mut stack: Vec<El> = Vec::new();
+    let mut root: Option<El> = None;
+    loop {
+        let ev = r.read_event().map_err(xml_err)?;
+        match &ev {
+            Event::Eof => break,
+            Event::Start(e) => {
+                if stack.len() >= MAX_DEPTH {
+                    return Err(TzError::parse("pptx xml: nesting too deep"));
+                }
+                stack.push(make_el(e));
+            }
+            Event::Empty(e) => {
+                let el = make_el(e);
+                match stack.last_mut() {
+                    Some(p) => p.kids.push(el),
+                    None => root = root.or(Some(el)),
+                }
+            }
+            Event::End(_) => {
+                let el = stack
+                    .pop()
+                    .ok_or_else(|| TzError::parse("pptx xml: unbalanced end tag"))?;
+                match stack.last_mut() {
+                    Some(p) => p.kids.push(el),
+                    None => root = root.or(Some(el)),
+                }
+            }
+            Event::Text(t) => {
+                if let Some(p) = stack.last_mut() {
+                    p.text.push_str(t);
+                }
+            }
+            Event::CData(t) => {
+                if let Some(p) = stack.last_mut() {
+                    p.text.push_str(t);
+                }
+            }
+            Event::GeneralRef(rf) => {
+                if let (Some(p), Some(c)) = (stack.last_mut(), resolve_ref(rf)) {
+                    p.text.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !stack.is_empty() {
+        return Err(TzError::parse("pptx xml: unclosed element"));
+    }
+    root.ok_or_else(|| TzError::parse("pptx xml: empty document"))
+}
+
+// ---------- relaciones ----------
+
+struct Rel {
+    /// Ruta absoluta dentro del zip, sin barra inicial.
+    target: String,
+    kind: String,
+}
+
+fn parse_rels(xml: &[u8], base_dir: &str) -> Res<HashMap<String, Rel>> {
+    let root = parse_xml(xml)?;
+    let mut map = HashMap::new();
+    for r in root.kids.iter().filter(|k| k.name == "Relationship") {
+        let (Some(id), Some(t)) = (r.attr("Id"), r.attr("Target")) else {
+            continue;
+        };
+        if r.attr("TargetMode") == Some("External") {
+            continue;
+        }
+        map.insert(
+            id.to_string(),
+            Rel {
+                target: join_path(base_dir, t),
+                kind: r.attr("Type").unwrap_or("").to_string(),
+            },
+        );
+    }
+    Ok(map)
+}
+
+fn join_path(base: &str, target: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let full = match target.strip_prefix('/') {
+        Some(t) => t.to_string(),
+        None => format!("{base}/{target}"),
+    };
+    for seg in full.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
+// ---------- color y fondo ----------
+
+fn near_white(hex: &str) -> bool {
+    hex.len() == 6
+        && hex.is_ascii()
+        && (0..3).all(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).is_ok_and(|v| v >= 0xF0))
+}
+
+/// Color de un nodo `a:solidFill` / `a:schemeClr`...: `Some(true)` = blanco.
+fn clr_white(c: &El) -> Option<bool> {
+    match c.name.as_str() {
+        "srgbClr" => Some(near_white(&c.attr("val")?.to_ascii_lowercase())),
+        "schemeClr" => Some(matches!(c.attr("val")?, "bg1" | "lt1")),
+        "sysClr" => {
+            let v = c
+                .attr("lastClr")
+                .map(str::to_ascii_lowercase)
+                .or_else(|| (c.attr("val") == Some("window")).then(|| "ffffff".to_string()))?;
+            Some(near_white(&v))
+        }
+        _ => None,
+    }
+}
+
+/// `solidFill` directo dentro de `holder`: `Some(true)` blanco, `Some(false)` otro color.
+fn solid(holder: &El) -> Option<bool> {
+    holder.child("solidFill")?.kids.iter().find_map(clr_white)
+}
+
+/// Relleno de `spPr`/`tcPr`: `Some(true)` si es de color no blanco (sólido,
+/// degradado, imagen o patrón), `Some(false)` si es blanco, `None` sin relleno.
+fn fill_dark(holder: &El) -> Option<bool> {
+    if let Some(white) = solid(holder) {
+        return Some(!white);
+    }
+    ["gradFill", "blipFill", "pattFill"]
+        .iter()
+        .any(|n| holder.child(n).is_some())
+        .then_some(true)
+}
+
+/// ¿Fondo explícito y no blanco? Slide → layout → master; el primero que lo defina.
+fn background_dark(
+    z: &mut Zip,
+    lim: &Limits,
+    slide: &El,
+    srels: &HashMap<String, Rel>,
+) -> Res<bool> {
+    let mut cur = Some(parse_bg_holder(slide));
+    let mut rels_of = srels
+        .values()
+        .find(|r| r.kind.ends_with("/slideLayout"))
+        .map(|r| r.target.clone());
+    for _ in 0..2 {
+        if let Some(Some(d)) = cur {
+            return Ok(d);
+        }
+        let Some(path) = rels_of.take() else {
+            return Ok(false);
+        };
+        let Some(b) = read_entry(z, &path, lim)? else {
+            return Ok(false);
+        };
+        let x = parse_xml(&b)?;
+        cur = Some(parse_bg_holder(&x));
+        let dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+        let file = path.rsplit('/').next().unwrap_or("").to_string();
+        rels_of = match read_entry(z, &format!("{dir}/_rels/{file}.rels"), lim)? {
+            Some(rb) => parse_rels(&rb, &dir)?
+                .into_values()
+                .find(|r| r.kind.ends_with("/slideMaster"))
+                .map(|r| r.target),
+            None => None,
+        };
+    }
+    Ok(matches!(cur, Some(Some(true))))
+}
+
+/// `Some(true)` fondo oscuro, `Some(false)` blanco, `None` sin fondo propio.
+fn parse_bg_holder(root: &El) -> Option<bool> {
+    let bg = root.child("cSld")?.child("bg")?;
+    if let Some(pr) = bg.child("bgPr") {
+        return Some(match solid(pr) {
+            Some(white) => !white,
+            None => pr.child("noFill").is_none(),
+        });
+    }
+    let rf = bg.child("bgRef")?;
+    Some(!rf.kids.iter().find_map(clr_white).unwrap_or(true))
+}
+
+// ---------- formas ----------
+
+struct Ctx<'a> {
+    size: (i64, i64),
+    bg_dark: bool,
+    notes: bool,
+    hidden: &'a mut u32,
+    /// Rectángulos de formas con relleno de color: un texto blanco cuyo
+    /// centro cae dentro es legible.
+    backdrops: Vec<(i64, i64, i64, i64)>,
+}
+
+impl Ctx<'_> {
+    fn dark_at(&self, r: Option<(i64, i64, i64, i64)>) -> bool {
+        self.bg_dark
+            || r.is_some_and(|(x, y, cx, cy)| {
+                let (mx, my) = (x.saturating_add(cx / 2), y.saturating_add(cy / 2));
+                self.backdrops.iter().any(|&(bx, by, bw, bh)| {
+                    mx >= bx
+                        && my >= by
+                        && mx <= bx.saturating_add(bw)
+                        && my <= by.saturating_add(bh)
+                })
+            })
+    }
+}
+
+fn backdrops_of(kids: &[El], out: &mut Vec<(i64, i64, i64, i64)>) {
+    for sh in kids {
+        match sh.name.as_str() {
+            "grpSp" => backdrops_of(&sh.kids, out),
+            "pic" => out.extend(rect_of(sh)),
+            "sp" if sh.child("spPr").and_then(fill_dark) == Some(true) => out.extend(rect_of(sh)),
+            _ => {}
+        }
+    }
+}
+
+struct Item {
+    y: i64,
+    x: i64,
+    blocks: Vec<Block>,
+}
+
+struct Para {
+    text: String,
+    /// `Some(ordered)` si es elemento de lista.
+    bullet: Option<bool>,
+}
+
+fn xfrm_of(sh: &El) -> Option<&El> {
+    sh.child("xfrm")
+        .or_else(|| sh.child("spPr").and_then(|p| p.child("xfrm")))
+        .or_else(|| sh.child("grpSpPr").and_then(|p| p.child("xfrm")))
+}
+
+/// (x, y, cx, cy)
+fn rect_of(sh: &El) -> Option<(i64, i64, i64, i64)> {
+    let xf = xfrm_of(sh)?;
+    let off = xf.child("off")?;
+    let ext = xf.child("ext");
+    Some((
+        num(off, "x", 0),
+        num(off, "y", 0),
+        ext.map_or(0, |e| num(e, "cx", 0)),
+        ext.map_or(0, |e| num(e, "cy", 0)),
+    ))
+}
+
+fn off_slide(r: (i64, i64, i64, i64), size: (i64, i64)) -> bool {
+    let (x, y, cx, cy) = r;
+    x >= size.0 || y >= size.1 || x.saturating_add(cx) <= 0 || y.saturating_add(cy) <= 0
+}
+
+fn slide_blocks(
+    slide: &El,
+    size: (i64, i64),
+    bg_dark: bool,
+    notes: bool,
+    hidden: &mut u32,
+) -> Vec<Block> {
+    let mut titles = Vec::new();
+    let mut ctx = Ctx {
+        size,
+        bg_dark,
+        notes,
+        hidden,
+        backdrops: Vec::new(),
+    };
+    let mut items = Vec::new();
+    if let Some(tree) = slide.child("cSld").and_then(|c| c.child("spTree")) {
+        backdrops_of(&tree.kids, &mut ctx.backdrops);
+        walk(&tree.kids, &mut ctx, true, &mut items, &mut titles);
+    }
+    items.sort_by_key(|it| (it.y, it.x));
+    let mut out: Vec<Block> = titles
+        .into_iter()
+        .map(|t| Block::Heading { level: 1, text: t })
+        .collect();
+    out.extend(items.into_iter().flat_map(|i| i.blocks));
+    out
+}
+
+/// Para las notas: no hay título y solo se devuelven los elementos.
+fn collect_root(
+    root: &El,
+    size: (i64, i64),
+    bg_dark: bool,
+    notes: bool,
+    hidden: &mut u32,
+) -> Vec<Item> {
+    let mut ctx = Ctx {
+        size,
+        bg_dark,
+        notes,
+        hidden,
+        backdrops: Vec::new(),
+    };
+    let mut items = Vec::new();
+    let mut titles = Vec::new();
+    if let Some(tree) = root.child("cSld").and_then(|c| c.child("spTree")) {
+        backdrops_of(&tree.kids, &mut ctx.backdrops);
+        walk(&tree.kids, &mut ctx, true, &mut items, &mut titles);
+    }
+    items
+}
+
+fn walk(
+    kids: &[El],
+    ctx: &mut Ctx,
+    check_off: bool,
+    out: &mut Vec<Item>,
+    titles: &mut Vec<String>,
+) {
+    for sh in kids {
+        match sh.name.as_str() {
+            "sp" | "graphicFrame" | "grpSp" => {}
+            _ => continue,
+        }
+        let rect = rect_of(sh);
+        if check_off && rect.is_some_and(|r| off_slide(r, ctx.size)) {
+            *ctx.hidden += 1;
+            continue;
+        }
+        let (x, y) = rect.map_or((0, 0), |r| (r.0, r.1));
+        match sh.name.as_str() {
+            "grpSp" => {
+                // Los hijos usan coordenadas propias: solo se comprueban si
+                // el grupo no cambia de escala ni de origen.
+                let identity = sh
+                    .child("grpSpPr")
+                    .and_then(|p| p.child("xfrm"))
+                    .is_some_and(|xf| {
+                        let pair = |a: &str, b: &str, k1: &str, k2: &str| {
+                            xf.child(a).zip(xf.child(b)).is_some_and(|(p, q)| {
+                                num(p, k1, 0) == num(q, k1, 1) && num(p, k2, 0) == num(q, k2, 1)
+                            })
+                        };
+                        pair("off", "chOff", "x", "y") && pair("ext", "chExt", "cx", "cy")
+                    });
+                let mut sub = Vec::new();
+                walk(&sh.kids, ctx, check_off && identity, &mut sub, titles);
+                let blocks: Vec<Block> = sub.into_iter().flat_map(|i| i.blocks).collect();
+                if !blocks.is_empty() {
+                    out.push(Item { y, x, blocks });
+                }
+            }
+            "graphicFrame" => {
+                let dark = ctx.dark_at(rect);
+                if let Some(tbl) = find_tbl(sh) {
+                    let rows = table_rows(tbl, dark, ctx.hidden);
+                    if !rows.is_empty() {
+                        out.push(Item {
+                            y,
+                            x,
+                            blocks: vec![Block::Table { name: None, rows }],
+                        });
+                    }
+                }
+            }
+            _ => shape(sh, x, y, ctx, out, titles),
+        }
+    }
+}
+
+fn find_tbl(e: &El) -> Option<&El> {
+    if e.name == "tbl" {
+        return Some(e);
+    }
+    e.kids.iter().find_map(find_tbl)
+}
+
+fn shape(sh: &El, x: i64, y: i64, ctx: &mut Ctx, out: &mut Vec<Item>, titles: &mut Vec<String>) {
+    let ph = sh
+        .child("nvSpPr")
+        .and_then(|n| n.child("nvPr"))
+        .and_then(|n| n.child("ph"));
+    let ph_type = ph.map(|p| p.attr("type").unwrap_or("obj"));
+    let skip = match ph_type {
+        Some("sldNum") => true,
+        Some("sldImg" | "hdr" | "ftr" | "dt") => ctx.notes,
+        _ => false,
+    };
+    let Some(tx) = sh.child("txBody") else { return };
+    if skip {
+        return;
+    }
+    let is_title = matches!(ph_type, Some("title" | "ctrTitle"));
+    let body_ph = matches!(ph_type, Some("body" | "obj"));
+    let dark = match sh.child("spPr").and_then(fill_dark) {
+        Some(d) => d,
+        None => ctx.dark_at(rect_of(sh)),
+    };
+    let paras = paragraphs(tx, body_ph, dark, ctx.hidden);
+    if paras.is_empty() {
+        return;
+    }
+    if is_title && !ctx.notes {
+        let t = paras
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        titles.push(t);
+        return;
+    }
+    out.push(Item {
+        y,
+        x,
+        blocks: group(paras),
+    });
+}
+
+fn group(paras: Vec<Para>) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    for p in paras {
+        match p.bullet {
+            None => out.push(Block::Para(p.text)),
+            Some(ord) => {
+                if let Some(Block::List { ordered, items }) = out.last_mut()
+                    && *ordered == ord
+                {
+                    items.push(p.text);
+                    continue;
+                }
+                out.push(Block::List {
+                    ordered: ord,
+                    items: vec![p.text],
+                });
+            }
+        }
+    }
+    out
+}
+
+fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, hidden: &mut u32) -> Vec<Para> {
+    let mut out = Vec::new();
+    for p in tx.kids.iter().filter(|k| k.name == "p") {
+        let mut text = String::new();
+        for r in &p.kids {
+            match r.name.as_str() {
+                "r" | "fld" => {
+                    let t: String = r
+                        .kids
+                        .iter()
+                        .filter(|k| k.name == "t")
+                        .map(|k| k.text.as_str())
+                        .collect();
+                    if t.trim().is_empty() {
+                        text.push_str(&t);
+                    } else if run_hidden(r.child("rPr"), fill_dark) {
+                        *hidden += 1;
+                    } else {
+                        text.push_str(&t);
+                    }
+                }
+                "br" => text.push(' '),
+                _ => {}
+            }
+        }
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        let ppr = p.child("pPr");
+        let has = |n: &str| ppr.is_some_and(|q| q.child(n).is_some());
+        let lvl = ppr.map_or(0, |q| num(q, "lvl", 0));
+        let bullet = if has("buAutoNum") {
+            Some(true)
+        } else if has("buChar") || has("buBlip") || lvl > 0 || (body_ph && !has("buNone")) {
+            Some(false)
+        } else {
+            None
+        };
+        out.push(Para { text, bullet });
+    }
+    out
+}
+
+fn run_hidden(rpr: Option<&El>, fill_dark: bool) -> bool {
+    let Some(r) = rpr else { return false };
+    if r.attr("sz")
+        .and_then(|v| v.parse::<i64>().ok())
+        .is_some_and(|s| s < 100)
+    {
+        return true;
+    }
+    !fill_dark && solid(r) == Some(true)
+}
+
+fn table_rows(tbl: &El, bg_dark: bool, hidden: &mut u32) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    for tr in tbl.kids.iter().filter(|k| k.name == "tr") {
+        let mut row = Vec::new();
+        for tc in tr.kids.iter().filter(|k| k.name == "tc") {
+            let dark = tc.child("tcPr").and_then(fill_dark).unwrap_or(bg_dark);
+            let cell = tc
+                .child("txBody")
+                .map(|t| {
+                    paragraphs(t, false, dark, hidden)
+                        .into_iter()
+                        .map(|p| p.text)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            row.push(cell);
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::safety::open_zip;
+    use std::io::Write;
+
+    const NS: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+        xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+        xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+
+    /// Cuerpo de una forma de texto.
+    pub fn sp(ph: &str, off: Option<(i64, i64)>, extra_sppr: &str, paras: &str) -> String {
+        let xf = off.map_or(String::new(), |(x, y)| {
+            format!("<a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"1000\" cy=\"1000\"/></a:xfrm>")
+        });
+        format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"s\"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr>\
+             <p:spPr>{xf}{extra_sppr}</p:spPr><p:txBody><a:bodyPr/>{paras}</p:txBody></p:sp>"
+        )
+    }
+
+    pub fn para(t: &str) -> String {
+        format!("<a:p><a:r><a:t>{t}</a:t></a:r></a:p>")
+    }
+
+    fn slide_xml(attrs: &str, shapes: &str) -> String {
+        format!("<p:sld {NS} {attrs}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>")
+    }
+
+    /// `slides`: (ruta, xml, notas opcionales). Orden de presentación = `order`.
+    fn build(slides: &[(&str, String, Option<String>)], order: &[usize]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        {
+            let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let o = zip::write::SimpleFileOptions::default();
+            let mut ids = String::new();
+            let mut rels = String::new();
+            for (k, &i) in order.iter().enumerate() {
+                ids.push_str(&format!(
+                    "<p:sldId id=\"{}\" r:id=\"rId{}\"/>",
+                    256 + k,
+                    i + 1
+                ));
+            }
+            for (i, (path, _, _)) in slides.iter().enumerate() {
+                rels.push_str(&format!(
+                    "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"{path}\"/>",
+                    i + 1
+                ));
+            }
+            w.start_file("ppt/presentation.xml", o).unwrap();
+            write!(
+                w,
+                "<p:presentation {NS}><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx=\"9144000\" cy=\"6858000\"/></p:presentation>"
+            )
+            .unwrap();
+            w.start_file("ppt/_rels/presentation.xml.rels", o).unwrap();
+            write!(w, "<Relationships>{rels}</Relationships>").unwrap();
+            for (path, xml, notes) in slides {
+                w.start_file(format!("ppt/{path}"), o).unwrap();
+                w.write_all(xml.as_bytes()).unwrap();
+                if let Some(n) = notes {
+                    let file = path.rsplit('/').next().unwrap();
+                    w.start_file(format!("ppt/slides/_rels/{file}.rels"), o)
+                        .unwrap();
+                    write!(w, "<Relationships><Relationship Id=\"rId9\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/n_{file}\"/></Relationships>").unwrap();
+                    w.start_file(format!("ppt/notesSlides/n_{file}"), o)
+                        .unwrap();
+                    w.write_all(n.as_bytes()).unwrap();
+                }
+            }
+            w.finish().unwrap();
+        }
+        buf
+    }
+
+    fn run(slides: &[(&str, String, Option<String>)], order: &[usize]) -> Doc {
+        let bytes = build(slides, order);
+        let lim = Limits::default();
+        let mut z = open_zip(&bytes, &lim).unwrap();
+        parse(&mut z, &lim).unwrap()
+    }
+
+    fn one(shapes: &str) -> Doc {
+        run(&[("slides/slide1.xml", slide_xml("", shapes), None)], &[0])
+    }
+
+    #[test]
+    fn title_body_and_pages() {
+        let s = format!(
+            "{}{}{}",
+            sp(
+                "<p:ph type=\"body\"/>",
+                Some((0, 2000)),
+                "",
+                &(para("uno") + &para("dos"))
+            ),
+            sp("<p:ph type=\"title\"/>", Some((0, 0)), "", &para("Titulo")),
+            sp(
+                "<p:ph type=\"subTitle\"/>",
+                Some((0, 1000)),
+                "",
+                &para("Sub")
+            ),
+        );
+        let d = one(&s);
+        assert_eq!((d.format, d.pages), ("pptx", 1));
+        let b: Vec<_> = d.nodes.iter().map(|n| (n.page, n.block.clone())).collect();
+        assert_eq!(
+            b,
+            vec![
+                (
+                    1,
+                    Block::Heading {
+                        level: 1,
+                        text: "Titulo".into()
+                    }
+                ),
+                (1, Block::Para("Sub".into())),
+                (
+                    1,
+                    Block::List {
+                        ordered: false,
+                        items: vec!["uno".into(), "dos".into()]
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn list_grouping_and_runs() {
+        let paras = "<a:p><a:r><a:t>Hola </a:t></a:r><a:r><a:t>&amp; adios</a:t></a:r><a:br/><a:r><a:t>fin</a:t></a:r></a:p>\
+            <a:p><a:pPr><a:buChar char=\"-\"/></a:pPr><a:r><a:t>a</a:t></a:r></a:p>\
+            <a:p><a:pPr lvl=\"1\"/><a:r><a:t>b</a:t></a:r></a:p>\
+            <a:p><a:pPr><a:buAutoNum type=\"arabicPeriod\"/></a:pPr><a:r><a:t>c</a:t></a:r></a:p>\
+            <a:p><a:pPr><a:buAutoNum type=\"arabicPeriod\"/></a:pPr><a:r><a:t>d</a:t></a:r></a:p>\
+            <a:p><a:r><a:t>cierre</a:t></a:r></a:p>";
+        let d = one(&sp("", Some((0, 0)), "", paras));
+        let b: Vec<_> = d.nodes.iter().map(|n| n.block.clone()).collect();
+        assert_eq!(
+            b,
+            vec![
+                Block::Para("Hola & adios fin".into()),
+                Block::List {
+                    ordered: false,
+                    items: vec!["a".into(), "b".into()]
+                },
+                Block::List {
+                    ordered: true,
+                    items: vec!["c".into(), "d".into()]
+                },
+                Block::Para("cierre".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn table_and_reading_order() {
+        let tbl = "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"t\"/></p:nvGraphicFramePr>\
+            <p:xfrm><a:off x=\"0\" y=\"500\"/><a:ext cx=\"10\" cy=\"10\"/></p:xfrm>\
+            <a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>A</a:t></a:r></a:p></a:txBody></a:tc>\
+            <a:tc><a:txBody><a:p><a:r><a:t>B</a:t></a:r></a:p><a:p><a:r><a:t>b2</a:t></a:r></a:p></a:txBody></a:tc></a:tr>\
+            <a:tr><a:tc><a:txBody><a:p><a:r><a:t>1</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:p/></a:txBody></a:tc></a:tr>\
+            </a:tbl></a:graphicData></a:graphic></p:graphicFrame>";
+        let s = format!(
+            "{}{}{tbl}{}",
+            sp("", Some((900, 900)), "", &para("tercero")),
+            sp("", Some((0, 100)), "", &para("primero")),
+            sp("", Some((50, 900)), "", &para("tercero-b")),
+        );
+        let d = one(&s);
+        let b: Vec<_> = d.nodes.iter().map(|n| n.block.clone()).collect();
+        assert_eq!(b[0], Block::Para("primero".into()));
+        assert_eq!(
+            b[1],
+            Block::Table {
+                name: None,
+                rows: vec![vec!["A".into(), "B b2".into()], vec!["1".into(), "".into()]]
+            }
+        );
+        assert_eq!(b[2], Block::Para("tercero-b".into()));
+        assert_eq!(b[3], Block::Para("tercero".into()));
+    }
+
+    #[test]
+    fn notes_skip_placeholders() {
+        let notes = format!(
+            "<p:notes {NS}><p:cSld><p:spTree>{}{}{}</p:spTree></p:cSld></p:notes>",
+            sp("<p:ph type=\"sldImg\"/>", None, "", &para("img")),
+            sp(
+                "<p:ph type=\"body\" idx=\"1\"/>",
+                None,
+                "",
+                &(para("nota uno") + &para("nota dos"))
+            ),
+            sp("<p:ph type=\"sldNum\"/>", None, "", &para("7")),
+        );
+        let d = run(
+            &[(
+                "slides/slide1.xml",
+                slide_xml("", &sp("", None, "", &para("x"))),
+                Some(notes),
+            )],
+            &[0],
+        );
+        let last = d.nodes.last().unwrap();
+        assert_eq!(last.block, Block::Para("Notas: nota uno nota dos".into()));
+        assert_eq!(last.page, 1);
+    }
+
+    #[test]
+    fn hidden_slide_skipped() {
+        let d = run(
+            &[
+                (
+                    "slides/slide1.xml",
+                    slide_xml("", &sp("", None, "", &para("visible"))),
+                    None,
+                ),
+                (
+                    "slides/slide2.xml",
+                    slide_xml("show=\"0\"", &sp("", None, "", &para("oculta"))),
+                    None,
+                ),
+                (
+                    "slides/slide3.xml",
+                    slide_xml("", &sp("", None, "", &para("tres"))),
+                    None,
+                ),
+            ],
+            &[0, 1, 2],
+        );
+        assert_eq!((d.pages, d.hidden), (3, 1));
+        let pages: Vec<_> = d.nodes.iter().map(|n| n.page).collect();
+        assert_eq!(pages, vec![1, 3]);
+    }
+
+    #[test]
+    fn hidden_runs_and_shapes() {
+        let white = "<a:p><a:r><a:rPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill></a:rPr><a:t>blanco</a:t></a:r>\
+            <a:r><a:rPr sz=\"50\"/><a:t>diminuto</a:t></a:r>\
+            <a:r><a:rPr sz=\"1800\"/><a:t>visible</a:t></a:r></a:p>";
+        let dark = "<a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>";
+        let s = format!(
+            "{}{}{}{}",
+            sp("", Some((0, 0)), "", white),
+            sp(
+                "",
+                Some((3_000_000, 10)),
+                dark,
+                &para("sobre-negro").replace(
+                    "<a:t>",
+                    "<a:rPr><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill></a:rPr><a:t>"
+                )
+            ),
+            sp("", Some((20_000_000, 0)), "", &para("fuera")),
+            sp("", Some((-5000, 0)), "", &para("izquierda")),
+        );
+        let d = one(&s);
+        let b: Vec<_> = d.nodes.iter().map(|n| n.block.clone()).collect();
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0], Block::Para("visible".into()));
+        assert_eq!(b[1], Block::Para("sobre-negro".into()));
+        assert_eq!(d.hidden, 4);
+    }
+
+    #[test]
+    fn order_from_sldidlst() {
+        let d = run(
+            &[
+                (
+                    "slides/slide1.xml",
+                    slide_xml("", &sp("", None, "", &para("A"))),
+                    None,
+                ),
+                (
+                    "slides/slide2.xml",
+                    slide_xml("", &sp("", None, "", &para("B"))),
+                    None,
+                ),
+            ],
+            &[1, 0],
+        );
+        let t: Vec<_> = d.nodes.iter().map(|n| (n.page, n.block.clone())).collect();
+        assert_eq!(
+            t,
+            vec![(1, Block::Para("B".into())), (2, Block::Para("A".into()))]
+        );
+    }
+
+    #[test]
+    fn malformed_is_error() {
+        let bytes = build(
+            &[("slides/slide1.xml", "<p:sld><p:cSld>".into(), None)],
+            &[0],
+        );
+        let lim = Limits::default();
+        let mut z = open_zip(&bytes, &lim).unwrap();
+        assert!(parse(&mut z, &lim).is_err());
+    }
+}

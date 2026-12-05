@@ -85,6 +85,10 @@ struct ExtractArgs {
     sandbox: bool,
     #[arg(long, value_enum, default_value_t = risk::Policy::Tag)]
     on_injection: risk::Policy,
+    /// Inserta `[p.N]` al cambiar de página (formatos paginados): para citar
+    /// la página exacta de la fuente.
+    #[arg(long)]
+    page_marks: bool,
 }
 
 fn main() {
@@ -354,6 +358,9 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
         table: x.table,
     };
     let mut nodes = select::apply(&doc, &sel)?;
+    if x.page_marks && doc.pages > 0 {
+        nodes = with_page_marks(nodes);
+    }
     let redacted = if x.on_injection == risk::Policy::Redact {
         risk::redact(&mut nodes)
     } else {
@@ -371,6 +378,23 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
         risk: r,
         redacted,
     })
+}
+
+/// Un párrafo `[p.N]` antes del primer nodo de cada página nueva.
+fn with_page_marks(nodes: Vec<doc::Node>) -> Vec<doc::Node> {
+    let mut out = Vec::with_capacity(nodes.len() + 8);
+    let mut last = 0;
+    for n in nodes {
+        if n.page != 0 && n.page != last {
+            last = n.page;
+            out.push(doc::Node::on_page(
+                doc::Block::Para(format!("[p.{last}]")),
+                last,
+            ));
+        }
+        out.push(n);
+    }
+    out
 }
 
 fn warn(path: &str, p: &Piece, wrapped: bool) {
