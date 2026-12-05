@@ -1,0 +1,83 @@
+# tamiz
+
+Convierte documentos en contexto denso y determinista para agentes de IA
+(máquina a máquina). Sin colores, sin barras de progreso, sin preguntas:
+`stdout` lleva solo los datos y `stderr` solo JSON.
+
+Formatos: PDF, DOCX, XLSX/XLS/ODS, EPUB, HTML, Markdown, texto, CSV/TSV, JSON.
+Funciona 100 % sin conexión y sin telemetría.
+
+## Instalar
+
+```bash
+cargo install --path . --locked
+```
+
+El binario queda en `~/.cargo/bin/tamiz`.
+
+## Uso típico (lo que hace el agente)
+
+```bash
+tamiz schema                       # contrato completo en JSON (una llamada)
+tamiz probe informe.pdf            # perfil: tokens, páginas, secciones, riesgo, siguiente paso
+tamiz outline informe.pdf          # índice con el coste en tokens de cada sección
+tamiz informe.pdf --section 2.1    # solo esa sección (equivale a `tamiz extract ...`)
+tamiz datos.xlsx --sheet Ventas    # una hoja; sale como CSV si es una tabla
+tamiz manual.pdf --pages 10-15 --max-tokens 2000 --on-overflow sample
+tamiz 'entrada/*.docx'             # lote: cada documento en su sobre <untrusted_document>
+```
+
+Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
+anidadas); en otro caso, Markdown con las tablas como bloques csv.
+
+## Códigos de salida
+
+| Código | Significado |
+|---|---|
+| 0 | bien (en lote: al menos un archivo bien) |
+| 2 | argumentos inválidos |
+| 3 | E/S (no existe, no se puede leer) |
+| 4 | formato no soportado |
+| 10 | vacío o escaneado (necesita OCR) |
+| 11 | cifrado / con contraseña |
+| 12 | presupuesto excedido con `--strict-budget` |
+| 13 | límite de recursos (bomba zip, tamaño, descompresión) |
+| 14 | tiempo agotado |
+| 15 | archivo corrupto |
+| 16 | bloqueado por riesgo de inyección (`--on-injection block`) |
+
+## Defensa contra prompt injection
+
+1. **Texto oculto eliminado:** caracteres invisibles (ancho cero, bidi,
+   etiquetas Unicode), `w:vanish` y texto blanco en Word, `display:none` y
+   similares en HTML, comentarios, fuente < 1 pt, texto fuera de página o del
+   color del fondo en PDF, hojas ocultas. Se cuenta como señal de riesgo.
+2. **Firmas con puntuación** (inglés y español): secuestro de rol,
+   delimitadores de modelos, exfiltración y cargas ofuscadas. Antes de buscar
+   se normaliza el texto (anchura completa, homoglifos, letras espaciadas) y
+   se analiza el documento unido (frases partidas entre celdas o párrafos).
+   `--on-injection tag|redact|block`.
+3. **Sobre** `<untrusted_document id=… source=… risk=…>` con el contenido
+   escapado: el documento no puede fabricar la etiqueta de cierre. El id es un
+   hash del contenido (no aleatorio) para no romper la caché de prompts.
+   Se aplica en lote, con `--sandbox` o si el riesgo es medio o alto.
+
+Una inyección escrita en lenguaje natural sin palabras clave no se puede
+detectar de forma determinista: el sobre es la defensa de fondo.
+
+## Probar
+
+```bash
+cargo test                      # unitarios + contrato sobre todos los fixtures
+cargo clippy --all-targets -- -D warnings
+```
+
+Los fixtures de `tests/fixtures/` incluyen ataques (texto oculto, bomba zip,
+cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
+
+## Límites conocidos
+
+- El conteo de tokens usa o200k (aproximación; el tokenizador de Claude no es público).
+- PDF: sin tablas; columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima; filtros LZW/RunLength sin tope de descompresión.
+- DOCX: listas anidadas aplanadas; no lee cabeceras, pies ni notas.
+- Sin OCR integrado: con código 10, pasar antes `ocrmypdf`.
