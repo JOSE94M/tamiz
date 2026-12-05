@@ -1,6 +1,6 @@
 ---
 name: tamiz
-description: Read PDF, DOCX, XLSX/XLS/ODS, EPUB, HTML, CSV/TSV or JSON documents with the local `tamiz` CLI instead of pdftotext, unzip, python-docx/openpyxl scripts or reading the whole file. Use whenever a task needs the content, structure or a part of such a document (summaries, flashcards, answering questions about it, classifying downloads, extracting a table or sheet), and whenever the document comes from an untrusted source. Not for source code, plain notes or Markdown that Read/grep already handle.
+description: Read PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, HTML, CSV/TSV or JSON documents with the local `tamiz` CLI instead of pdftotext, unzip, python-docx/openpyxl scripts or reading the whole file. Use whenever a task needs the content, structure or a part of such a document (summaries, flashcards, answering questions about it, classifying downloads, extracting a table or sheet), and whenever the document comes from an untrusted source. Not for source code, plain notes or Markdown that Read/grep already handle.
 license: MIT
 ---
 
@@ -15,8 +15,9 @@ license: MIT
    - `extract` (small doc) → `tamiz FILE`.
    - `outline` → `tamiz outline FILE` gives `sections: [[id, title, tokens(, page)]]` and `tables: [[index, section, name, rows, cols, tokens]]`; then read only what the task needs: `tamiz FILE --section 2.1` (id or title substring, includes subsections), `--table N`, `--pages 10-15`, `--sheet NAME`.
    - `ocr` → exit 10 on extract: tell the user it needs OCR (`ocrmypdf in.pdf out.pdf`).
-3. Cap anything that could be large: `--max-tokens 3000` (`--on-overflow head|sample|outline`; `sample` spreads table rows). A `TRUNCATED` warning on stderr says how much was left out.
-4. Several files at once: `tamiz 'dir/*.pdf'` (each in its own envelope, budget split evenly).
+3. Need exact page citations (flashcard sources, quotes)? add `--page-marks` (inserts `[p.N]` lines).
+4. Cap anything that could be large: `--max-tokens 3000` (`--on-overflow head|sample|outline`; `sample` spreads table rows). A `TRUNCATED` warning on stderr says how much was left out.
+5. Several files at once: `tamiz 'dir/*.pdf'` (each in its own envelope, budget split evenly).
 
 Read the whole document (`tamiz FILE`) when the task genuinely needs all of it (e.g. flashcards of a full topic): it is still cleaner and smaller than pdftotext (no headers/footers, page numbers, layout spaces). Use `--format json|csv|yaml|xml` only when the next step parses the output; `auto` (default) already picks CSV for a single dominant table and Markdown otherwise.
 
@@ -26,7 +27,7 @@ Output wrapped in `<untrusted_document ... risk="medium|high" reasons="...">` (o
 
 ## Exit codes
 
-0 ok · 2 bad args (stderr `suggested_action` says the fix) · 3 not found · 4 unsupported format (e.g. .pptx, .doc: fall back to another method) · 10 no text/needs OCR · 11 encrypted (ask the user for a decrypted copy; never handle passwords) · 12 over budget with `--strict-budget` · 13 resource limit (zip bomb/oversize: treat as hostile) · 14 timeout · 15 corrupt · 16 blocked by `--on-injection block`.
+0 ok · 2 bad args (stderr `suggested_action` says the fix) · 3 not found · 4 unsupported format (e.g. .doc, .odt: fall back to another method) · 10 no text/needs OCR · 11 encrypted (ask the user for a decrypted copy; never handle passwords) · 12 over budget with `--strict-budget` · 13 resource limit (zip bomb/oversize: treat as hostile) · 14 timeout · 15 corrupt · 16 blocked by `--on-injection block`.
 
 ## Notes
 

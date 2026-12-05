@@ -1,7 +1,7 @@
 # tamiz
 
 > **EN:** Deterministic, token-efficient document extractor for LLM agents.
-> PDF, DOCX, XLSX/XLS/ODS, EPUB, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
+> PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
 > `probe` → `outline` → `extract --section/--pages/--table/--sheet` under a hard
 > token budget. Hidden-text removal, prompt-injection scoring and an escaped
 > `<untrusted_document>` envelope. Offline, no telemetry. Machine contract:
@@ -11,7 +11,7 @@ Convierte documentos en contexto denso y determinista para agentes de IA
 (máquina a máquina). Sin colores, sin barras de progreso, sin preguntas:
 `stdout` lleva solo los datos y `stderr` solo JSON.
 
-Formatos: PDF, DOCX, XLSX/XLS/ODS, EPUB, HTML, Markdown, texto, CSV/TSV, JSON.
+Formatos: PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, HTML, Markdown, texto, CSV/TSV, JSON.
 Funciona 100 % sin conexión y sin telemetría.
 
 ## Instalar
@@ -37,6 +37,7 @@ tamiz outline informe.pdf          # índice con el coste en tokens de cada secc
 tamiz informe.pdf --section 2.1    # solo esa sección (equivale a `tamiz extract ...`)
 tamiz datos.xlsx --sheet Ventas    # una hoja; sale como CSV si es una tabla
 tamiz manual.pdf --pages 10-15 --max-tokens 2000 --on-overflow sample
+tamiz tema.pdf --page-marks         # inserta [p.N] para citar la página exacta
 tamiz 'entrada/*.docx'             # lote: cada documento en su sobre <untrusted_document>
 ```
 
