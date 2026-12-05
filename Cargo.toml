@@ -10,7 +10,6 @@ csv = "1.4.0"
 glob = "0.3.4"
 infer = "0.22.0"
 libc = "0.2.191"
-lopdf = "0.48.0"
 pdf-extract = "0.12.1"
 quick-xml = "0.42.0"
 regex = "1.13.2"
@@ -18,3 +17,6 @@ scraper = "0.29.0"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tiktoken-rs = "0.12.1"
 zip = "9.9.0"
+
+[dev-dependencies]
+serde_json = "1"
