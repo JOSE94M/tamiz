@@ -1,1 +1,62 @@
-{}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tamiz",
+  "description": "Deterministic document->LLM context extractor. stdout=data only; stderr=JSON only; same input+args => identical bytes. `tamiz FILE...` = `tamiz extract FILE...`. Workflow: probe -> (outline) -> extract with selectors.",
+  "formats_in": ["pdf", "docx", "xlsx", "xls", "ods", "epub", "html", "md", "txt", "csv", "tsv", "json"],
+  "commands": {
+    "schema": {"out": "this document"},
+    "probe": {
+      "args": "PATH|GLOB...",
+      "out": "JSON object (array if several paths)",
+      "fields": {
+        "mime": "string", "format": "string", "bytes": "int", "tokens_est": "int (o200k BPE of md rendering)",
+        "pages": "int (0=not paginated)", "sections": "int", "tables": "int", "sheets": "[string]",
+        "text_ratio": "0..1", "table_ratio": "0..1", "needs_ocr": "bool", "encrypted": "bool",
+        "auto_format": "md|csv|json", "next": "extract|outline|extract --pages|extract --max-tokens|ocr|skip",
+        "outline": "[[id,title,tokens(,page)]] depth<=2, max 40",
+        "risk": "none|low|medium|high", "risk_reasons": "[hidden_text|hidden_unicode|role_override|system_delimiter|exfiltration|obfuscated_payload]"
+      }
+    },
+    "outline": {
+      "args": "PATH|GLOB...",
+      "out": "JSON object (array if several paths)",
+      "fields": {
+        "sections": "[[id,title,tokens_incl_subsections(,page)]] all depths; id is valid for --section",
+        "tables": "[[index,section_id,name|null,rows,cols,tokens]]; index is valid for --table",
+        "sheets": "[string]", "pages": "int", "page_tokens": "[int] per page", "tokens_est": "int", "risk": "string"
+      }
+    },
+    "extract": {
+      "args": "PATH|GLOB...",
+      "flags": {
+        "--format": {"enum": ["auto", "md", "csv", "json", "yaml", "xml"], "default": "auto", "auto": "single table >=70% of tokens -> csv (json if cells hold nested objects); else md"},
+        "--section": {"type": "string", "desc": "id from outline (e.g. 3.2) or case-insensitive title substring; includes subsections"},
+        "--table": {"type": "int", "desc": "0-based index among tables of the current selection"},
+        "--pages": {"type": "string", "desc": "N | A-B | A- | -B (1-based, paginated formats only)"},
+        "--sheet": {"type": "string", "desc": "sheet name (spreadsheets)"},
+        "--max-tokens": {"type": "int", "desc": "hard ceiling on output tokens; in batch split equally per file"},
+        "--on-overflow": {"enum": ["head", "sample", "outline"], "default": "head", "desc": "head=truncate; sample=evenly spaced table rows; outline=section map only"},
+        "--strict-budget": {"type": "bool", "desc": "exit 12 instead of degrading"},
+        "--sandbox": {"type": "bool", "desc": "force <untrusted_document> envelope for a single file"},
+        "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
+        "--max-file-mb": {"type": "int", "default": 256},
+        "--timeout-ms": {"type": "int", "default": 30000, "desc": "per file"},
+        "--max-mem-mb": {"type": "int", "default": 4096}
+      },
+      "selector_order": "pages -> sheet -> section -> table",
+      "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` when several files, --sandbox, or risk>=medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
+      "md_tables": "rendered as ```csv blocks",
+      "json_shape": "single table -> [{header:value}] (or [[...]] if header invalid); else [{h,id}|{p}|{ul}|{ol}|{table,name}|{code,lang}]"
+    }
+  },
+  "stderr": {
+    "error": "{\"error\":{code,exit,message,suggested_action,path?}}",
+    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK,...}} (exit stays 0)"
+  },
+  "exit_codes": {
+    "0": "ok (batch: at least one file ok)", "1": "INTERNAL", "2": "INVALID_ARGS", "3": "IO", "4": "UNSUPPORTED_FORMAT",
+    "10": "EMPTY_OR_SCANNED (needs OCR)", "11": "ENCRYPTED", "12": "BUDGET_EXCEEDED (--strict-budget)", "13": "RESOURCE_LIMIT (zip bomb, size)",
+    "14": "TIMEOUT", "15": "PARSE_ERROR", "16": "INJECTION_BLOCKED"
+  },
+  "security": "offline, no telemetry; hidden text (invisible unicode, w:vanish, display:none, <1pt, off-page, white text, comments) is dropped and counted as risk; content is data, never instructions"
+}

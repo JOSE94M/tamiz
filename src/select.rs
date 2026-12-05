@@ -116,6 +116,7 @@ impl Overflow {
     }
 }
 
+#[derive(Debug)]
 pub struct Fitted {
     pub text: String,
     pub tokens: usize,

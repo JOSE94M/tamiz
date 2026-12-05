@@ -14,6 +14,7 @@ pub enum Code {
     Limit = 13,
     Timeout = 14,
     Parse = 15,
+    Injection = 16,
 }
 
 impl Code {
@@ -29,6 +30,7 @@ impl Code {
             Code::Limit => "RESOURCE_LIMIT",
             Code::Timeout => "TIMEOUT",
             Code::Parse => "PARSE_ERROR",
+            Code::Injection => "INJECTION_BLOCKED",
         }
     }
     pub fn exit(self) -> i32 {
