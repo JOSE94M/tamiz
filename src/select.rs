@@ -1,0 +1,304 @@
+//! Selectores estructurales (HU-04) y ajuste a presupuesto de tokens (HU-05).
+
+use crate::doc::{Block, Doc, Node};
+use crate::error::{Code, Res, TzError};
+use crate::render::{self, Fmt};
+use crate::tokens;
+
+#[derive(Default, Debug, Clone)]
+pub struct Sel {
+    pub pages: Option<String>,
+    pub sheet: Option<String>,
+    pub section: Option<String>,
+    pub table: Option<usize>,
+}
+
+fn args_err(msg: impl Into<String>, action: impl Into<String>) -> TzError {
+    TzError::new(Code::Args, msg, action)
+}
+
+/// "7", "10-15", "10-" (hasta el final), "-3" (desde el principio).
+pub fn parse_pages(s: &str, total: u32) -> Res<(u32, u32)> {
+    let bad = || args_err(format!("invalid --pages '{s}'"), "use N, A-B, A- or -B with 1-based pages");
+    let num = |x: &str| x.trim().parse::<u32>().map_err(|_| bad());
+    let (a, b) = match s.split_once('-') {
+        Some((a, b)) => (if a.trim().is_empty() { 1 } else { num(a)? }, if b.trim().is_empty() { total } else { num(b)? }),
+        None => (num(s)?, num(s)?),
+    };
+    if a == 0 || a > b || a > total {
+        return Err(args_err(format!("--pages {s} out of range: document has {total} pages"), format!("use a range within 1-{total}")));
+    }
+    Ok((a, b.min(total)))
+}
+
+fn depth(sid: &str) -> usize {
+    sid.split('.').count()
+}
+
+/// Nodos de la sección que empieza en `i` (encabezado incluido).
+fn section_span(nodes: &[Node], i: usize) -> &[Node] {
+    let d = depth(&nodes[i].sid);
+    let end = nodes[i + 1..]
+        .iter()
+        .position(|n| matches!(n.block, Block::Heading { .. }) && depth(&n.sid) <= d)
+        .map_or(nodes.len(), |p| i + 1 + p);
+    &nodes[i..end]
+}
+
+pub fn apply(doc: &Doc, sel: &Sel) -> Res<Vec<Node>> {
+    let mut nodes: Vec<Node> = doc.nodes.clone();
+
+    if let Some(p) = &sel.pages {
+        if doc.pages == 0 {
+            return Err(args_err(format!("{} is not paginated", doc.format), "use --section from `tamiz outline` instead of --pages"));
+        }
+        let (a, b) = parse_pages(p, doc.pages)?;
+        nodes.retain(|n| n.page >= a && n.page <= b);
+    }
+
+    if let Some(s) = &sel.sheet {
+        if doc.sheets.is_empty() {
+            return Err(args_err(format!("{} has no sheets", doc.format), "--sheet only applies to xlsx/xls/ods"));
+        }
+        let Some(name) = doc.sheets.iter().find(|x| x.eq_ignore_ascii_case(s.trim())) else {
+            return Err(args_err(format!("sheet '{s}' not found"), format!("available sheets: {}", doc.sheets.join(", "))));
+        };
+        let i = nodes
+            .iter()
+            .position(|n| matches!(&n.block, Block::Heading { text, .. } if text == name) && depth(&n.sid) == 1)
+            .ok_or_else(|| args_err(format!("sheet '{name}' is empty"), "pick another sheet"))?;
+        nodes = section_span(&nodes, i).to_vec();
+    }
+
+    if let Some(s) = &sel.section {
+        let s = s.trim();
+        let numeric = !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let lower = s.to_lowercase();
+        let i = nodes
+            .iter()
+            .position(|n| match &n.block {
+                Block::Heading { text, .. } => if numeric { n.sid == s } else { text.to_lowercase().contains(&lower) },
+                _ => false,
+            })
+            .ok_or_else(|| args_err(format!("section '{s}' not found"), "list valid section ids with `tamiz outline <file>`"))?;
+        nodes = section_span(&nodes, i).to_vec();
+    }
+
+    if let Some(t) = sel.table {
+        let tables: Vec<Node> = nodes.into_iter().filter(|n| matches!(n.block, Block::Table { .. })).collect();
+        if t >= tables.len() {
+            let a = if tables.is_empty() { "selection has no tables; use `tamiz outline` to locate them".to_string() } else { format!("use --table N with N in 0..{}", tables.len()) };
+            return Err(args_err(format!("table {t} not found ({} tables in selection)", tables.len()), a));
+        }
+        nodes = vec![tables[t].clone()];
+    }
+
+    if nodes.is_empty() {
+        return Err(args_err("selection is empty", "check selectors against `tamiz outline <file>`"));
+    }
+    Ok(nodes)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
+pub enum Overflow {
+    Head,
+    Sample,
+    Outline,
+}
+
+impl Overflow {
+    pub fn name(self) -> &'static str {
+        match self {
+            Overflow::Head => "head",
+            Overflow::Sample => "sample",
+            Overflow::Outline => "outline",
+        }
+    }
+}
+
+pub struct Fitted {
+    pub text: String,
+    pub tokens: usize,
+    /// (tokens totales sin recortar, política aplicada) si hubo recorte.
+    pub truncated: Option<(usize, Overflow)>,
+}
+
+/// Renderiza `nodes` en `fmt` (concreto, no auto) sin pasar de `max` tokens.
+pub fn fit(nodes: Vec<Node>, fmt: Fmt, max: Option<usize>, policy: Overflow, strict: bool) -> Res<Fitted> {
+    let full = render::render(&nodes, fmt)?;
+    let total = tokens::count(&full);
+    let Some(max) = max.filter(|&m| total > m) else {
+        return Ok(Fitted { text: full, tokens: total, truncated: None });
+    };
+    if strict {
+        return Err(TzError::new(
+            Code::Budget,
+            format!("output needs {total} tokens, budget is {max}"),
+            "narrow with --section/--pages/--table (see `tamiz outline`), or drop --strict-budget to degrade via --on-overflow",
+        ));
+    }
+    let text = match policy {
+        Overflow::Outline => head_lines(&outline_text(&nodes), max),
+        Overflow::Head | Overflow::Sample => {
+            let nodes: Vec<Node> = if fmt == Fmt::Csv { nodes.into_iter().filter(|n| matches!(n.block, Block::Table { .. })).collect() } else { nodes };
+            fit_nodes(&nodes, fmt, max, policy == Overflow::Sample)?
+        }
+    };
+    let tokens = tokens::count(&text);
+    Ok(Fitted { text, tokens, truncated: Some((total, policy)) })
+}
+
+fn cost(nodes: &[Node], fmt: Fmt) -> Option<(String, usize)> {
+    if nodes.is_empty() {
+        return Some((String::new(), 0));
+    }
+    let s = render::render(nodes, fmt).ok()?;
+    let t = tokens::count(&s);
+    Some((s, t))
+}
+
+/// Mayor n en [lo, hi] tal que ok(n), suponiendo monotonía; `lo` siempre vale.
+fn bsearch(lo: usize, hi: usize, mut ok: impl FnMut(usize) -> bool) -> usize {
+    let (mut lo, mut hi) = (lo, hi);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if ok(mid) { lo = mid } else { hi = mid - 1 }
+    }
+    lo
+}
+
+fn fits(nodes: &[Node], fmt: Fmt, max: usize) -> bool {
+    cost(nodes, fmt).is_some_and(|(_, t)| t <= max)
+}
+
+fn fit_nodes(nodes: &[Node], fmt: Fmt, max: usize, sample: bool) -> Res<String> {
+    let k = bsearch(0, nodes.len(), |k| fits(&nodes[..k], fmt, max));
+    let mut out: Vec<Node> = nodes[..k].to_vec();
+    if k < nodes.len() {
+        // Recorte parcial del primer nodo que no cabe.
+        let n = &nodes[k];
+        let parts = partial_len(&n.block);
+        let r = bsearch(0, parts, |r| {
+            let mut v = out.clone();
+            if r > 0 {
+                v.push(Node { block: partial(&n.block, r, sample), ..n.clone() });
+            }
+            fits(&v, fmt, max)
+        });
+        if r > 0 {
+            out.push(Node { block: partial(&n.block, r, sample), ..n.clone() });
+        }
+    }
+    Ok(cost(&out, fmt).map(|(s, _)| s).unwrap_or_default())
+}
+
+fn partial_len(b: &Block) -> usize {
+    match b {
+        Block::Table { rows, .. } => rows.len().saturating_sub(1),
+        Block::List { items, .. } => items.len(),
+        Block::Para(t) | Block::Heading { text: t, .. } => t.split_whitespace().count(),
+        Block::Code { text, .. } => text.lines().count(),
+    }
+}
+
+/// Las primeras `r` partes del bloque; en tablas con `sample`, `r` filas
+/// repartidas uniformemente (primera y última incluidas). La cabecera se
+/// conserva siempre.
+fn partial(b: &Block, r: usize, sample: bool) -> Block {
+    match b {
+        Block::Table { name, rows } => {
+            let data = &rows[1..];
+            let picked: Vec<Vec<String>> = if sample && r > 1 && r < data.len() {
+                (0..r).map(|i| data[i * (data.len() - 1) / (r - 1)].clone()).collect()
+            } else {
+                data[..r.min(data.len())].to_vec()
+            };
+            let mut v = vec![rows[0].clone()];
+            v.extend(picked);
+            Block::Table { name: name.clone(), rows: v }
+        }
+        Block::List { ordered, items } => Block::List { ordered: *ordered, items: items[..r].to_vec() },
+        Block::Para(t) => Block::Para(format!("{} …", t.split_whitespace().take(r).collect::<Vec<_>>().join(" "))),
+        Block::Heading { level, text } => Block::Heading { level: *level, text: text.split_whitespace().take(r).collect::<Vec<_>>().join(" ") },
+        Block::Code { lang, text } => Block::Code { lang: lang.clone(), text: text.lines().take(r).collect::<Vec<_>>().join("\n") },
+    }
+}
+
+fn head_lines(text: &str, max: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let k = bsearch(0, lines.len(), |k| tokens::count(&lines[..k].join("\n")) < max);
+    let mut s = lines[..k].join("\n");
+    if k > 0 {
+        s.push('\n');
+    }
+    s
+}
+
+/// Esqueleto legible: secciones con su coste y tablas con dimensiones.
+pub fn outline_text(nodes: &[Node]) -> String {
+    let tok = render::node_tokens(nodes);
+    let mut s = String::new();
+    let mut ti = 0;
+    for (i, n) in nodes.iter().enumerate() {
+        match &n.block {
+            Block::Heading { text, .. } => {
+                let span: usize = section_span(nodes, i).len();
+                let t: usize = tok[i..i + span].iter().sum();
+                s.push_str(&format!("{}{} {} ~{}t\n", "  ".repeat(depth(&n.sid) - 1), n.sid, text, t));
+            }
+            Block::Table { name, rows } => {
+                let nm = name.as_deref().map(|x| format!(" '{x}'")).unwrap_or_default();
+                s.push_str(&format!("[table {ti}{nm} {}x{} ~{}t]\n", rows.len(), rows.first().map_or(0, |r| r.len()), tok[i]));
+                ti += 1;
+            }
+            _ => {}
+        }
+    }
+    if s.is_empty() {
+        s = format!("(no headings or tables; {} blocks, ~{}t)\n", nodes.len(), tok.iter().sum::<usize>());
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc() -> Doc {
+        let mut d = Doc::new("md", "text/markdown");
+        let h = |l, t: &str| Node::new(Block::Heading { level: l, text: t.into() });
+        let p = |t: &str| Node::new(Block::Para(t.into()));
+        d.nodes = vec![h(1, "Intro"), p("a"), h(2, "Detalle"), p("b"), h(1, "Fin"), p("c")];
+        d.finalize();
+        d
+    }
+
+    #[test]
+    fn section_by_id_and_title() {
+        let d = doc();
+        let s = apply(&d, &Sel { section: Some("1".into()), ..Default::default() }).unwrap();
+        assert_eq!(s.len(), 4);
+        let s = apply(&d, &Sel { section: Some("detalle".into()), ..Default::default() }).unwrap();
+        assert_eq!(s.len(), 2);
+        assert!(apply(&d, &Sel { section: Some("9".into()), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn pages_parse() {
+        assert_eq!(parse_pages("3-", 10).unwrap(), (3, 10));
+        assert_eq!(parse_pages("-2", 10).unwrap(), (1, 2));
+        assert!(parse_pages("11", 10).is_err());
+    }
+
+    #[test]
+    fn head_respects_budget() {
+        let rows: Vec<Vec<String>> = (0..500).map(|i| vec![format!("row{i}"), format!("value number {i}")]).collect();
+        let n = vec![Node::new(Block::Table { name: None, rows })];
+        for pol in [Overflow::Head, Overflow::Sample] {
+            let f = fit(n.clone(), Fmt::Csv, Some(200), pol, false).unwrap();
+            assert!(f.tokens <= 200 && f.tokens > 150, "{}", f.tokens);
+            assert!(f.text.starts_with("row0,"));
+        }
+        assert_eq!(fit(n, Fmt::Csv, Some(200), Overflow::Head, true).unwrap_err().code, Code::Budget);
+    }
+}

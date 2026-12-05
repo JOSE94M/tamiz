@@ -1,0 +1,101 @@
+//! Detección del tipo real (bytes mágicos > extensión) y despacho al parser.
+
+pub mod data;
+pub mod docx;
+pub mod epub;
+pub mod html;
+pub mod pdf;
+pub mod sheet;
+pub mod text;
+
+use crate::doc::Doc;
+use crate::error::{Code, Res, TzError};
+use crate::safety::{open_zip, read_entry_str, Limits};
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetKind {
+    Xlsx,
+    Xls,
+    Ods,
+}
+
+pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let head = &bytes[..bytes.len().min(1024)];
+
+    if head.windows(5).any(|w| w == b"%PDF-") {
+        return pdf::parse(bytes, lim);
+    }
+    if bytes.starts_with(b"PK\x03\x04") {
+        let mut z = open_zip(bytes, lim)?;
+        let names: Vec<String> = z.file_names().filter_map(Result::ok).map(|n| n.into_owned()).collect();
+        let has = |n: &str| names.iter().any(|x| x == n);
+        let mimetype = read_entry_str(&mut z, "mimetype", lim)?.unwrap_or_default();
+        if has("word/document.xml") {
+            return docx::parse(&mut z, lim);
+        }
+        if has("xl/workbook.xml") {
+            return sheet::parse(bytes, SheetKind::Xlsx, lim);
+        }
+        if mimetype.trim() == "application/epub+zip" || has("META-INF/container.xml") && ext == "epub" {
+            return epub::parse(&mut z, lim);
+        }
+        if mimetype.contains("opendocument.spreadsheet") {
+            return sheet::parse(bytes, SheetKind::Ods, lim);
+        }
+        return Err(unsupported(&format!("zip container ({})", if mimetype.is_empty() { "unknown" } else { mimetype.trim() })));
+    }
+    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        // OOXML cifrado = contenedor OLE con el flujo "EncryptedPackage".
+        let needle: Vec<u8> = "EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        if bytes.windows(needle.len()).any(|w| w == needle.as_slice()) {
+            return Err(TzError::encrypted());
+        }
+        if ext == "xls" {
+            return sheet::parse(bytes, SheetKind::Xls, lim);
+        }
+        return Err(unsupported("legacy OLE document (.doc/.ppt)"));
+    }
+
+    let text = decode_text(bytes).ok_or_else(|| {
+        let mime = infer::get(bytes).map(|t| t.mime_type()).unwrap_or("application/octet-stream");
+        unsupported(mime)
+    })?;
+    let lower_head: String = text.chars().take(512).collect::<String>().to_ascii_lowercase();
+    match ext.as_str() {
+        "html" | "htm" | "xhtml" => html::parse(&text),
+        "csv" => data::csv(&text, b','),
+        "tsv" | "tab" => data::csv(&text, b'\t'),
+        "json" => data::json(&text),
+        "md" | "markdown" | "mdx" => text::parse(&text, true),
+        _ if lower_head.contains("<!doctype html") || lower_head.contains("<html") => html::parse(&text),
+        "txt" | "text" | "log" | "" => text::parse(&text, false),
+        _ => text::parse(&text, false),
+    }
+}
+
+/// UTF-8 (con o sin BOM), UTF-16 con BOM, o Latin-1 si no hay bytes NUL.
+/// `None` = binario.
+fn decode_text(b: &[u8]) -> Option<String> {
+    if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return Some(String::from_utf8_lossy(rest).into_owned());
+    }
+    for (bom, le) in [([0xFF, 0xFE], true), ([0xFE, 0xFF], false)] {
+        if let Some(rest) = b.strip_prefix(&bom) {
+            let u: Vec<u16> = rest.chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
+            return Some(String::from_utf16_lossy(&u));
+        }
+    }
+    if b.contains(&0) {
+        return None;
+    }
+    match std::str::from_utf8(b) {
+        Ok(s) => Some(s.to_owned()),
+        Err(_) => Some(b.iter().map(|&c| c as char).collect()),
+    }
+}
+
+pub fn unsupported(what: &str) -> TzError {
+    TzError::new(Code::Unsupported, format!("unsupported format: {what}"), "supported: pdf docx xlsx xls ods epub html md txt csv tsv json; convert the file first")
+}

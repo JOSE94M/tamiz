@@ -1,0 +1,210 @@
+//! AST documental común a todos los formatos y saneado de texto.
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Block {
+    /// `level`: 1 = más alto. El id de sección lo calcula `Doc::finalize`.
+    Heading { level: u8, text: String },
+    Para(String),
+    List { ordered: bool, items: Vec<String> },
+    /// `rows[0]` es la cabecera cuando existe. `name`: nombre de hoja o título.
+    Table { name: Option<String>, rows: Vec<Vec<String>> },
+    Code { lang: Option<String>, text: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    pub block: Block,
+    /// Página (desde 1); 0 si el formato no es paginado.
+    pub page: u32,
+    /// Id jerárquico de sección ("3.2") solo en encabezados; vacío en el resto.
+    pub sid: String,
+}
+
+impl Node {
+    pub fn new(block: Block) -> Self {
+        Node { block, page: 0, sid: String::new() }
+    }
+    pub fn on_page(block: Block, page: u32) -> Self {
+        Node { block, page, sid: String::new() }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Doc {
+    /// "pdf", "docx", "xlsx", "html", "epub", "md", "txt", "csv", "json"...
+    pub format: &'static str,
+    pub mime: &'static str,
+    pub nodes: Vec<Node>,
+    /// Número de páginas; 0 si no es paginado.
+    pub pages: u32,
+    /// Hojas de cálculo en orden; cada hoja es Heading(1) + Table{name: Some(hoja)}.
+    pub sheets: Vec<String>,
+    /// El parser vio páginas con imágenes y sin capa de texto.
+    pub needs_ocr: bool,
+    /// Fragmentos ocultos que el parser descartó (capa 1 antiinyección):
+    /// texto `w:vanish`, `display:none`, comentarios HTML, fuente < 1pt,
+    /// fuera del CropBox, color igual al fondo... Señal de riesgo.
+    pub hidden: u32,
+    /// Caracteres invisibles sospechosos eliminados (ancho cero, bidi,
+    /// etiquetas Unicode). Lo calcula `finalize`.
+    pub hidden_unicode: u32,
+}
+
+impl Doc {
+    pub fn new(format: &'static str, mime: &'static str) -> Self {
+        Doc { format, mime, ..Default::default() }
+    }
+
+    /// Sanea todo el texto, descarta nodos vacíos y numera las secciones.
+    pub fn finalize(&mut self) {
+        let mut sus = 0u32;
+        for n in &self.nodes {
+            for t in texts(&n.block) {
+                sus += t.chars().filter(|&c| is_suspicious(c)).count() as u32;
+            }
+        }
+        self.hidden_unicode = sus;
+        for n in &mut self.nodes {
+            match &mut n.block {
+                Block::Heading { text, .. } | Block::Para(text) => *text = clean_inline(text),
+                Block::List { items, .. } => {
+                    for i in items.iter_mut() {
+                        *i = clean_inline(i);
+                    }
+                    items.retain(|i| !i.is_empty());
+                }
+                Block::Table { name, rows } => {
+                    if let Some(nm) = name {
+                        *nm = clean_inline(nm);
+                    }
+                    for r in rows.iter_mut() {
+                        for c in r.iter_mut() {
+                            *c = clean_inline(c);
+                        }
+                        while r.last().is_some_and(|c| c.is_empty()) {
+                            r.pop();
+                        }
+                    }
+                    rows.retain(|r| !r.is_empty());
+                    let w = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+                    for r in rows.iter_mut() {
+                        r.resize(w, String::new());
+                    }
+                }
+                Block::Code { text, .. } => *text = clean_code(text),
+            }
+        }
+        self.nodes.retain(|n| match &n.block {
+            Block::Heading { text, .. } | Block::Para(text) => !text.is_empty(),
+            Block::List { items, .. } => !items.is_empty(),
+            Block::Table { rows, .. } => !rows.is_empty(),
+            Block::Code { text, .. } => !text.trim().is_empty(),
+        });
+        number_sections(&mut self.nodes);
+    }
+
+    pub fn has_content(&self) -> bool {
+        !self.nodes.is_empty()
+    }
+}
+
+/// Todos los textos de un bloque (para escaneos).
+pub fn texts(b: &Block) -> Vec<&str> {
+    match b {
+        Block::Heading { text, .. } | Block::Para(text) | Block::Code { text, .. } => vec![text.as_str()],
+        Block::List { items, .. } => items.iter().map(String::as_str).collect(),
+        Block::Table { name, rows } => name.iter().map(String::as_str).chain(rows.iter().flatten().map(String::as_str)).collect(),
+    }
+}
+
+/// Invisibles usados para ocultar instrucciones (no los habituales de
+/// PDFs como el guion blando o el BOM).
+pub fn is_suspicious(c: char) -> bool {
+    matches!(c, '\u{200B}' | '\u{200C}' | '\u{2060}'..='\u{2064}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// Numeración por anidamiento real (no por nivel nominal): un documento que
+/// empieza en h2 numera "1", no "0.1".
+fn number_sections(nodes: &mut [Node]) {
+    let mut stack: Vec<u8> = Vec::new();
+    let mut counters: Vec<u32> = Vec::new();
+    for n in nodes.iter_mut() {
+        if let Block::Heading { level, .. } = n.block {
+            while stack.last().is_some_and(|&l| l >= level) {
+                stack.pop();
+            }
+            stack.push(level);
+            let depth = stack.len();
+            counters.truncate(depth);
+            if counters.len() < depth {
+                counters.resize(depth, 0);
+            }
+            counters[depth - 1] += 1;
+            n.sid = counters.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(".");
+        }
+    }
+}
+
+/// Caracteres invisibles o peligrosos: controles C0/C1 (salvo \t \n), ancho
+/// cero, marcas bidi (ataques "Trojan Source"), guion blando, BOM, etiquetas
+/// Unicode (inyección invisible de instrucciones).
+pub fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{0}'..='\u{8}' | '\u{B}'..='\u{1F}' | '\u{7F}'..='\u{9F}'
+        | '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// Texto en línea: quita invisibles y colapsa todo espacio (incluidos saltos)
+/// a un solo espacio.
+pub fn clean_inline(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut space = false;
+    for c in s.chars() {
+        if is_invisible(c) && c != '\r' {
+            continue;
+        }
+        if c.is_whitespace() {
+            space = !out.is_empty();
+        } else {
+            if space {
+                out.push(' ');
+                space = false;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Código: conserva la indentación, quita invisibles, normaliza saltos y
+/// espacios finales.
+pub fn clean_code(s: &str) -> String {
+    let s: String = s.chars().filter(|&c| c == '\t' || c == '\n' || !is_invisible(c)).collect();
+    let lines: Vec<&str> = s.lines().map(|l| l.trim_end()).collect();
+    let start = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
+    let end = lines.iter().rposition(|l| !l.is_empty()).map_or(start, |i| i + 1);
+    lines[start..end].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sections_numbered_by_nesting() {
+        let mut d = Doc::new("md", "text/markdown");
+        for (l, t) in [(2, "a"), (3, "b"), (3, "c"), (2, "d"), (1, "e")] {
+            d.nodes.push(Node::new(Block::Heading { level: l, text: t.into() }));
+        }
+        d.finalize();
+        let ids: Vec<_> = d.nodes.iter().map(|n| n.sid.as_str()).collect();
+        assert_eq!(ids, ["1", "1.1", "1.2", "2", "3"]);
+    }
+
+    #[test]
+    fn strips_invisible_and_bidi() {
+        assert_eq!(clean_inline(" a\u{200B}b \u{202E}c\n\n d\u{E0041} "), "ab c d");
+    }
+}
