@@ -126,3 +126,85 @@ fn page_marks_only_on_paginated() {
     let o = run(&["tests/fixtures/text_notes.md", "--page-marks"]);
     assert!(!String::from_utf8_lossy(&o.stdout).contains("[p."));
 }
+
+// --- R-04: bombas de descompresión en PDF (flujo de contenido > 64 MiB) ---
+
+/// Ejecuta `extract` con tope de memoria y de tiempo para que un fallo no
+/// cuelgue la máquina. Devuelve la salida y lo que tardó.
+fn run_bomb(name: &str) -> (Output, std::time::Duration) {
+    let path = format!("tests/fixtures/{name}");
+    let t = std::time::Instant::now();
+    let o = run(&[
+        "extract",
+        &path,
+        "--max-mem-mb",
+        "1024",
+        "--timeout-ms",
+        "20000",
+    ]);
+    (o, t.elapsed())
+}
+
+fn assert_resource_limit(name: &str) {
+    let (o, _) = run_bomb(name);
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "{name}: expected exit 13, got {:?}; stderr: {}",
+        o.status,
+        String::from_utf8_lossy(&o.stderr)
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
+    assert!(o.stdout.is_empty(), "{name}: stdout must be empty");
+    stderr_is_json(&o);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.lines()
+            .any(|l| l.contains("\"code\":\"RESOURCE_LIMIT\"")),
+        "{name}: no RESOURCE_LIMIT line in stderr: {err}"
+    );
+}
+
+#[test]
+fn pdf_bomb_ascii85_then_flate_is_refused() {
+    assert_resource_limit("pdf_bomb_a85_flate.pdf");
+}
+
+#[test]
+fn pdf_bomb_double_flate_is_refused() {
+    assert_resource_limit("pdf_bomb_flate_flate.pdf");
+}
+
+#[test]
+fn pdf_bomb_lzw_is_refused() {
+    assert_resource_limit("pdf_bomb_lzw.pdf");
+}
+
+#[test]
+fn pdf_bomb_bad_zlib_header_is_refused() {
+    assert_resource_limit("pdf_bomb_badzlib.pdf");
+}
+
+#[test]
+fn pdf_bomb_objstm_ascii85_flate_is_refused() {
+    assert_resource_limit("pdf_bomb_objstm_a85.pdf");
+}
+
+#[test]
+fn pdf_bomb_objstm_bad_zlib_header_is_refused() {
+    assert_resource_limit("pdf_bomb_objstm_badzlib.pdf");
+}
+
+/// lopdf no implementa RunLengthDecode: hoy falla y la página queda vacía
+/// (EMPTY_OR_SCANNED, 10). Fija solo lo mínimo: termina rápido, sin señal ni
+/// error interno (1) y sin pasar de 64 MiB; 13 también sería válido.
+#[test]
+fn pdf_bomb_runlength_terminates_without_internal_error() {
+    let (o, dt) = run_bomb("pdf_bomb_runlength.pdf");
+    let code = o.status.code().expect("killed by signal");
+    assert!(matches!(code, 0 | 10 | 13), "unexpected exit {code}");
+    assert!(dt.as_secs() < 10, "took {dt:?}");
+    stderr_is_json(&o);
+}

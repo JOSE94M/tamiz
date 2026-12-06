@@ -1526,6 +1526,7 @@ dependencies = [
  "serde_json",
  "tiktoken-rs",
  "unicode-normalization",
+ "weezl",
  "zip",
 ]
 

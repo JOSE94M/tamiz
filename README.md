@@ -93,6 +93,6 @@ cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
 ## Límites conocidos
 
 - El conteo de tokens usa o200k (aproximación; el tokenizador de Claude no es público).
-- PDF: sin tablas; columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima; filtros LZW/RunLength sin tope de descompresión.
+- PDF: sin tablas; columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima.
 - DOCX: listas anidadas aplanadas; no lee cabeceras, pies ni notas.
 - Sin OCR integrado: con código 10, pasar antes `ocrmypdf`.

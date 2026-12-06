@@ -20,6 +20,7 @@
 
 use crate::doc::{Block, Doc, Node};
 use crate::error::{Res, TzError};
+use crate::formats::pdf_inflate::{Inflate, prescan_load_streams};
 use crate::safety::Limits;
 use pdf_extract::content::{Content, Operation};
 use pdf_extract::{
@@ -59,24 +60,24 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     }
 
     // Todo flujo que lopdf o pdf-extract puedan descomprimir (contenido,
-    // formularios, fuentes, CMaps) se mide con tope antes de usarlo.
-    for obj in pdf.objects.values() {
+    // formularios, fuentes, CMaps) se mide con tope antes de usarlo. Las
+    // imágenes no se decodifican nunca, salvo que se usen como /Contents de
+    // una página: la reescritura las leería sin mirar su /Subtype.
+    let pages: Vec<(u32, ObjectId)> = pdf.get_pages().into_iter().collect();
+    let contents: BTreeSet<ObjectId> = pages
+        .iter()
+        .flat_map(|&(_, pid)| pdf.get_page_contents(pid))
+        .collect();
+    for (id, obj) in &pdf.objects {
         if let Object::Stream(st) = obj {
             let image = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
                 == Some(b"Image".as_slice());
-            if !image
-                && st
-                    .filters()
-                    .ok()
-                    .and_then(|f| f.first().map(|f| f == b"FlateDecode"))
-                    .unwrap_or(false)
-            {
-                budget.measure(&st.content)?;
+            if !image || contents.contains(id) {
+                budget.measure_stream(st)?;
             }
         }
     }
 
-    let pages: Vec<(u32, ObjectId)> = pdf.get_pages().into_iter().collect();
     let off_ocgs = off_ocgs(&pdf);
     let mut infos = Vec::with_capacity(pages.len());
     for &(_, pid) in &pages {
@@ -111,84 +112,6 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     doc.needs_ocr = data.iter().any(|p| p.has_image && p.visible_chars < 20);
     build(&mut doc, data);
     Ok(doc)
-}
-
-/// Topes de descompresión (bombas Flate): por flujo y por documento.
-const MAX_STREAM_BYTES: u64 = 64 << 20;
-const MAX_DOC_INFLATE: u64 = 256 << 20;
-
-#[derive(Default)]
-struct Inflate {
-    total: u64,
-}
-
-impl Inflate {
-    /// Cuenta los bytes que daría descomprimir `data` (zlib), sin guardarlos.
-    /// Un flujo corrupto no cuenta: quien lo use después fallará igual.
-    fn measure(&mut self, data: &[u8]) -> Res<()> {
-        use std::io::Read;
-        let mut dec = flate2::read::ZlibDecoder::new(data).take(MAX_STREAM_BYTES + 1);
-        let mut buf = vec![0u8; 64 << 10];
-        let mut n = 0u64;
-        loop {
-            match dec.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(k) => n += k as u64,
-            }
-        }
-        if n > MAX_STREAM_BYTES {
-            return Err(TzError::limit(format!(
-                "pdf stream inflates beyond {} MiB",
-                MAX_STREAM_BYTES >> 20
-            )));
-        }
-        self.total += n;
-        if self.total > MAX_DOC_INFLATE {
-            return Err(TzError::limit(format!(
-                "pdf streams inflate beyond {} MiB in total",
-                MAX_DOC_INFLATE >> 20
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// Mide en los bytes crudos los flujos /ObjStm y /XRef comprimidos con Flate,
-/// que lopdf descomprime durante la carga (antes de que podamos intervenir).
-fn prescan_load_streams(bytes: &[u8], budget: &mut Inflate) -> Res<()> {
-    let mut i = 0;
-    while let Some(off) = find(&bytes[i..], b"stream") {
-        let at = i + off;
-        i = at + 6;
-        if at >= 3 && &bytes[at - 3..at] == b"end" {
-            continue;
-        }
-        let data = match bytes.get(i..) {
-            Some([b'\r', b'\n', ..]) => i + 2,
-            Some([b'\n', ..]) | Some([b'\r', ..]) => i + 1,
-            _ => continue,
-        };
-        let from = at.saturating_sub(4096);
-        let head = &bytes[from..at];
-        let dict = match rfind(head, b"obj") {
-            Some(p) => &head[p..],
-            None => head,
-        };
-        if (find(dict, b"/ObjStm").is_some() || find(dict, b"/XRef").is_some())
-            && find(dict, b"/FlateDecode").is_some()
-        {
-            budget.measure(&bytes[data..])?;
-        }
-    }
-    Ok(())
-}
-
-fn find(h: &[u8], n: &[u8]) -> Option<usize> {
-    h.windows(n.len()).position(|w| w == n)
-}
-
-fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
-    h.windows(n.len()).rposition(|w| w == n)
 }
 
 fn has_encrypt_marker(bytes: &[u8]) -> bool {
@@ -1855,9 +1778,21 @@ mod tests {
         assert!(LEADER.is_match("Presentación ........ 3"));
     }
 
-    /// Bomba Flate: un flujo de contenido que se infla a 80 MiB → RESOURCE_LIMIT.
+    /// Bomba Flate: un flujo de contenido que se infla a 80 MiB → RESOURCE_LIMIT,
+    /// también si se declara imagen (la reescritura lo leería igual).
     #[test]
     fn pdf_inflate_bomb_is_limited() {
+        use pdf_extract::dictionary;
+        for dict in [
+            dictionary! { "Filter" => "FlateDecode" },
+            dictionary! { "Filter" => "FlateDecode", "Subtype" => "Image" },
+        ] {
+            let e = parse(&bomb_pdf(dict), &Limits::default()).unwrap_err();
+            assert_eq!(e.code, Code::Limit, "{}", e.msg);
+        }
+    }
+
+    fn bomb_pdf(dict: Dictionary) -> Vec<u8> {
         use pdf_extract::dictionary;
         use std::io::Write;
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -1867,10 +1802,7 @@ mod tests {
         }
         let packed = z.finish().unwrap();
         let mut d = Document::with_version("1.5");
-        let content = d.add_object(Stream::new(
-            dictionary! { "Filter" => "FlateDecode" },
-            packed,
-        ));
+        let content = d.add_object(Stream::new(dict, packed));
         let pages_id = d.new_object_id();
         let page = d.add_object(dictionary! {
             "Type" => "Page", "Parent" => pages_id, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()], "Contents" => content,
@@ -1885,19 +1817,7 @@ mod tests {
         d.trailer.set("Root", cat);
         let mut buf = Vec::new();
         d.save_to(&mut buf).unwrap();
-        let e = parse(&buf, &Limits::default()).unwrap_err();
-        assert_eq!(e.code, Code::Limit, "{}", e.msg);
-        // El total por documento también tiene tope.
-        let mut b = Inflate {
-            total: MAX_DOC_INFLATE - 10,
-        };
-        let small = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-        let mut small = small;
-        small.write_all(&[0u8; 100]).unwrap();
-        assert_eq!(
-            b.measure(&small.finish().unwrap()).unwrap_err().code,
-            Code::Limit
-        );
+        buf
     }
 
     #[test]

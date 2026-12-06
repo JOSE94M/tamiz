@@ -49,7 +49,7 @@ flowchart TD
 | `error.rs` | `Code` (exit) y `TzError` con `suggested_action` | Código nuevo → README, `schema.json` y skill. |
 | `safety.rs` | `Limits`, zip seguro, `RLIMIT_AS`, watchdog, `StdoutMute` | El watchdog hace `process::exit(14)`: no apto para un servidor en el mismo proceso (ver R-11). |
 | `doc.rs` | AST común (`Block`, `Node`, `Doc`) y saneado de texto | Todo formato produce esto; lo nuevo (correo, código) también. |
-| `formats/*` | Un parser por formato | `pdf.rs` es el más grande (~1900 líneas): `parse` → reescritura de páginas → `Collector` → `build`. |
+| `formats/*` | Un parser por formato | `pdf.rs` es el más grande (~1800 líneas): `parse` → reescritura de páginas → `Collector` → `build`. `pdf_inflate.rs` mide con tope todo flujo que lopdf 0.42 pueda decodificar, imitándolo filtro a filtro (Flate con reintento raw, LZW, ASCII85); si se sube lopdf, revisar que siga imitándolo (`decoders_match_lopdf`). |
 | `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | El id es hash del contenido: estable para la caché de prompts. |
 | `select.rs` | Selección y ajuste a presupuesto | `fit_nodes`: estimación por nodo + ajuste exacto; se renderiza varias veces. |
 | `render.rs` | md/csv/json/yaml/xml y escape | `choose_auto` necesita el coste en tokens de cada nodo. |
@@ -63,7 +63,7 @@ flowchart TD
 | R-01 banco | `scripts/bench.py`, `scripts/bench_corpus.py`, `docs/bench-base.json` |
 | R-02 fuzzing | `fuzz/` (nightly), `tests/fixtures/fuzz/` |
 | R-03 tokenizador | `tokens.rs`, posible `build.rs`; consumidores en `render`, `select`, `probe` |
-| R-04 descompresión PDF | `formats/pdf.rs`: `Inflate`, `prescan_load_streams`, bucle de flujos de `parse` |
+| R-04 descompresión PDF | `formats/pdf_inflate.rs`; bucle de flujos de `pdf::parse` |
 | R-05 OOM | `safety.rs` (asignador global), `main.rs` |
 | R-06 stdin | `main::expand`/`load`, `formats::parse` (olfateo), modo log en `formats/text.rs` |
 | R-07 BM25 | nuevo `search.rs` entre `select::apply` y `select::fit` |

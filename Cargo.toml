@@ -24,6 +24,7 @@ scraper = "0.29.0"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tiktoken-rs = "0.12.1"
 unicode-normalization = "0.1.26"
+weezl = "0.1.12"
 zip = "9.9.0"
 
 [dev-dependencies]

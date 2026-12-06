@@ -188,6 +188,12 @@ bytes descomprimidos, acotado por los propios topes.
 **Aceptación:** un fixture por hueco (generado en `pdf_fixtures.py`) da 13;
 los fixtures existentes siguen dando lo mismo; README sin la línea de "LZW/RunLength
 sin tope".
+**Resultado (2026-12-06):** los seis huecos confirmados en rojo y cerrados en
+`formats/pdf_inflate.rs`. Aparecieron tres más al implementar: flujos de
+`/Contents` declarados `/Subtype /Image` (no se medían y la reescritura los lee),
+capas intermedias que se inflan aunque la última no emita nada (lopdf las tiene
+enteras en memoria) y cadenas de miles de filtros (desbordamiento de pila; ahora
+máx. 8 → 13). Bombas en release: exit 13 con ~7 MB de RSS en < 0,05 s.
 **Agentes:** `tamiz-adversario` (fixtures, primero en rojo) → sesión principal
 (skill `surgical-patch`) → skill `security-audit` (revisión puntual de `pdf.rs`)
 → `tamiz-verificador`.
@@ -471,7 +477,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-01 | hecha (2026-12-06) |
 | R-02 | pendiente |
 | R-03 | pendiente |
-| R-04 | pendiente |
+| R-04 | hecha (2026-12-06) |
 | R-05 | pendiente |
 | R-06 | pendiente |
 | R-07 | pendiente |
