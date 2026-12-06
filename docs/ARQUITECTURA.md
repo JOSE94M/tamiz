@@ -1,0 +1,81 @@
+# Arquitectura de tamiz
+
+Mapa para orientarse antes de tocar código. Es la fuente de verdad del *porqué*
+y del *dónde*; el *qué hace cada función* está en el propio código.
+Regenerar el grafo de módulos si cambia:
+
+```bash
+for f in src/*.rs src/formats/*.rs; do echo "$f: $(grep -oE 'crate::[a-z_]+' "$f" | sort -u | tr '\n' ' ')"; done
+```
+
+## Pipeline de `extract` (orden invariante)
+
+```mermaid
+flowchart LR
+  A[main::expand<br/>rutas y globs] --> B[main::load<br/>tope tamaño · StdoutMute]
+  B --> C[formats::parse<br/>detección por bytes/extensión]
+  C --> D[parser de formato<br/>límites zip/inflate · texto oculto fuera]
+  D --> E[Doc::finalize<br/>Unicode invisible · ids de sección]
+  E --> F[risk::assess<br/>firmas de inyección]
+  F -->|block + riesgo ≥ medio| X[[exit 16]]
+  F --> G[select::apply<br/>--section --pages --table --sheet]
+  G --> H[risk::redact<br/>si --on-injection redact]
+  H --> I[render::choose_auto<br/>coste por nodo]
+  I --> J[select::fit<br/>--max-tokens · on-overflow]
+  J --> K[main::envelope<br/>untrusted_document · id = hash]
+```
+
+`probe` y `outline` comparten B→F y terminan en `probe::probe` / `probe::outline`
+(JSON). Un único punto de salida de errores: `main::emit_err` (JSON en stderr,
+código de `error::Code`). `main` envuelve todo en `catch_unwind`: un pánico es
+código 1, no un aborto.
+
+## Módulos y dependencias
+
+```mermaid
+flowchart TD
+  main --> formats & risk & select & render & probe & safety & error & doc
+  formats --> doc & error & safety
+  select --> doc & error & render & tokens
+  render --> doc & error & tokens
+  probe --> doc & render
+  risk --> doc
+  safety --> error
+```
+
+| Módulo | Responsabilidad | Notas para tocarlo |
+|---|---|---|
+| `main.rs` | CLI (clap), lotes, sobre, avisos | Todo stdout se emite al final; `normalize_args` convierte `tamiz FILE` en `extract`. |
+| `error.rs` | `Code` (exit) y `TzError` con `suggested_action` | Código nuevo → README, `schema.json` y skill. |
+| `safety.rs` | `Limits`, zip seguro, `RLIMIT_AS`, watchdog, `StdoutMute` | El watchdog hace `process::exit(14)`: no apto para un servidor en el mismo proceso (ver R-11). |
+| `doc.rs` | AST común (`Block`, `Node`, `Doc`) y saneado de texto | Todo formato produce esto; lo nuevo (correo, código) también. |
+| `formats/*` | Un parser por formato | `pdf.rs` es el más grande (~1900 líneas): `parse` → reescritura de páginas → `Collector` → `build`. |
+| `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | El id es hash del contenido: estable para la caché de prompts. |
+| `select.rs` | Selección y ajuste a presupuesto | `fit_nodes`: estimación por nodo + ajuste exacto; se renderiza varias veces. |
+| `render.rs` | md/csv/json/yaml/xml y escape | `choose_auto` necesita el coste en tokens de cada nodo. |
+| `tokens.rs` | Conteo o200k (tiktoken-rs) | ~80 ms y ~56 MB por llamada (R-03). |
+| `probe.rs` | Perfil y outline en JSON | `next` guía al agente: `extract`/`outline`/`ocr`. |
+
+## Dónde cae cada historia del roadmap
+
+| Historia | Zona |
+|---|---|
+| R-01 banco | `scripts/bench.sh`, `docs/bench-base.json` |
+| R-02 fuzzing | `fuzz/` (nightly), `tests/fixtures/fuzz/` |
+| R-03 tokenizador | `tokens.rs`, posible `build.rs`; consumidores en `render`, `select`, `probe` |
+| R-04 descompresión PDF | `formats/pdf.rs`: `Inflate`, `prescan_load_streams`, bucle de flujos de `parse` |
+| R-05 OOM | `safety.rs` (asignador global), `main.rs` |
+| R-06 stdin | `main::expand`/`load`, `formats::parse` (olfateo), modo log en `formats/text.rs` |
+| R-07 BM25 | nuevo `search.rs` entre `select::apply` y `select::fit` |
+| R-08 esquemas | `formats/data.rs` (recorrido en *streaming*) |
+| R-09 correo | nuevo `formats/mail.rs`; reutiliza `formats/html.rs` |
+| R-10 tablas PDF | `formats/pdf.rs`: `Collector`/`Line` (conservar *spans*) y `build` |
+| R-11 MCP | nuevo `mcp.rs`; se invoca a sí mismo como proceso hijo |
+| R-12 código | nuevo `formats/code.rs` (tree-sitter → AST común) |
+| R-13 OCR | rama de investigación; `docs/research/ocr.md` |
+
+## Pruebas
+
+- Unitarias en cada módulo; contrato e integración en `tests/cli.rs` sobre todos
+  los fixtures (`tests/fixtures/`, regenerables con `pdf_fixtures.py` y `pptx_fixtures.py`).
+- CI (`.github/workflows/`): `cargo fmt --check`, `clippy -D warnings`, `cargo test --locked`.

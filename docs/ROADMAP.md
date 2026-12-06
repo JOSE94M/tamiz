@@ -1,0 +1,469 @@
+# Roadmap de tamiz (R-01…R-13)
+
+Plan de evolución acordado el 2026-12-06 a partir de la propuesta "Tamiz como
+preprocesador universal", contrastada con el código. Los ids son `R-NN` para no
+chocar con los `HU-0N` que ya citan los comentarios de `src/` (v0.1).
+
+Cada historia se ejecuta con el [protocolo](#protocolo-por-historia) y queda
+**terminada** solo cuando cumple todos sus criterios de aceptación y el
+verificador da verde. Mapa del código: [ARQUITECTURA.md](ARQUITECTURA.md).
+
+## Principios que ninguna historia rompe
+
+- **Contrato:** stdout = solo datos; stderr = una línea JSON por aviso o error;
+  código de salida semántico (tabla en el README). Todo flag nuevo entra en
+  `tamiz schema` (`schema.json`) y en los tests de contrato de `tests/cli.rs`.
+- **Determinismo:** misma entrada y flags → bytes idénticos. Nada de
+  `HashMap` en el orden de salida; los empates se rompen por posición en el
+  documento; los `f64` se comparan con `total_cmp` y se suman en orden fijo.
+- **Pipeline de seguridad invariante:** límites → texto oculto fuera →
+  puntuación de inyección → selección/presupuesto → sobre `<untrusted_document>`.
+  Ninguna entrada nueva (stdin, correo, código) se lo salta.
+- **Recursos acotados:** toda lectura o descompresión pasa por un contador con
+  tope (`safety::Limits`); todo bucle sobre datos hostiles es lineal o
+  `O(n log n)`; todo lo que puede crecer tiene un error 13 asociado.
+- **Offline y sin procesos externos:** nada de red ni de binarios de terceros
+  (por eso el OCR, si llega, será embebido: R-13).
+- **Peso del binario y tiempo de compilación no son criterio** (decisión de
+  Chema, 2026-12-06). Sí lo son el tiempo y la memoria *en ejecución*.
+
+## Línea base medida (2026-12-06)
+
+Equipo de desarrollo, 16 hilos, `target/release`, binario de 13,8 MB.
+
+| Caso | Tiempo | RSS máx. |
+|---|---|---|
+| `tamiz --help` / `tamiz schema` | 0,00 s | 5,5 MB |
+| `.txt` de dos líneas, `.docx`/`.xlsx` de fixtures | 0,08–0,11 s | 61–63 MB |
+| PDF de 301 págs. (21 MB, 130 k tokens), `probe` o `extract` | 1,0 s | 92 MB |
+| Mismo PDF con `--max-tokens 60000` | 1,5 s | 92 MB |
+
+Conclusión: **~80 ms y ~56 MB de cada invocación son la carga del tokenizador
+o200k** (`src/tokens.rs`), da igual el tamaño del documento. Es la mejora más
+grande y transversal disponible (R-03).
+
+## Fases y orden
+
+| Fase | Historias | Por qué en este orden |
+|---|---|---|
+| 0. Medir | R-01 banco de rendimiento · R-02 fuzzing | Sin medida no hay "mejora real"; el fuzzing destapa fallos antes de añadir superficie. |
+| 1. Blindar y abaratar | R-03 tokenizador · R-04 descompresión PDF · R-05 OOM determinista | Agujeros conocidos y coste fijo de cada llamada. |
+| 2. Capacidades | R-06 stdin · R-07 `--query` BM25 · R-08 `--schema-only` · R-09 correo `.eml` · R-10 tablas PDF | De más barata y general a más heurística. |
+| 3. Integración | R-11 servidor MCP · R-12 código fuente (tree-sitter) | Reutilizan todo lo anterior. |
+| 4. Investigación | R-13 OCR embebido (spike) | Decisión sí/no con datos. |
+
+Descartado (y por qué): OCR mediante `ocrmypdf`/`tesseract` externos (rompe
+"sin procesos externos" y el determinismo); poda de *stack traces* por lenguaje
+(reglas frágiles, fuera del dominio documental: el agente ya tiene `tail`/`grep`);
+`--infer-types` con rangos (`jq` lo cubre); deduplicación de hilos `.mbox`
+(se reconsidera tras R-09 si hay demanda).
+
+---
+
+## Fase 0: medir
+
+### R-01 · Banco de rendimiento y memoria reproducible
+
+**Para** poder afirmar cualquier mejora con números, **quiero** un script que
+mida tiempo, RSS y tokens de salida sobre un corpus fijo y lo compare con una
+línea base guardada.
+
+- `scripts/bench.sh`: para cada caso (fixtures + documentos sintéticos grandes
+  que genera el propio script en `target/bench/`), ejecuta el binario release N=5
+  veces con `/usr/bin/time -f '%e %M'` y emite JSON (mediana de tiempo, RSS
+  máx., bytes y tokens de stdout, código de salida).
+- Corpus sintético generado de forma determinista (semilla fija): PDF de 300
+  págs., XLSX de 100 k filas, JSON de 50 k objetos, HTML de 5 MB. Variable
+  opcional `TAMIZ_BENCH_EXTRA=dir` para sumar documentos reales locales que no
+  se versionan.
+- `docs/bench-base.json`: línea base versionada. `scripts/bench.sh --compare`
+  marca regresión si tiempo o RSS empeoran > 10 % en cualquier caso.
+
+**Errores:** si falta `/usr/bin/time` o el binario release, sale con mensaje
+claro y código ≠ 0; un caso que falla se reporta con su código, no aborta el resto.
+**Memoria/CPU:** el script no carga resultados en memoria más allá del JSON; los
+casos se ejecutan en serie para no falsear tiempos.
+**Aceptación:** dos ejecuciones seguidas dan medianas con variación < 5 %;
+`--compare` detecta una regresión inyectada a mano (un `sleep` de prueba).
+**Agentes:** sesión principal (skill `batch-script-progress`) · `tamiz-verificador` lo ejecuta.
+
+### R-02 · Fuzzing de parsers con límites activos
+
+**Para** detectar pánicos, cuelgues y consumos desbocados antes que un
+atacante, **quiero** objetivos de `cargo fuzz` por formato.
+
+- `fuzz/` con un objetivo por parser (`pdf`, `docx`, `pptx`, `sheet`, `epub`,
+  `html`, `data`, `text`) que llama a `formats::parse` con `Limits::default()`.
+- Corpus inicial = `tests/fixtures/`. Diccionarios mínimos por formato
+  (`/FlateDecode`, `w:vanish`, `<script>`…).
+- Cada fallo encontrado se convierte en fixture de regresión en `tests/fixtures/fuzz/`
+  y en un test.
+
+**Errores:** un pánico dentro de un parser debe acabar como código 1 o 15 con
+JSON en stderr (hoy `main` lo captura); el fuzzing verifica que ningún caso
+cuelga más de 10 s ni supera 2 GB (`-timeout=10 -rss_limit_mb=2048`).
+**Memoria/CPU:** requiere nightly solo en `fuzz/`; el crate principal sigue en stable.
+**Aceptación:** 30 min por objetivo sin fallos nuevos sin triar; los hallazgos
+quedan como tests en verde.
+**Agentes:** `tamiz-adversario` (prepara corpus y diccionarios, tría fallos) ·
+sesión principal (arregla) · skill `security-audit` en modo revisión puntual.
+
+---
+
+## Fase 1: blindar y abaratar
+
+### R-03 · Tokenizador sin coste de arranque
+
+**Para** que cada llamada no pague ~80 ms y ~56 MB fijos, **quiero** que el
+conteo o200k arranque en milisegundos con conteos idénticos a los actuales.
+
+Hipótesis que hay que confirmar perfilando primero (`perf` o `cargo flamegraph`):
+el coste es decodificar el base64 de ~200 k rangos, insertarlos en un `HashMap`
+y compilar la regex de pretokenización.
+
+Opciones, de menor a mayor esfuerzo; elegir con datos:
+1. **Contar solo cuando haga falta**: hoy `auto` usa costes por nodo
+   (`render::choose_auto`); evaluar si un estimador barato (bytes/caracteres)
+   basta para decidir el formato y reservar el BPE para `--max-tokens`,
+   `probe` y `outline`. Cambia `tokens_est` si se aplica a `probe`: no aplicarlo ahí.
+2. **Tabla precompilada**: `build.rs` genera en tiempo de compilación una tabla
+   de rangos ordenada (búsqueda binaria) o un `phf`, embebida en `.rodata`:
+   cero inserciones en tiempo de ejecución. Pretokenización con la regex ya
+   compilada de forma perezosa o sustituida por un escáner escrito a mano.
+3. **Crate alternativo** con inicialización rápida (evaluar `bpe-openai` de
+   github/rust-gems u otro), siempre que dé conteos idénticos.
+
+**Errores:** el conteo no puede fallar en ejecución (la tabla se valida en
+`build.rs`); si se cambia de implementación, un test dorado compara el conteo
+con `tiktoken-rs` sobre un corpus multilingüe (ES/EN/CJK/emoji/código) y
+exige igualdad exacta.
+**Memoria/CPU:** la tabla vive en `.rodata` (páginas compartidas, no RSS
+privada); objetivo `.txt` pequeño ≤ 10 ms y ≤ 15 MB de RSS.
+**Aceptación:** test dorado en verde; `bench --compare` muestra la mejora en todos
+los casos pequeños y ninguna regresión en los grandes.
+**Agentes:** skill `research` (opciones y crates) → sesión principal (skills
+`investigate-first` + `tdd`) → `tamiz-verificador`.
+
+### R-04 · Tope de descompresión PDF completo
+
+**Para** cerrar las bombas de descompresión en PDF, **quiero** que todo flujo
+que lopdf pueda decodificar se mida con tope, sea cual sea su cadena de filtros.
+
+Huecos detectados al leer el código (confirmar cada uno con un fixture que hoy
+**no** dé 13):
+- `pdf.rs` solo mide si el **primer** filtro es `FlateDecode`: una cadena
+  `[/ASCII85Decode /FlateDecode]` no se mide, y lopdf 0.42 sí decodifica
+  cadenas (Flate, LZW y ASCII85).
+- `[/FlateDecode /FlateDecode]`: solo se mide la primera capa.
+- `LZWDecode` (lopdf usa `weezl` sin tope) no se mide nunca.
+- `Inflate::measure` usa `ZlibDecoder`; si la cabecera zlib es inválida cuenta 0,
+  pero lopdf reintenta con *raw deflate* saltando 2 bytes: bomba sin medir.
+- `prescan_load_streams` (flujos `/ObjStm` y `/XRef`) comparte los mismos huecos.
+- `RunLengthDecode` no lo implementa lopdf 0.42 (devuelve error): sin riesgo
+  hoy, pero el test debe fijarlo por si sube la versión.
+
+Solución: un medidor que recorra la cadena de filtros entera con decodificadores
+propios en *streaming* y tope por capa y total (Flate con reintento raw, LZW con
+`weezl` en modo stream, ASCII85/Hex, RunLength), aplicado a todo flujo no imagen
+y al pre-escaneo.
+
+**Errores:** superar el tope → 13 con `suggested_action` actual; un flujo
+corrupto no cuenta (lopdf fallará igual y la página se pierde, no el documento).
+**Memoria/CPU:** medir sin guardar (búfer fijo de 64 KiB); coste lineal en
+bytes descomprimidos, acotado por los propios topes.
+**Aceptación:** un fixture por hueco (generado en `pdf_fixtures.py`) da 13;
+los fixtures existentes siguen dando lo mismo; README sin la línea de "LZW/RunLength
+sin tope".
+**Agentes:** `tamiz-adversario` (fixtures, primero en rojo) → sesión principal
+(skill `surgical-patch`) → skill `security-audit` (revisión puntual de `pdf.rs`)
+→ `tamiz-verificador`.
+
+### R-05 · Falta de memoria determinista (código 13 en vez de aborto)
+
+**Para** que el agente reciba siempre un error interpretable, **quiero** que
+quedarse sin memoria acabe en código 13 con JSON, no en `SIGABRT` sin salida.
+
+Hoy `--max-mem-mb` fija `RLIMIT_AS`: al superarlo, la asignación falla y Rust
+aborta sin escribir nada. Propuesta: un `GlobalAlloc` envoltorio de `System`
+que contabilice bytes vivos con un atómico; si una asignación superaría el
+90 % de `--max-mem-mb`, escribe el JSON de error con `libc::write` sobre un búfer
+estático (sin asignar) y sale con `libc::_exit(13)`. `RLIMIT_AS` queda como red
+de seguridad.
+
+**Errores:** el mensaje JSON es fijo y precompuesto; nunca se asigna memoria en
+la ruta de error.
+**Memoria/CPU:** un `fetch_add` relajado por asignación; medir en R-01 que el
+sobrecoste es < 2 %.
+**Aceptación:** test de integración con `--max-mem-mb 64` sobre el PDF sintético
+grande → código 13 y una línea JSON válida en stderr; sin cambios en el resto de tests.
+**Agentes:** sesión principal (skill `tdd`) → `tamiz-verificador`.
+
+---
+
+## Fase 2: capacidades
+
+### R-06 · Entrada estándar (`-` / `--stdin`) y modo `log` mínimo
+
+**Para** encadenar tamiz en tuberías (`curl … | tamiz - `, `cargo test 2>&1 | tamiz - --input-format log`),
+**quiero** leer de stdin con los mismos límites y el mismo sobre.
+
+- `-` como ruta (o `--stdin`). Formato por `--input-format` o, si falta, por
+  olfateo de bytes (`infer`, `%PDF`, `PK`, `<html`, `{`/`[`); texto por defecto.
+- Lectura con `Read::take(max_file_bytes + 1)`: si llega al tope → 13.
+- `source="stdin"` en el sobre e `id` = hash del contenido leído (como hoy).
+- `--input-format log`: quita secuencias ANSI y agrupa líneas idénticas
+  consecutivas como `[x47] mensaje`. Nada más (ver "Descartado").
+- No combinable con lotes (`-` junto a otras rutas → 2).
+
+**Errores:** stdin vacío → 10; stdin que es un TTY sin datos → 2 con acción
+"pasa datos por tubería"; el watchdog de `--timeout-ms` cubre el productor que
+nunca cierra (→ 14).
+**Memoria/CPU:** un único búfer acotado; ANSI y deduplicación en una pasada.
+**Aceptación:** tests de integración con tubería para PDF, HTML, texto y log;
+tope de tamaño → 13; timeout con productor infinito → 14; mismo `id` que el
+archivo equivalente.
+**Agentes:** sesión principal (skill `lean-build`) → `tamiz-adversario` (flujo
+infinito, binario por stdin, ANSI malicioso) → `tamiz-verificador`.
+
+### R-07 · Búsqueda léxica BM25 (`--query`)
+
+**Para** localizar información en documentos largos con títulos genéricos sin
+leerlos enteros, **quiero** `--query "términos"` que devuelva los fragmentos más
+relevantes bajo `--max-tokens`, en orden de documento.
+
+- **Unidades:** cada `Node` del AST común (párrafo, elemento de lista, fila de
+  tabla con su cabecera, bloque de código). Cada fragmento conserva su ruta de
+  sección (`§ 2.1 Título`) y su página (`[p.N]` si hay `--page-marks`).
+- **Orden en el pipeline:** después de parsear (texto oculto ya fuera) y de
+  puntuar el riesgo; antes de la selección por presupuesto. `--section` y
+  `--pages` filtran *antes* de indexar.
+- **Tokenización:** NFKD, minúsculas, sin diacríticos, separación por no
+  alfanuméricos, mínimo 2 caracteres, lista corta y estática de palabras vacías
+  ES/EN. Sin *stemming* en la primera versión.
+- **BM25** con k1 = 1,2 y b = 0,75; puntuaciones `f64` sumadas en orden de
+  términos de la consulta; ordenación por `(score desc, posición asc)` con `total_cmp`.
+- **Selección:** se toman fragmentos por puntuación hasta llenar el presupuesto
+  (por defecto 2000 si no hay `--max-tokens`) y se reordenan por posición;
+  entre fragmentos no contiguos se emite una línea `…`.
+- **Sin coincidencias:** stdout vacío, aviso `NO_MATCH` en stderr, código 0.
+  Coincidencia = al menos un término de la consulta presente (no hay umbral de
+  puntuación: BM25 no tiene escala absoluta).
+
+**Errores:** consulta vacía o solo con palabras vacías → 2 con acción; las
+combinaciones inválidas (`--query` con `--table`/`--sheet`) → 2.
+**Memoria/CPU:** índice invertido `Vec` ordenado por término (no `HashMap`
+iterado) ≈ O(tokens del documento); puntuación O(fragmentos × términos). Para
+el PDF de 130 k tokens, objetivo < 50 ms sobre el parseo.
+**Aceptación:** tests deterministas (misma salida en 100 ejecuciones);
+fixture "Cláusula 1…N" donde la respuesta está en la cláusula 7; fixture con
+palabras clave en texto oculto que **no** sube al top-1; `schema.json`, README y
+skill actualizados (la skill cambia su flujo: `probe` → `--query` cuando la tarea
+es una pregunta concreta).
+**Agentes:** sesión principal (skills `codebase-design` para el módulo `search.rs`
++ `tdd`) → `tamiz-adversario` (relleno de palabras clave, texto oculto) →
+`tamiz-verificador` → skill `ponytail-review`.
+
+### R-08 · Compactador de esquemas (`--schema-only`) para JSON
+
+**Para** entender la forma de un JSON gigante sin leer miles de registros,
+**quiero** que los arrays homogéneos se reduzcan a ejemplos y un marcador.
+
+- Arrays con más de N elementos (N = 2, `--schema-sample N`) → los N primeros +
+  `"… (+1420 items omitted)"`. Arrays polimórficos: agrupar por firma de claves
+  ordenada y conservar un ejemplo por firma (en orden de primera aparición)
+  mientras quepa en el presupuesto.
+- Salida en el formato pedido (`json`, `yaml`, `md`).
+- YAML y XML como **entrada** quedan fuera de esta historia (son formatos
+  nuevos; abrir historia propia si hace falta).
+- Los ejemplos conservados pasan por el detector de inyección como cualquier texto.
+
+**Errores:** profundidad > 128 → hoy `serde_json` da error de parseo (15):
+mapearlo a 13 ("anidamiento hostil"), que es lo que es.
+**Memoria/CPU:** hoy `serde_json::Value` carga el documento entero y puede
+ocupar de 5 a 10 veces su tamaño (un JSON de 256 MB ≈ 2 GB de RAM). Para
+`--schema-only` usar un recorrido en *streaming* (`serde::de::Visitor`
+que solo guarda los N ejemplos y cuenta el resto): memoria O(profundidad × N).
+**Aceptación:** JSON sintético de 50 k objetos → salida < 1 % del tamaño
+original con todas las claves presentes; RSS en `bench` < 100 MB para el
+JSON de 256 MB; fixture de anidamiento profundo → 13.
+**Agentes:** sesión principal (skill `lean-build`) → `tamiz-verificador`.
+
+### R-09 · Correo electrónico `.eml`
+
+**Para** leer correos guardados como archivo con la misma defensa que el resto
+de documentos (son un canal habitual de inyección indirecta), **quiero** soporte `.eml`.
+
+- Parser con el crate `mail-parser` (Rust puro; MIME, Quoted-Printable, Base64,
+  charsets heredados → UTF-8).
+- Cabeceras conservadas: `From`, `To`, `Cc`, `Date`, `Subject`; resto fuera.
+- Cuerpo: `text/plain` si existe; si no, `text/html` por el sanitizador de
+  `formats/html.rs` (fuera píxeles de rastreo, estilos y texto oculto, que
+  cuentan como señal de riesgo).
+- Bloques citados (`> …`, "-----Original Message-----", "El … escribió:")
+  colapsados a `[cita: N líneas]` salvo `--keep-quotes`.
+- `probe` lista adjuntos `[nombre, mime, bytes]` sin extraerlos.
+- El detector de inyección analiza también `Subject` y el nombre visible del remitente.
+
+**Errores:** MIME malformado → 15; correo sin cuerpo legible → 10; adjuntos
+no se decodifican nunca (no hay tope que vigilar ahí).
+**Memoria/CPU:** límite de partes MIME (p. ej. 1000) y de profundidad de
+anidamiento multipart (p. ej. 16) → 13; decodificación con el tope común de `Limits`.
+**Aceptación:** fixtures: correo HTML con texto oculto e instrucciones →
+`risk` medio/alto y sobre; correo en Windows-1252 → UTF-8 correcto; correo con
+1 adjunto → aparece en `probe`; bomba de partes MIME → 13.
+**Agentes:** skill `research` (confirmar `mail-parser`: mantenimiento, `unsafe`,
+dependencias) → sesión principal → `tamiz-adversario` → skill `security-audit`
+(revisión puntual) → `tamiz-verificador`.
+
+### R-10 · Tablas en PDF por geometría
+
+**Para** que las tablas de PDF salgan como CSV y no como texto mezclado,
+**quiero** reconstruirlas a partir de la posición de los glifos.
+
+- Hoy `Collector` une los glifos en `Line { text, x0, x1, y, … }`: perder los
+  huecos internos impide ver columnas. Paso 1: conservar *spans* (tramos de
+  texto separados por un hueco > 1,5 × ancho medio de carácter) con su `x0/x1`.
+- Paso 2, por página: una tabla candidata son ≥ 3 líneas consecutivas con ≥ 2
+  *spans* cuyos `x0` caen en las mismas columnas (tolerancia 2 pt) y celdas
+  cortas (media < 40 caracteres). Dos columnas de prosa (celdas largas, una
+  línea por *span* que continúa abajo) **no** es tabla.
+- Si es tabla → `Block::Table`; si hay duda → se queda como texto (preferir
+  falsos negativos).
+- Tablas que cruzan página: solo si la cabecera se repite (fase posterior).
+
+**Errores:** la heurística no puede fallar: en el peor caso deja el texto como hoy.
+**Memoria/CPU:** O(spans × columnas) por página, con columnas acotadas (≤ 30);
+se procesa página a página sin retener *spans* de páginas anteriores.
+**Aceptación:** fixtures generados: factura con tabla de 5×4 → CSV exacto;
+artículo a dos columnas → sin tabla; tabla sin bordes con números alineados a la
+derecha → detectada; ningún cambio en la salida de los fixtures actuales sin tablas;
+README y skill sin "PDF: sin tablas".
+**Agentes:** skill `prototype` (probar la heurística con PDFs reales locales
+antes de integrarla) → sesión principal (skill `tdd`) → `tamiz-verificador`.
+
+---
+
+## Fase 3: integración
+
+### R-11 · Servidor MCP (`tamiz mcp`)
+
+**Para** usar tamiz desde clientes sin shell (Claude Desktop, Cursor),
+**quiero** un servidor MCP por stdio con las mismas herramientas y el mismo contrato.
+
+Diseño: **supervisor fino que se invoca a sí mismo**. `tamiz mcp` habla
+JSON-RPC 2.0 (escrito a mano sobre `serde_json`, sin tokio) y por cada llamada
+lanza `tamiz extract|probe|outline …` como proceso hijo con los mismos flags.
+Ventajas: el `--timeout-ms`, el `RLIMIT_AS` y un pánico afectan solo al hijo
+(hoy el watchdog hace `process::exit`, que mataría un servidor en el mismo
+proceso); el contrato es idéntico por construcción. Coste: arranque por
+llamada, que R-03 deja en milisegundos (hacer R-03 antes).
+
+- Herramientas `tamiz_probe`, `tamiz_outline`, `tamiz_extract`, con
+  `inputSchema` generado desde la misma fuente que `tamiz schema`.
+  Descripciones cortas: se cargan en el contexto del cliente en cada sesión.
+- Código de salida ≠ 0 del hijo → resultado con `isError: true` y el JSON de stderr.
+- `--root-dir <ruta>`: toda ruta se canonicaliza (resolviendo enlaces simbólicos)
+  y debe quedar dentro; si no → error de argumentos sin tocar el archivo.
+- Ningún byte en stdout fuera del protocolo (los avisos del hijo van en el resultado).
+
+**Errores:** JSON-RPC malformado → error `-32700`/`-32600` sin cerrar el servidor;
+hijo que no arranca → `isError` con causa; EOF en stdin → salida limpia 0.
+**Memoria/CPU:** el servidor no carga documentos (solo pasa rutas); un hijo por
+llamada, en serie (sin concurrencia en la primera versión).
+**Aceptación:** test de integración que habla JSON-RPC con el binario
+(`initialize`, `tools/list`, `tools/call` bien y con error); `--root-dir` rechaza
+`../../etc/passwd` y un enlace simbólico que sale fuera; prueba manual en Claude Desktop.
+**Agentes:** skill `research` (versión vigente de la especificación MCP) →
+sesión principal → skill `security-audit` (path traversal, enlaces simbólicos) → `tamiz-verificador`.
+
+### R-12 · Código fuente con tree-sitter (`outline`, `--symbol`, `--skeleton`)
+
+**Para** revisar archivos de código enormes o de origen no fiable con poco
+contexto, **quiero** el mapa de símbolos, extraer uno solo o ver solo firmas.
+
+- Gramáticas estáticas: Rust, Python, TypeScript/JavaScript, Go, Java, C/C++.
+- `outline`: símbolos en recorrido en profundidad del AST con
+  `[ruta, tipo, línea_ini, línea_fin, tokens]`.
+- `--symbol Tipo::metodo` (con su documentación; `--with-imports` añade los `use`/`import`).
+- `--skeleton`: cuerpos sustituidos por `{ … }` / `...`.
+- Comentarios y literales de cadena pasan por el detector de inyección.
+- La skill deja de decir "Not for source code" solo para estos casos.
+
+**Errores:** nodos `ERROR` → se extrae lo recuperable y aviso `PARTIAL_PARSE`
+(código 0); archivo binario → 15; símbolo inexistente → 2 con los más parecidos.
+**Memoria/CPU:** tree-sitter es lineal; usar su tope de tiempo de parseo
+(callback de progreso) enlazado a `--timeout-ms`; límite de profundidad de
+recorrido (p. ej. 512) → 13 ante anidamiento hostil.
+**Aceptación:** fixture por lenguaje con `outline` dorado; `--skeleton` de un
+archivo de 1000 líneas con < 15 % de sus tokens; comentario con inyección →
+riesgo y sobre; archivo con error de sintaxis → símbolos válidos + aviso.
+**Agentes:** sesión principal (skill `codebase-design`: un `formats/code.rs`
+que produce el AST común) → `tamiz-adversario` → `tamiz-verificador`.
+
+---
+
+## Fase 4: investigación
+
+### R-13 · OCR embebido (spike, decisión sí/no)
+
+**Para** decidir si tamiz puede leer escaneados sin herramientas externas,
+**quiero** evaluar OCR en Rust puro con modelos embebidos en el binario
+(candidato: `ocrs` + `rten`).
+
+Preguntas que debe responder el spike (en `docs/research/ocr.md`):
+determinismo (misma salida en 20 ejecuciones y en dos CPU distintas), calidad en
+castellano sobre 5 escaneados reales, tiempo y RSS por página, peso de los
+modelos, licencia. Si es viable: `--ocr` opt-in (nunca automático), hilos
+acotados (`--ocr-threads`, por defecto 2), tope de páginas, y sigue saliendo 10 sin el flag.
+
+**Agentes:** skill `research` + skill `prototype` en una rama aparte.
+
+---
+
+## Mejoras reales esperadas
+
+Objetivos que hay que medir con R-01, no promesas:
+
+| Mejora | Hoy | Objetivo | Historia |
+|---|---|---|---|
+| Coste fijo por llamada | ~80 ms, ~61 MB | ≤ 10 ms, ≤ 15 MB | R-03 |
+| Pregunta concreta sobre un PDF de 130 k tokens | `outline` + varias `--section` (3–5 llamadas, 5–20 k tokens) | 1 llamada `--query`, ≤ 2 k tokens | R-07 |
+| JSON de 50 k objetos | tabla o código enteros (≈ todo el archivo) | forma + ejemplos (< 1 %) | R-08 |
+| JSON de 256 MB | hasta ~2 GB de RAM | < 100 MB con `--schema-only` | R-08 |
+| Bombas PDF por cadenas de filtros, LZW o raw deflate | sin tope | código 13 | R-04 |
+| Falta de memoria | aborto sin mensaje | código 13 + JSON | R-05 |
+| Tablas de PDF | texto mezclado | CSV | R-10 |
+| Clientes sin shell | no disponible | servidor MCP | R-11 |
+
+## Protocolo por historia
+
+1. Leer la historia aquí y su zona en [ARQUITECTURA.md](ARQUITECTURA.md).
+   Una rama por historia: `r-NN-nombre`.
+2. **Rojo primero:** `tamiz-adversario` (y/o la sesión principal) añade los
+   fixtures y tests de aceptación; deben fallar.
+3. Implementar con el cambio mínimo completo (skills `ponytail` y la que indique la historia).
+4. `tamiz-verificador`: fmt, clippy `-D warnings`, tests y `scripts/bench.sh --compare`
+   (cuando exista R-01). Verde o vuelta al paso 3.
+5. Revisión: skill `ponytail-review`; además `security-audit` (revisión puntual,
+   no auditoría completa) si la historia toca límites, parsers o rutas.
+6. Actualizar contrato y documentación del usuario: `schema.json`, README
+   (flags, códigos, límites conocidos) y `skill/SKILL.md`.
+7. Marcar la historia en la tabla de estado y hacer commit (uno por historia).
+
+## Estado
+
+| Historia | Estado |
+|---|---|
+| R-01 | pendiente |
+| R-02 | pendiente |
+| R-03 | pendiente |
+| R-04 | pendiente |
+| R-05 | pendiente |
+| R-06 | pendiente |
+| R-07 | pendiente |
+| R-08 | pendiente |
+| R-09 | pendiente |
+| R-10 | pendiente |
+| R-11 | pendiente |
+| R-12 | pendiente |
+| R-13 | pendiente |
