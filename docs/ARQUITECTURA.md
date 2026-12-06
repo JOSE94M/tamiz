@@ -60,7 +60,7 @@ flowchart TD
 
 | Historia | Zona |
 |---|---|
-| R-01 banco | `scripts/bench.sh`, `docs/bench-base.json` |
+| R-01 banco | `scripts/bench.py`, `scripts/bench_corpus.py`, `docs/bench-base.json` |
 | R-02 fuzzing | `fuzz/` (nightly), `tests/fixtures/fuzz/` |
 | R-03 tokenizador | `tokens.rs`, posible `build.rs`; consumidores en `render`, `select`, `probe` |
 | R-04 descompresión PDF | `formats/pdf.rs`: `Inflate`, `prescan_load_streams`, bucle de flujos de `parse` |

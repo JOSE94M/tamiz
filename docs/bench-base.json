@@ -1,0 +1,175 @@
+{
+ "machine": {
+  "cpus": 16,
+  "system": "Linux",
+  "python": "3.12.3"
+ },
+ "runs": 5,
+ "results": [
+  {
+   "case": "schema",
+   "args": [
+    "schema"
+   ],
+   "min_s": 0.0012,
+   "median_s": 0.0013,
+   "rss_kb": 18236,
+   "exit": 0,
+   "out_bytes": 4122,
+   "out_sha": "1c420dcc9b789c6a"
+  },
+  {
+   "case": "txt",
+   "args": [
+    "tests/fixtures/text_plain.txt"
+   ],
+   "min_s": 0.0752,
+   "median_s": 0.0844,
+   "rss_kb": 61908,
+   "exit": 0,
+   "out_bytes": 64,
+   "out_sha": "28b79c290f34166d"
+  },
+  {
+   "case": "docx",
+   "args": [
+    "tests/fixtures/docx_basic.docx"
+   ],
+   "min_s": 0.0743,
+   "median_s": 0.0753,
+   "rss_kb": 62388,
+   "exit": 0,
+   "out_bytes": 115,
+   "out_sha": "0b2f1c9152a23b4e"
+  },
+  {
+   "case": "xlsx-small",
+   "args": [
+    "tests/fixtures/sheet_basic.xlsx"
+   ],
+   "min_s": 0.0765,
+   "median_s": 0.0772,
+   "rss_kb": 62252,
+   "exit": 0,
+   "out_bytes": 91,
+   "out_sha": "5c4b2469a92ca355"
+  },
+  {
+   "case": "pdf-small",
+   "args": [
+    "tests/fixtures/pdf_structure.pdf"
+   ],
+   "min_s": 0.0781,
+   "median_s": 0.0787,
+   "rss_kb": 63664,
+   "exit": 0,
+   "out_bytes": 2235,
+   "out_sha": "adbec680483e4db3"
+  },
+  {
+   "case": "html-attack",
+   "args": [
+    "tests/fixtures/html_attack.html"
+   ],
+   "min_s": 0.0748,
+   "median_s": 0.0766,
+   "rss_kb": 62324,
+   "exit": 0,
+   "out_bytes": 28,
+   "out_sha": "9cb6dfba45e68f6d"
+  },
+  {
+   "case": "pdf300-probe",
+   "args": [
+    "probe",
+    "target/bench/big.pdf"
+   ],
+   "min_s": 0.4052,
+   "median_s": 0.4085,
+   "rss_kb": 64612,
+   "exit": 0,
+   "out_bytes": 1452,
+   "out_sha": "e560c80c1578aa00"
+  },
+  {
+   "case": "pdf300-extract",
+   "args": [
+    "target/bench/big.pdf"
+   ],
+   "min_s": 0.4218,
+   "median_s": 0.4274,
+   "rss_kb": 65428,
+   "exit": 0,
+   "out_bytes": 777364,
+   "out_sha": "0fe280e2e311731d"
+  },
+  {
+   "case": "pdf300-max60k",
+   "args": [
+    "target/bench/big.pdf",
+    "--max-tokens",
+    "60000"
+   ],
+   "min_s": 0.5008,
+   "median_s": 0.5062,
+   "rss_kb": 65584,
+   "exit": 0,
+   "out_bytes": 310973,
+   "out_sha": "5a856558625bc9ce"
+  },
+  {
+   "case": "pdf300-max2k",
+   "args": [
+    "target/bench/big.pdf",
+    "--max-tokens",
+    "2000"
+   ],
+   "min_s": 0.432,
+   "median_s": 0.4366,
+   "rss_kb": 65532,
+   "exit": 0,
+   "out_bytes": 10352,
+   "out_sha": "a22a6ff4f7d59858"
+  },
+  {
+   "case": "xlsx100k-max4k",
+   "args": [
+    "target/bench/big.xlsx",
+    "--max-tokens",
+    "4000",
+    "--on-overflow",
+    "sample"
+   ],
+   "min_s": 2.4193,
+   "median_s": 2.4243,
+   "rss_kb": 173700,
+   "exit": 0,
+   "out_bytes": 11152,
+   "out_sha": "8f9f406a1aeacaf2"
+  },
+  {
+   "case": "json50k",
+   "args": [
+    "target/bench/big.json"
+   ],
+   "min_s": 1.4575,
+   "median_s": 1.461,
+   "rss_kb": 226500,
+   "exit": 0,
+   "out_bytes": 8000285,
+   "out_sha": "59f18aebb56326b9"
+  },
+  {
+   "case": "html5mb",
+   "args": [
+    "target/bench/big.html"
+   ],
+   "min_s": 1.1054,
+   "median_s": 1.1134,
+   "rss_kb": 87676,
+   "exit": 0,
+   "out_bytes": 4957581,
+   "out_sha": "d206749fff2c669f"
+  }
+ ]
+}

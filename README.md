@@ -84,6 +84,7 @@ detectar de forma determinista: el sobre es la defensa de fondo.
 ```bash
 cargo test                      # unitarios + contrato sobre todos los fixtures
 cargo clippy --all-targets -- -D warnings
+python3 -I scripts/bench.py --compare   # rendimiento contra docs/bench-base.json
 ```
 
 Los fixtures de `tests/fixtures/` incluyen ataques (texto oculto, bomba zip,

@@ -29,7 +29,8 @@ verificador da verde. Mapa del código: [ARQUITECTURA.md](ARQUITECTURA.md).
 
 ## Línea base medida (2026-12-06)
 
-Equipo de desarrollo, 16 hilos, `target/release`, binario de 13,8 MB.
+Equipo de desarrollo, 16 hilos, `target/release`, binario de 13,8 MB. Primera
+medida con `/usr/bin/time`; la línea base viva es `docs/bench-base.json` (R-01).
 
 | Caso | Tiempo | RSS máx. |
 |---|---|---|
@@ -38,9 +39,19 @@ Equipo de desarrollo, 16 hilos, `target/release`, binario de 13,8 MB.
 | PDF de 301 págs. (21 MB, 130 k tokens), `probe` o `extract` | 1,0 s | 92 MB |
 | Mismo PDF con `--max-tokens 60000` | 1,5 s | 92 MB |
 
+Corpus sintético de R-01 (tiempo mínimo de 5 ejecuciones):
+
+| Caso | Tiempo | RSS máx. |
+|---|---|---|
+| PDF 300 págs. comprimido, `extract` | 0,43 s | 65 MB |
+| XLSX 100 k filas, `--max-tokens 4000 --on-overflow sample` | 2,4 s | 173 MB |
+| JSON 50 k objetos (8,5 MB) | 1,5 s | 226 MB |
+| HTML 5 MB | 1,1 s | 88 MB |
+
 Conclusión: **~80 ms y ~56 MB de cada invocación son la carga del tokenizador
 o200k** (`src/tokens.rs`), da igual el tamaño del documento. Es la mejora más
-grande y transversal disponible (R-03).
+grande y transversal disponible (R-03). Los casos grandes de XLSX, JSON y
+HTML son los siguientes candidatos: perfilar antes de abrir una historia.
 
 ## Fases y orden
 
@@ -68,23 +79,26 @@ Descartado (y por qué): OCR mediante `ocrmypdf`/`tesseract` externos (rompe
 mida tiempo, RSS y tokens de salida sobre un corpus fijo y lo compare con una
 línea base guardada.
 
-- `scripts/bench.sh`: para cada caso (fixtures + documentos sintéticos grandes
-  que genera el propio script en `target/bench/`), ejecuta el binario release N=5
-  veces con `/usr/bin/time -f '%e %M'` y emite JSON (mediana de tiempo, RSS
-  máx., bytes y tokens de stdout, código de salida).
-- Corpus sintético generado de forma determinista (semilla fija): PDF de 300
-  págs., XLSX de 100 k filas, JSON de 50 k objetos, HTML de 5 MB. Variable
-  opcional `TAMIZ_BENCH_EXTRA=dir` para sumar documentos reales locales que no
-  se versionan.
-- `docs/bench-base.json`: línea base versionada. `scripts/bench.sh --compare`
-  marca regresión si tiempo o RSS empeoran > 10 % en cualquier caso.
+- `scripts/bench.py` (Python, solo biblioteca estándar): para cada caso
+  (fixtures + corpus sintético), ejecuta el binario release N=5 veces y mide con
+  `os.wait4` el tiempo de pared y la RSS máx. de cada hijo; emite JSON (tiempo
+  mínimo y mediana, RSS, bytes y hash de stdout, código de salida).
+- `scripts/bench_corpus.py` genera el corpus en `target/bench/` de forma
+  determinista (semilla fija): PDF de 300 págs., XLSX de 100 k filas, JSON de 50 k
+  objetos, HTML de 5 MB. `TAMIZ_BENCH_EXTRA=dir` suma documentos reales locales
+  que no se versionan.
+- `docs/bench-base.json`: línea base versionada (depende del equipo).
+  `--compare` marca regresión si el tiempo mínimo empeora > 10 % y > 10 ms, si la
+  RSS empeora > 10 % y > 2 MB, si cambia el código de salida o si la salida no es
+  determinista; un cambio de salida es una nota que hay que confirmar.
 
-**Errores:** si falta `/usr/bin/time` o el binario release, sale con mensaje
-claro y código ≠ 0; un caso que falla se reporta con su código, no aborta el resto.
+**Errores:** si falta el binario release, el corpus o la línea base, sale con
+mensaje claro y código 2; un caso que falla se reporta con su código, no aborta el resto.
 **Memoria/CPU:** el script no carga resultados en memoria más allá del JSON; los
 casos se ejecutan en serie para no falsear tiempos.
 **Aceptación:** dos ejecuciones seguidas dan medianas con variación < 5 %;
-`--compare` detecta una regresión inyectada a mano (un `sleep` de prueba).
+`--compare` detecta una regresión inyectada a mano (línea base manipulada) y da
+0 regresiones en limpio.
 **Agentes:** sesión principal (skill `batch-script-progress`) · `tamiz-verificador` lo ejecuta.
 
 ### R-02 · Fuzzing de parsers con límites activos
@@ -442,8 +456,8 @@ Objetivos que hay que medir con R-01, no promesas:
 2. **Rojo primero:** `tamiz-adversario` (y/o la sesión principal) añade los
    fixtures y tests de aceptación; deben fallar.
 3. Implementar con el cambio mínimo completo (skills `ponytail` y la que indique la historia).
-4. `tamiz-verificador`: fmt, clippy `-D warnings`, tests y `scripts/bench.sh --compare`
-   (cuando exista R-01). Verde o vuelta al paso 3.
+4. `tamiz-verificador`: fmt, clippy `-D warnings`, tests y
+   `python3 -I scripts/bench.py --compare`. Verde o vuelta al paso 3.
 5. Revisión: skill `ponytail-review`; además `security-audit` (revisión puntual,
    no auditoría completa) si la historia toca límites, parsers o rutas.
 6. Actualizar contrato y documentación del usuario: `schema.json`, README
@@ -454,7 +468,7 @@ Objetivos que hay que medir con R-01, no promesas:
 
 | Historia | Estado |
 |---|---|
-| R-01 | pendiente |
+| R-01 | hecha (2026-12-06) |
 | R-02 | pendiente |
 | R-03 | pendiente |
 | R-04 | pendiente |

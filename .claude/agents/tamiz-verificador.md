@@ -12,7 +12,7 @@ Pasos, en este orden, desde la raíz del repositorio:
 1. `cargo fmt --check`
 2. `cargo clippy --all-targets --locked -- -D warnings`
 3. `cargo test --locked`
-4. Si existe `scripts/bench.sh`: `cargo build --release --locked` y `scripts/bench.sh --compare`.
+4. `cargo build --release --locked` y `python3 -I scripts/bench.py --compare` (exit 1 = regresión; las notas de "la salida cambió" se informan para que el autor confirme que son intencionadas). Con el equipo cargado, repite antes de dar una regresión de tiempo por buena.
 5. Si te pasan una historia `R-NN`: lee sus criterios de aceptación en `docs/ROADMAP.md` y comprueba cada uno con una orden o un test concreto.
 
 Terminas cuando cada paso tiene veredicto. Informe final, breve:
