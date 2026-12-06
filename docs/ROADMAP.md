@@ -260,6 +260,15 @@ fixtures y en el corpus de evasión; test de plegado si se usa la opción 2.
 **Agentes:** `tamiz-adversario` (corpus de evasión primero) → sesión principal →
 skill `security-audit` (revisión puntual) → `tamiz-verificador`.
 
+**Resultado parcial (2026-12-06, opción 1):** las cuatro firmas con cola
+(`role_override` ×3, `injection_command`) ya no llevan `[^.!?\n]{0,200}`;
+`Sig::spans` extiende la coincidencia en código y la redacción la usa. El test
+`tail_in_code_matches_old_regex` compara posición a posición con la regex
+antigua (fixtures + casos hostiles; detecta cola 199 y olvidar `?`). Banco: `txt`
+17,0 → 14,0 ms, `docx` 17,1 → 12,4, `html-attack` 16,9 → 12,7, `xlsx-small`
+17,0 → 12,9; 0 regresiones y salidas idénticas. Siguiente: exfiltración (5,5 ms),
+opciones 2 o 3.
+
 ---
 
 ## Fase 2: capacidades
@@ -488,7 +497,7 @@ Objetivos que hay que medir con R-01, no promesas:
 
 | Mejora | Hoy | Objetivo | Historia |
 |---|---|---|---|
-| Coste fijo por llamada | ~80 ms, ~61 MB → 15 ms, 17 MB (R-03) | ≤ 8 ms | R-03, R-14 |
+| Coste fijo por llamada | ~80 ms, ~61 MB → 15 ms, 17 MB (R-03) → 12–14 ms (R-14 opción 1) | ≤ 8 ms | R-03, R-14 |
 | Pregunta concreta sobre un PDF de 130 k tokens | `outline` + varias `--section` (3–5 llamadas, 5–20 k tokens) | 1 llamada `--query`, ≤ 2 k tokens | R-07 |
 | JSON de 50 k objetos | tabla o código enteros (≈ todo el archivo) | forma + ejemplos (< 1 %) | R-08 |
 | JSON de 256 MB | hasta ~2 GB de RAM | < 100 MB con `--schema-only` | R-08 |
@@ -529,4 +538,4 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-11 | pendiente |
 | R-12 | pendiente |
 | R-13 | pendiente |
-| R-14 | pendiente |
+| R-14 | parcial: opción 1 hecha (2026-12-06); quedan 2 y 3 |
