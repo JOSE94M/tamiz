@@ -53,7 +53,7 @@ flowchart TD
 | `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | El id es hash del contenido: estable para la caché de prompts. |
 | `select.rs` | Selección y ajuste a presupuesto | `fit_nodes`: estimación por nodo + ajuste exacto; se renderiza varias veces. |
 | `render.rs` | md/csv/json/yaml/xml y escape | `choose_auto` necesita el coste en tokens de cada nodo. |
-| `tokens.rs` | Conteo o200k (tiktoken-rs) | ~80 ms y ~56 MB por llamada (R-03). |
+| `tokens.rs` | Conteo o200k propio, idéntico a tiktoken | Vocabulario precompilado por `build.rs` (desde `assets/o200k_base.tiktoken`) en tablas embebidas; hash compartido en `bpe_hash.rs` (incluido con `include!` a ambos lados). tiktoken-rs solo queda como dev-dependency para el test dorado `counts_match_tiktoken`. |
 | `probe.rs` | Perfil y outline en JSON | `next` guía al agente: `extract`/`outline`/`ocr`. |
 
 ## Dónde cae cada historia del roadmap
@@ -62,7 +62,7 @@ flowchart TD
 |---|---|
 | R-01 banco | `scripts/bench.py`, `scripts/bench_corpus.py`, `docs/bench-base.json` |
 | R-02 fuzzing | `fuzz/` (nightly), `tests/fixtures/fuzz/` |
-| R-03 tokenizador | `tokens.rs`, posible `build.rs`; consumidores en `render`, `select`, `probe` |
+| R-03 tokenizador | `tokens.rs`, `bpe_hash.rs`, `build.rs`, `assets/` |
 | R-04 descompresión PDF | `formats/pdf_inflate.rs`; bucle de flujos de `pdf::parse` |
 | R-05 OOM | `safety.rs` (asignador global), `main.rs` |
 | R-06 stdin | `main::expand`/`load`, `formats::parse` (olfateo), modo log en `formats/text.rs` |

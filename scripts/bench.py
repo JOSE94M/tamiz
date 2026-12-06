@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import platform
+import resource
 import statistics
 import subprocess
 import sys
@@ -158,6 +159,9 @@ def main():
 
     report = {
         "machine": {"cpus": os.cpu_count(), "system": platform.system(), "python": platform.python_version()},
+        # El hijo hereda en ru_maxrss la RSS de este proceso antes del exec:
+        # por debajo de este suelo la RSS medida no es la del binario.
+        "rss_floor_kb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "runs": a.runs,
         "results": results,
     }

@@ -1512,9 +1512,11 @@ dependencies = [
 name = "tamiz"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "calamine",
  "clap",
  "csv",
+ "fancy-regex",
  "flate2",
  "glob",
  "infer",

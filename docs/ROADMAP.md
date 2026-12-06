@@ -58,7 +58,7 @@ HTML son los siguientes candidatos: perfilar antes de abrir una historia.
 | Fase | Historias | Por qué en este orden |
 |---|---|---|
 | 0. Medir | R-01 banco de rendimiento · R-02 fuzzing | Sin medida no hay "mejora real"; el fuzzing destapa fallos antes de añadir superficie. |
-| 1. Blindar y abaratar | R-03 tokenizador · R-04 descompresión PDF · R-05 OOM determinista | Agujeros conocidos y coste fijo de cada llamada. |
+| 1. Blindar y abaratar | R-03 tokenizador · R-04 descompresión PDF · R-05 OOM determinista · R-14 firmas | Agujeros conocidos y coste fijo de cada llamada. |
 | 2. Capacidades | R-06 stdin · R-07 `--query` BM25 · R-08 `--schema-only` · R-09 correo `.eml` · R-10 tablas PDF | De más barata y general a más heurística. |
 | 3. Integración | R-11 servidor MCP · R-12 código fuente (tree-sitter) | Reutilizan todo lo anterior. |
 | 4. Investigación | R-13 OCR embebido (spike) | Decisión sí/no con datos. |
@@ -158,6 +158,17 @@ los casos pequeños y ninguna regresión en los grandes.
 **Agentes:** skill `research` (opciones y crates) → sesión principal (skills
 `investigate-first` + `tdd`) → `tamiz-verificador`.
 
+**Resultado (2026-12-06):** opción 2. Perfil: de los ~63 ms de `o200k_base()`,
+23 ms eran decodificar el base64 y llenar el `HashMap`, y el resto copias que contar
+no usa (mapa inverso, vector ordenado); la regex solo 2,3 ms. Ahora `build.rs`
+genera una tabla hash embebida (`assets/o200k_base.tiktoken` → `OUT_DIR`) y
+`tokens.rs` reimplementa la fusión BPE de tiktoken (lineal y con montículo para
+trozos ≥ 100 bytes). Test dorado contra tiktoken-rs (corpus multilingüe, trozos
+largos y 1500 cadenas pseudoaleatorias), con mutaciones comprobadas. Salida
+idéntica en los 13 casos del banco. Documentos pequeños: 75 → 15 ms y 60 → 17 MB;
+todo el corpus grande baja ~40 MB. El objetivo de ≤ 10 ms no se alcanza porque
+quedan ~12 ms de compilar las firmas de `risk.rs` (R-14).
+
 ### R-04 · Tope de descompresión PDF completo
 
 **Para** cerrar las bombas de descompresión en PDF, **quiero** que todo flujo
@@ -217,6 +228,37 @@ sobrecoste es < 2 %.
 **Aceptación:** test de integración con `--max-mem-mb 64` sobre el PDF sintético
 grande → código 13 y una línea JSON válida en stderr; sin cambios en el resto de tests.
 **Agentes:** sesión principal (skill `tdd`) → `tamiz-verificador`.
+
+### R-14 · Arranque de las firmas de inyección
+
+**Para** bajar el coste fijo restante de cada llamada (~12 ms tras R-03),
+**quiero** que las firmas de `risk.rs` no se compilen enteras en cada ejecución.
+
+Perfil (2026-12-06, compilación + primer uso de cada regex): exfiltración 5,5 ms
+(repeticiones `{0,300}`/`{0,100}`/`{0,80}` de clases Unicode negadas); las tres de
+`role_override` e `injection_command` ~1–1,4 ms cada una (el `tail`
+`[^.!?\n]{0,200}` explica ~3,7 ms en total); `fold` (`\b(?:\w[ .\-_]){3,}\w\b`) 1,1 ms.
+
+Opciones, a decidir con fixtures adversarios delante (es código de seguridad):
+1. **`tail` en código:** quitarlo de la regex y extender el final de la
+   coincidencia hasta 200 caracteres que no sean `.!?\n`. Equivalente exacto porque
+   es el último elemento y puede casar vacío.
+2. **Prefiltro literal por firma:** compilar y ejecutar una firma solo si el texto
+   ya plegado (`fold`, que aplica NFKC) contiene alguno de sus literales
+   obligatorios (p. ej. `http` para exfiltración). Riesgo: el `(?i)` de `regex`
+   usa plegado de mayúsculas Unicode simple; hay que demostrar, con un test sobre
+   todos los caracteres cuyo plegado da ASCII, que el prefiltro no deja pasar
+   variantes (ſ, K de Kelvin… ya las normaliza NFKC).
+3. Reescribir las cotas `{0,N}` como comprobaciones en código cuando el resultado
+   sea demostrablemente idéntico.
+
+**Errores:** ninguno nuevo; la detección no puede cambiar: los fixtures `*_attack*`
+y un corpus de evasión dan el mismo `risk` antes y después.
+**Memoria/CPU:** objetivo ≤ 5 ms de inicialización de firmas.
+**Aceptación:** banco con `.txt` ≤ 8 ms; mismos `risk`/`reasons` en todos los
+fixtures y en el corpus de evasión; test de plegado si se usa la opción 2.
+**Agentes:** `tamiz-adversario` (corpus de evasión primero) → sesión principal →
+skill `security-audit` (revisión puntual) → `tamiz-verificador`.
 
 ---
 
@@ -446,7 +488,7 @@ Objetivos que hay que medir con R-01, no promesas:
 
 | Mejora | Hoy | Objetivo | Historia |
 |---|---|---|---|
-| Coste fijo por llamada | ~80 ms, ~61 MB | ≤ 10 ms, ≤ 15 MB | R-03 |
+| Coste fijo por llamada | ~80 ms, ~61 MB → 15 ms, 17 MB (R-03) | ≤ 8 ms | R-03, R-14 |
 | Pregunta concreta sobre un PDF de 130 k tokens | `outline` + varias `--section` (3–5 llamadas, 5–20 k tokens) | 1 llamada `--query`, ≤ 2 k tokens | R-07 |
 | JSON de 50 k objetos | tabla o código enteros (≈ todo el archivo) | forma + ejemplos (< 1 %) | R-08 |
 | JSON de 256 MB | hasta ~2 GB de RAM | < 100 MB con `--schema-only` | R-08 |
@@ -476,7 +518,7 @@ Objetivos que hay que medir con R-01, no promesas:
 |---|---|
 | R-01 | hecha (2026-12-06) |
 | R-02 | pendiente |
-| R-03 | pendiente |
+| R-03 | hecha (2026-12-06) |
 | R-04 | hecha (2026-12-06) |
 | R-05 | pendiente |
 | R-06 | pendiente |
@@ -487,3 +529,4 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-11 | pendiente |
 | R-12 | pendiente |
 | R-13 | pendiente |
+| R-14 | pendiente |
