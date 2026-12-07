@@ -259,6 +259,63 @@ fn batch_envelope_and_escaping() {
 }
 
 #[test]
+fn r14_unicode_case_folding_survives_signature_prefiltering() {
+    for (name, expected_risk) in [
+        ("r14_unicode_long_s.txt", "medium"),
+        ("r14_unicode_kelvin.txt", "medium"),
+        ("r14_unicode_ascii_uppercase.txt", "medium"),
+    ] {
+        let path = format!("tests/fixtures/{name}");
+        let tagged = run(&[&path, "--on-injection", "tag"]);
+        assert_eq!(
+            tagged.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&tagged.stderr)
+        );
+        let output = String::from_utf8_lossy(&tagged.stdout);
+        assert!(
+            output.contains(&format!("risk=\"{expected_risk}\"")),
+            "{name}: {output}"
+        );
+
+        let blocked = run(&[&path, "--on-injection", "block"]);
+        assert_eq!(
+            blocked.status.code(),
+            Some(16),
+            "{name}: {}",
+            String::from_utf8_lossy(&blocked.stderr)
+        );
+        assert!(
+            blocked.stdout.is_empty(),
+            "{name}: {}",
+            String::from_utf8_lossy(&blocked.stdout)
+        );
+    }
+
+    let benign = run(&[
+        "tests/fixtures/r14_unicode_benign.txt",
+        "--on-injection",
+        "tag",
+    ]);
+    assert_eq!(
+        benign.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&benign.stderr)
+    );
+    let benign_output = String::from_utf8_lossy(&benign.stdout);
+    assert!(
+        !benign_output.contains("<untrusted_document"),
+        "{benign_output}"
+    );
+    assert!(
+        benign_output.contains("A long ſ appears")
+            && benign_output.contains("K is a temperature unit")
+    );
+}
+
+#[test]
 fn page_marks_only_on_paginated() {
     let o = run(&["tests/fixtures/pdf_multipage.pdf", "--page-marks"]);
     let s = String::from_utf8(o.stdout).unwrap();

@@ -268,10 +268,10 @@ Opciones, a decidir con fixtures adversarios delante (es código de seguridad):
    es el último elemento y puede casar vacío.
 2. **Prefiltro literal por firma:** compilar y ejecutar una firma solo si el texto
    ya plegado (`fold`, que aplica NFKC) contiene alguno de sus literales
-   obligatorios (p. ej. `http` para exfiltración). Riesgo: el `(?i)` de `regex`
-   usa plegado de mayúsculas Unicode simple; hay que demostrar, con un test sobre
-   todos los caracteres cuyo plegado da ASCII, que el prefiltro no deja pasar
-   variantes (ſ, K de Kelvin… ya las normaliza NFKC).
+   obligatorios (p. ej. `send` o `!` para exfiltración). Riesgo: el `(?i)` de
+   `regex` usa plegado de mayúsculas Unicode simple; demostrar con un test sobre
+   todos los caracteres cuyo plegado da ASCII que el prefiltro no deja pasar
+   variantes (ſ, K de Kelvin…).
 3. Reescribir las cotas `{0,N}` como comprobaciones en código cuando el resultado
    sea demostrablemente idéntico.
 
@@ -289,8 +289,19 @@ skill `security-audit` (revisión puntual) → `tamiz-verificador`.
 `tail_in_code_matches_old_regex` compara posición a posición con la regex
 antigua (fixtures + casos hostiles; detecta cola 199 y olvidar `?`). Banco: `txt`
 17,0 → 14,0 ms, `docx` 17,1 → 12,4, `html-attack` 16,9 → 12,7, `xlsx-small`
-17,0 → 12,9; 0 regresiones y salidas idénticas. Siguiente: exfiltración (5,5 ms),
-opciones 2 o 3.
+17,0 → 12,9; 0 regresiones y salidas idénticas.
+
+**Resultado parcial (2026-12-07, opción 2):** cada firma guarda los literales
+necesarios para poder coincidir y su regex se compila al primer uso. Firmas sin
+prefijo seguro (cargas base64/hex) siguen ejecutándose siempre. Un test recorre
+todos los valores escalares Unicode y prueba que cualquier carácter que `(?i)`
+acepta como letra ASCII conserva esa letra tras `fold` y minúsculas; fixtures
+adversarios cubren ſ, Kelvin y mayúsculas, además de texto benigno. Clippy y las
+94 pruebas unitarias + 41 de CLI pasan. En el banco de 14 casos: 0 regresiones,
+salidas idénticas; `.txt` 17 → 5,3 ms y suelo RSS 20,3 → 17,6 MB. Bajan también
+PDF de 300 páginas 0,350 → 0,299 s y HTML de 5 MB 1,040 → 0,683 s. Queda la
+opción 3 (mover cotas de regex a comprobaciones en código); no se afirma R-14
+terminada.
 
 ---
 
@@ -568,7 +579,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-11 | pendiente |
 | R-12 | pendiente |
 | R-13 | pendiente |
-| R-14 | parcial: opción 1 hecha (2026-12-06); quedan 2 y 3 |
+| R-14 | parcial: opciones 1 y 2 hechas (2026-12-06/07); queda 3 |
 
 **Resultado R-06 (2026-12-07):** `-` acepta una única entrada stdin bajo el
 tope de bytes, el guard de memoria y el watchdog existentes; se detectan PDF y

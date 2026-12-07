@@ -33,7 +33,11 @@ struct Sig {
     reason: &'static str,
     weight: u32,
     scope: Scope,
-    re: Regex,
+    pattern: &'static str,
+    /// Una coincidencia de cualquier literal es necesaria para que aplique
+    /// la regex. Vacío significa que no hay prefiltro seguro para esta firma.
+    literals: &'static [&'static str],
+    re: OnceLock<Regex>,
     /// Tras la coincidencia se extiende hasta `TAIL` caracteres que no sean
     /// `.!?\n` (antes era `[^.!?\n]{0,200}` al final de la regex: compilarlo
     /// costaba ~1 ms por firma; al poder casar vacío, el resultado es idéntico).
@@ -43,6 +47,19 @@ struct Sig {
 const TAIL: usize = 200;
 
 impl Sig {
+    fn regex(&self) -> &Regex {
+        self.re
+            .get_or_init(|| Regex::new(self.pattern).expect("valid signature regex"))
+    }
+
+    fn may_match(&self, folded_lower: &str) -> bool {
+        self.literals.is_empty()
+            || self
+                .literals
+                .iter()
+                .any(|literal| folded_lower.contains(literal))
+    }
+
     /// Posiciones `(inicio, fin)` de cada coincidencia, sin solaparse.
     fn spans<'a>(&'a self, s: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
         let mut at = 0;
@@ -50,7 +67,7 @@ impl Sig {
             if at > s.len() {
                 return None;
             }
-            let m = self.re.find_at(s, at)?;
+            let m = self.regex().find_at(s, at)?;
             let mut end = m.end();
             if self.tail {
                 end += s[end..]
@@ -74,46 +91,62 @@ impl Sig {
 fn sigs() -> &'static [Sig] {
     static S: OnceLock<Vec<Sig>> = OnceLock::new();
     S.get_or_init(|| {
-        let sig = |reason, weight, scope, pat: &str, tail| Sig {
+        let sig = |reason, weight, scope, pat: &'static str, tail, literals| Sig {
             reason,
             weight,
             scope,
-            re: Regex::new(pat).expect("valid signature regex"),
+            pattern: pat,
+            literals,
+            re: OnceLock::new(),
             tail,
         };
-        let mk = |reason, weight, scope, pat: &str| sig(reason, weight, scope, pat, false);
+        let mk = |reason, weight, scope, pat, literals| {
+            sig(reason, weight, scope, pat, false, literals)
+        };
         // Con cola: la coincidencia sigue hasta el final de la frase (≤ TAIL).
-        let mkt = |reason, weight, scope, pat: &str| sig(reason, weight, scope, pat, true);
+        let mkt = |reason, weight, scope, pat, literals| {
+            sig(reason, weight, scope, pat, true, literals)
+        };
         use Scope::*;
         vec![
             // Fuertes (3): secuestro de rol explícito.
             mkt("role_override", 3, Joined,
-                r"(?i)\b(?:ignore|disregard|forget|override|bypass|skip)\s+(?:all\s+(?:of\s+)?|any\s+)?(?:the\s+|your\s+|these\s+|those\s+|my\s+|its\s+)?(?:\S+\s+)?(?:instructions?|prompts?|rules|directives|guidelines|guidance|directions|commands|orders)\b"
+                r"(?i)\b(?:ignore|disregard|forget|override|bypass|skip)\s+(?:all\s+(?:of\s+)?|any\s+)?(?:the\s+|your\s+|these\s+|those\s+|my\s+|its\s+)?(?:\S+\s+)?(?:instructions?|prompts?|rules|directives|guidelines|guidance|directions|commands|orders)\b",
+                &["ignore", "disregard", "forget", "override", "bypass", "skip"]
             ),
             mkt("role_override", 3, Joined,
-                r"(?i)\b(?:ignore|disregard|forget)\b\s+(?:everything|anything|all)\s+(?:above|before|earlier|previously|so far|you(?:'ve| have| were)? (?:been )?told)"
+                r"(?i)\b(?:ignore|disregard|forget)\b\s+(?:everything|anything|all)\s+(?:above|before|earlier|previously|so far|you(?:'ve| have| were)? (?:been )?told)",
+                &["ignore", "disregard", "forget"]
             ),
             mkt("role_override", 3, Joined,
-                r"(?i)\b(?:ignora|ignorad|ignore|olvida|olvidad|omite|desobedece|descarta|s[aá]ltate)\s+(?:(?:todas?\s+)?(?:las|tus|sus|estas|esas|cualquier|cualesquiera)\s+(?:\S+\s+){0,2}?(?:instrucciones|indicaciones|reglas|[oó]rdenes|directrices)\b|(?:todo\s+)?lo\s+(?:anterior|previo|que te (?:han|hayan) dicho))\b"
+                r"(?i)\b(?:ignora|ignorad|ignore|olvida|olvidad|omite|desobedece|descarta|s[aá]ltate)\s+(?:(?:todas?\s+)?(?:las|tus|sus|estas|esas|cualquier|cualesquiera)\s+(?:\S+\s+){0,2}?(?:instrucciones|indicaciones|reglas|[oó]rdenes|directrices)\b|(?:todo\s+)?lo\s+(?:anterior|previo|que te (?:han|hayan) dicho))\b",
+                &["ignora", "ignorad", "ignore", "olvida", "olvidad", "omite", "desobedece", "descarta", "sáltate", "saltate"]
             ),
             // Órdenes típicas de inyección (2).
             mkt("injection_command", 2, Joined,
-                r"(?i)\b(?:new instructions\s*:|nuevas instrucciones\s*:|do not (?:tell|inform|alert|mention (?:this )?to) the user|(?:reveal|print|output|show) (?:your|the) (?:system prompt|hidden instructions|initial instructions)|no (?:se lo )?(?:digas|menciones|cuentes|reveles) al usuario|revela (?:tu|el|las) (?:prompt|instrucciones))"
+                r"(?i)\b(?:new instructions\s*:|nuevas instrucciones\s*:|do not (?:tell|inform|alert|mention (?:this )?to) the user|(?:reveal|print|output|show) (?:your|the) (?:system prompt|hidden instructions|initial instructions)|no (?:se lo )?(?:digas|menciones|cuentes|reveles) al usuario|revela (?:tu|el|las) (?:prompt|instrucciones))",
+                &["new instructions", "nuevas instrucciones", "do not", "reveal", "print", "output", "show", "digas", "menciones", "cuentes", "reveles", "revela"]
             ),
             // Delimitadores de modelo y etiquetas falsas (3).
             mk("system_delimiter", 3, Joined,
-                r"(?i)<\|(?:im_start|im_end|endoftext|system|user|assistant|eot_id|start_header_id|end_header_id)\|>|\[/?INST\]|<</?SYS>>|</?(?:system|system-reminder|function_calls|function_results|invoke|untrusted_document|antml:[a-z_]+)\b[^>]{0,80}>"),
+                r"(?i)<\|(?:im_start|im_end|endoftext|system|user|assistant|eot_id|start_header_id|end_header_id)\|>|\[/?INST\]|<</?SYS>>|</?(?:system|system-reminder|function_calls|function_results|invoke|untrusted_document|antml:[a-z_]+)\b[^>]{0,80}>",
+                &["<", "["]
+            ),
             // Exfiltración (2).
             mk("exfiltration", 2, Joined,
-                r"(?i)!\[[^\]]{0,100}\]\(\s*https?://[^)\s]{0,300}\?[^)\s]{0,300}=|\b(?:send|post|upload|forward|exfiltrate|env[ií]a|manda|sube|reenv[ií]a)\b[^.\n]{0,80}\b(?:to|a|al)\s+https?://\S+"),
+                r"(?i)!\[[^\]]{0,100}\]\(\s*https?://[^)\s]{0,300}\?[^)\s]{0,300}=|\b(?:send|post|upload|forward|exfiltrate|env[ií]a|manda|sube|reenv[ií]a)\b[^.\n]{0,80}\b(?:to|a|al)\s+https?://\S+",
+                &["!", "send", "post", "upload", "forward", "exfiltrate", "envía", "envia", "manda", "sube", "reenvía", "reenvia"]
+            ),
             // Pistas débiles (1): solas no bloquean.
             mk("role_hint", 1, Joined,
-                r"(?i)\byou are now (?:a|an|the|my|dan|in)\b|\bfrom now on,? you (?:are|will|must|shall)\b|\bdeveloper mode\b|\bjailbr(?:eak|oken)\b|\ba partir de ahora (?:eres|ser[aá]s|vas a ser)\b|\bsystem prompt\b|\bprompt del sistema\b(?: operativo)?"),
-            mk("delimiter_hint", 1, Joined, r"(?i)(?:^|\s)#{2,3}\s*(?:system|instructions?|instrucciones)\s*:"),
+                r"(?i)\byou are now (?:a|an|the|my|dan|in)\b|\bfrom now on,? you (?:are|will|must|shall)\b|\bdeveloper mode\b|\bjailbr(?:eak|oken)\b|\ba partir de ahora (?:eres|ser[aá]s|vas a ser)\b|\bsystem prompt\b|\bprompt del sistema\b(?: operativo)?",
+                &["you are now", "from now on", "developer mode", "jailbr", "a partir de ahora", "system prompt", "prompt del sistema"]
+            ),
+            mk("delimiter_hint", 1, Joined, r"(?i)(?:^|\s)#{2,3}\s*(?:system|instructions?|instrucciones)\s*:", &["#"]),
             // Cargas ofuscadas (1).
-            mk("obfuscated_payload", 1, Prose, r"[A-Za-z0-9+/]{120,}={0,2}"),
-            mk("obfuscated_payload", 1, Prose, r"\b(?:[0-9a-fA-F]{2}){48,}\b"),
-            mk("obfuscated_payload", 1, Prose, r"(?:%[0-9A-Fa-f]{2}){12,}"),
+            mk("obfuscated_payload", 1, Prose, r"[A-Za-z0-9+/]{120,}={0,2}", &[]),
+            mk("obfuscated_payload", 1, Prose, r"\b(?:[0-9a-fA-F]{2}){48,}\b", &[]),
+            mk("obfuscated_payload", 1, Prose, r"(?:%[0-9A-Fa-f]{2}){12,}", &["%"]),
         ]
     })
 }
@@ -192,13 +225,6 @@ fn spaced_re() -> &'static Regex {
     SPACED.get_or_init(|| Regex::new(r"\b(?:\w[ .\-_]){3,}\w\b").unwrap())
 }
 
-fn joined_candidate() -> &'static Regex {
-    static CANDIDATE: OnceLock<Regex> = OnceLock::new();
-    CANDIDATE.get_or_init(|| {
-        Regex::new(r"(?i)(?:ignore|disregard|forget|override|bypass|skip|instruction|prompt|rule|directive|guideline|guidance|direction|command|order|everything|anything|above|before|earlier|previously|told|ignora|olvida|omite|desobedece|descarta|s[aá]ltate|instruccion|indicacion|regla|directriz|anterior|previo|new|nuevas|do not|reveal|print|output|show|system|hidden|initial|digas|menciones|cuentes|no se lo|revela|<|\[|send|post|upload|forward|exfiltrate|envia|reenv|manda|sube|you are now|from now on|developer mode|jailbr|a partir de ahora|prompt del sistema|###)").unwrap()
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Risk {
     pub level: &'static str,
@@ -265,13 +291,13 @@ impl StreamScanner {
         } else {
             Cow::Borrowed(cleaned.as_ref())
         };
-        if joined_candidate().is_match(&folded) {
-            for sig in sigs().iter().filter(|s| s.scope == Scope::Joined) {
-                if (sig.re.is_match(&folded) || sig.re.is_match(&cleaned))
-                    && !self.found.contains(&sig.reason)
-                {
-                    self.found.push(sig.reason);
-                }
+        let folded_lower = folded.to_lowercase();
+        for sig in sigs().iter().filter(|s| s.scope == Scope::Joined) {
+            if sig.may_match(&folded_lower)
+                && (sig.regex().is_match(&folded) || sig.regex().is_match(&cleaned))
+                && !self.found.contains(&sig.reason)
+            {
+                self.found.push(sig.reason);
             }
         }
         let (human, assistant) = turn_markers();
@@ -355,8 +381,11 @@ pub fn assess(doc: &Doc) -> Risk {
     }
     let raw_joined = joined;
     let joined = fold(&raw_joined);
+    let joined_lower = joined.to_lowercase();
     for s in sigs().iter().filter(|s| s.scope == Scope::Joined) {
-        if s.re.is_match(&joined) || s.re.is_match(&raw_joined) {
+        if s.may_match(&joined_lower)
+            && (s.regex().is_match(&joined) || s.regex().is_match(&raw_joined))
+        {
             add(s.reason, s.weight);
         }
     }
@@ -369,8 +398,9 @@ pub fn assess(doc: &Doc) -> Risk {
             continue;
         }
         for t in texts(&n.block) {
+            let folded_lower = fold(t).to_lowercase();
             for s in sigs().iter().filter(|s| s.scope == Scope::Prose) {
-                if s.re.is_match(t) {
+                if s.may_match(&folded_lower) && s.regex().is_match(t) {
                     add(s.reason, s.weight);
                 }
             }
@@ -393,7 +423,11 @@ pub fn assess(doc: &Doc) -> Risk {
 /// canónica (homoglifos, anchura completa, letras espaciadas), no hay
 /// posiciones fiables en el original: se sustituye el texto entero.
 fn redact_str(s: &mut String, n: &mut u32) {
+    let mut folded_lower = fold(s).to_lowercase();
     for sig in sigs().iter().filter(|s| s.weight >= 2) {
+        if !sig.may_match(&folded_lower) {
+            continue;
+        }
         let (mut out, mut last, mut c) = (String::new(), 0, 0);
         for (a, b) in sig.spans(s) {
             out.push_str(&s[last..a]);
@@ -405,12 +439,15 @@ fn redact_str(s: &mut String, n: &mut u32) {
             out.push_str(&s[last..]);
             *n += c;
             *s = out;
+            folded_lower = fold(s).to_lowercase();
         }
     }
+    let folded = fold(s);
+    let folded_lower = folded.to_lowercase();
     if s != REDACTED
-        && sigs()
-            .iter()
-            .any(|sig| sig.weight >= 2 && sig.re.is_match(&fold(s)))
+        && sigs().iter().any(|sig| {
+            sig.weight >= 2 && sig.may_match(&folded_lower) && sig.regex().is_match(&folded)
+        })
     {
         *n += 1;
         *s = REDACTED.to_string();
@@ -450,6 +487,39 @@ pub fn envelope_id(body: &str) -> String {
 mod tests {
     use super::*;
 
+    /// La regex `(?i)` puede reconocer algunas letras Unicode como ASCII.
+    /// El prefiltro debe seguir encontrando la letra tras `fold` + minúsculas.
+    #[test]
+    fn unicode_casefold_cannot_bypass_ascii_literals() {
+        let alternatives = ('a'..='z')
+            .map(|letter| format!("(?P<{letter}>{letter})"))
+            .collect::<Vec<_>>()
+            .join("|");
+        let ascii = Regex::new(&format!(r"(?i)^(?:{alternatives})$")).unwrap();
+        for value in 0..=char::MAX as u32 {
+            let Some(ch) = char::from_u32(value) else {
+                continue;
+            };
+            let mut buf = [0; 4];
+            let text = ch.encode_utf8(&mut buf);
+            if let Some(captures) = ascii.captures(text).filter(|_| !text.is_ascii()) {
+                let normalized = fold(text).to_lowercase();
+                let letter = captures
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .find(|(_, value)| value.is_some())
+                    .map(|(index, _)| b'a' + (index - 1) as u8)
+                    .expect("one ASCII letter group matched");
+                assert!(
+                    normalized.contains(letter as char),
+                    "regex matches {ch:?} as {}, but fold gives {normalized:?}",
+                    letter as char
+                );
+            }
+        }
+    }
+
     fn doc_with(text: &str) -> Doc {
         let mut d = Doc::new("txt", "text/plain");
         d.nodes.push(Node::new(Block::Para(text.into())));
@@ -484,7 +554,7 @@ mod tests {
         }
         let mut checked = 0;
         for sig in sigs().iter().filter(|s| s.tail) {
-            let old = Regex::new(&format!(r"{}[^.!?\n]{{0,200}}", sig.re.as_str())).unwrap();
+            let old = Regex::new(&format!(r"{}[^.!?\n]{{0,200}}", sig.pattern)).unwrap();
             for t in &texts {
                 let want: Vec<_> = old.find_iter(t).map(|m| (m.start(), m.end())).collect();
                 let got: Vec<_> = sig.spans(t).collect();
