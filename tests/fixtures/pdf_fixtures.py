@@ -23,7 +23,7 @@ def text(x, y, size, s, font="F1"):
     return b"BT /%s %g Tf %g %g Td (" % (font.encode(), size, x, y) + esc(s) + b") Tj ET\n"
 
 
-def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b"", media=b"0 0 612 792", stream_dict=b""):
+def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b"", media=b"0 0 612 792", stream_dict=b"", compress=False):
     """pages: lista de contenidos (bytes). extra_objs: {num: bytes} ya numerados desde 100."""
     objs = {}
     font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
@@ -33,7 +33,11 @@ def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b"", me
     for content in pages:
         page_id, content_id = n, n + 1
         n += 2
+        if compress:
+            content = zlib.compress(content, 6)
         sd = (b" " + stream_dict) if stream_dict else b""
+        if compress:
+            sd += b" /Filter /FlateDecode"
         objs[content_id] = b"<< /Length %d%s >>\nstream\n" % (len(content), sd) + content + b"\nendstream"
         objs[page_id] = (
             b"<< /Type /Page /Parent 2 0 R /MediaBox [%s] /Contents %d 0 R "
@@ -330,6 +334,16 @@ def bomb_objstm_badzlib():
     objstm_pdf("pdf_bomb_objstm_badzlib.pdf", lambda p: b"\x00\x00" + raw_deflate(p), b"/FlateDecode")
 
 
+def memory_pressure():
+    pages = []
+    for i in range(1, 3001):
+        content = text(50, 760, 16, "%d. Memory test page %d" % (i, i))
+        for line in range(40):
+            content += text(50, 730 - line * 16, 10, "Unique page %d paragraph %d tests the memory limit" % (i, line))
+        pages.append(content)
+    write_pdf(os.path.join(HERE, "pdf_memory_pressure.pdf"), pages, compress=True)
+
+
 BOMBS = {f.__name__: f for f in (
     bomb_a85_flate, bomb_flate_flate, bomb_lzw, bomb_badzlib, bomb_runlength,
     bomb_objstm_a85, bomb_objstm_badzlib)}
@@ -337,6 +351,9 @@ BOMBS = {f.__name__: f for f in (
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if args == ["memory_pressure"]:
+        memory_pressure()
+        raise SystemExit(0)
     if args:  # p. ej. `bombs` o nombres concretos: no toca los demás fixtures
         for n in (BOMBS if args == ["bombs"] else args):
             BOMBS[n]()

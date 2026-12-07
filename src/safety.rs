@@ -1,7 +1,129 @@
 //! Resiliencia: límites de zip (bombas), memoria, tiempo y silencio de stdout.
 
 use crate::error::{Code, Res, TzError};
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{Cursor, Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct LimitedAllocator;
+
+static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
+static LIVE_LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+#[global_allocator]
+static ALLOCATOR: LimitedAllocator = LimitedAllocator;
+
+unsafe impl GlobalAlloc for LimitedAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        reserve(layout.size());
+        let ptr = unsafe { System.alloc(layout) };
+        if ptr.is_null() {
+            memory_error();
+        }
+        ptr
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        reserve(layout.size());
+        let ptr = unsafe { System.alloc_zeroed(layout) };
+        if ptr.is_null() {
+            memory_error();
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) };
+        LIVE_BYTES.fetch_sub(layout.size(), Ordering::Relaxed);
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let old_size = layout.size();
+        if new_size > old_size {
+            reserve(new_size - old_size);
+        }
+        let next = unsafe { System.realloc(ptr, layout, new_size) };
+        if next.is_null() {
+            memory_error();
+        }
+        if new_size < old_size {
+            LIVE_BYTES.fetch_sub(old_size - new_size, Ordering::Relaxed);
+        }
+        next
+    }
+}
+
+fn reserve(bytes: usize) {
+    let limit = LIVE_LIMIT.load(Ordering::Acquire);
+    let live = LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed);
+    let Some(next) = live.checked_add(bytes) else {
+        memory_error();
+    };
+    if limit != usize::MAX && next > limit {
+        memory_error();
+    }
+}
+
+#[cfg(unix)]
+fn memory_error() -> ! {
+    const ERROR: &[u8] = b"{\"error\":{\"code\":\"RESOURCE_LIMIT\",\"exit\":13,\"message\":\"memory limit exceeded\",\"suggested_action\":\"lower --max-mem-mb or process a smaller file\"}}\n";
+    unsafe {
+        libc::write(2, ERROR.as_ptr().cast(), ERROR.len());
+        libc::_exit(Code::Limit.exit());
+    }
+}
+
+#[cfg(not(unix))]
+fn memory_error() -> ! {
+    std::process::abort()
+}
+
+/// Arms the heap guard before installing RLIMIT_AS. On Linux the heap budget
+/// subtracts the process' current virtual mappings, so the guard fires first.
+pub fn limit_allocations(mb: u64) {
+    let target = mb.saturating_mul(1 << 20).saturating_mul(9) / 10;
+    let occupied = virtual_bytes().unwrap_or(0);
+    let live = LIVE_BYTES.load(Ordering::Relaxed);
+    let target = usize::try_from(target).unwrap_or(usize::MAX);
+    let budget = target.saturating_sub(occupied);
+    let limit = live.saturating_add(budget);
+    LIVE_LIMIT.store(limit, Ordering::Release);
+    if live > limit {
+        memory_error();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn virtual_bytes() -> Option<usize> {
+    let fd = unsafe {
+        libc::open(
+            c"/proc/self/statm".as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    let mut buf = [0u8; 64];
+    let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+    unsafe { libc::close(fd) };
+    if n <= 0 {
+        return None;
+    }
+    let pages = std::str::from_utf8(&buf[..n as usize])
+        .ok()?
+        .split_ascii_whitespace()
+        .next()?
+        .parse::<usize>()
+        .ok()?;
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    (page_size > 0).then(|| pages.saturating_mul(page_size as usize))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn virtual_bytes() -> Option<usize> {
+    None
+}
 
 #[derive(Debug, Clone)]
 pub struct Limits {

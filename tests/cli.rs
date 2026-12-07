@@ -18,6 +18,8 @@ fn fixtures() -> Vec<PathBuf> {
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.is_file())
+        // This fixture intentionally exhausts the memory budget; it has its own test below.
+        .filter(|p| p.file_name().is_none_or(|n| n != "pdf_memory_pressure.pdf"))
         .collect();
     v.sort();
     v
@@ -125,6 +127,30 @@ fn page_marks_only_on_paginated() {
     assert!(s.starts_with("[p.1]\n") && s.contains("\n[p.2]\n"), "{s}");
     let o = run(&["tests/fixtures/text_notes.md", "--page-marks"]);
     assert!(!String::from_utf8_lossy(&o.stdout).contains("[p."));
+}
+
+#[test]
+fn memory_limit_is_reported_as_resource_limit() {
+    let path = "tests/fixtures/pdf_memory_pressure.pdf";
+    let o = run(&[
+        "extract",
+        path,
+        "--max-mem-mb",
+        "64",
+        "--timeout-ms",
+        "20000",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+    stderr_is_json(&o);
+    let err: serde_json::Value = serde_json::from_slice(&o.stderr).unwrap();
+    assert_eq!(err["error"]["code"], "RESOURCE_LIMIT");
+    assert_eq!(err["error"]["exit"], 13);
 }
 
 // --- R-04: bombas de descompresión en PDF (flujo de contenido > 64 MiB) ---

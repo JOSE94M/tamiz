@@ -55,7 +55,7 @@ anidadas); en otro caso, Markdown con las tablas como bloques csv.
 | 10 | vacío o escaneado (necesita OCR) |
 | 11 | cifrado / con contraseña |
 | 12 | presupuesto excedido con `--strict-budget` |
-| 13 | límite de recursos (bomba zip, tamaño, descompresión) |
+| 13 | límite de recursos (memoria, bomba zip, tamaño, descompresión) |
 | 14 | tiempo agotado |
 | 15 | archivo corrupto |
 | 16 | bloqueado por riesgo de inyección (`--on-injection block`) |

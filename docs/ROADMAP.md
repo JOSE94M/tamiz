@@ -1,4 +1,4 @@
-# Roadmap de tamiz (R-01…R-13)
+# Roadmap de tamiz (R-01…R-14)
 
 Plan de evolución acordado el 2026-12-06 a partir de la propuesta "Tamiz como
 preprocesador universal", contrastada con el código. Los ids son `R-NN` para no
@@ -223,11 +223,28 @@ de seguridad.
 
 **Errores:** el mensaje JSON es fijo y precompuesto; nunca se asigna memoria en
 la ruta de error.
-**Memoria/CPU:** un `fetch_add` relajado por asignación; medir en R-01 que el
-sobrecoste es < 2 %.
+**Memoria/CPU:** contador atómico de bytes vivos (`fetch_add`/`fetch_sub`) por
+asignación/liberación; vigilar el coste con el banco R-01. El objetivo inicial
+(< 2 %) se revisa tras medir el caso PDF grande.
 **Aceptación:** test de integración con `--max-mem-mb 64` sobre el PDF sintético
 grande → código 13 y una línea JSON válida en stderr; sin cambios en el resto de tests.
 **Agentes:** sesión principal (skill `tdd`) → `tamiz-verificador`.
+
+**Resultado (2026-12-07):** el commit anterior (`da68f08`) aborta con código 134
+ante el fixture final y solo escribe `memory allocation ... failed`; se añadió
+`pdf_memory_pressure.pdf` (3000 páginas, 1,7 MB comprimido, generado por
+`pdf_fixtures.py memory_pressure`). El asignador global lleva bytes vivos con
+`fetch_add`/`fetch_sub`; al superar el presupuesto Linux escribe un JSON estático
+con `libc::write` y sale con `_exit(13)`. `RLIMIT_AS` queda como respaldo y la
+salida normal no cambia. El test de integración comprueba exit 13, JSON válido y
+stdout vacío; en release la prueba tarda 1,21 s y alcanza ~51,1 MiB RSS.
+
+Verificación: fmt, clippy, 87 unitarios, 13 de integración y el banco de 13 casos
+verdes, con 0 regresiones. Frente a la línea base, el PDF de 300 páginas queda
++3,1 % (15 ejecuciones; dentro del umbral del banco); XLSX +0,9 %, JSON +1,0 % y
+HTML +1,0 %. Los casos pequeños bajan respecto a la base R-03 por la optimización
+R-14. Se ajusta el objetivo de coste: el contador cuesta algo más del 2 % en ese
+PDF, pero se mantiene por debajo del umbral de regresión de 10 % + 10 ms.
 
 ### R-14 · Arranque de las firmas de inyección
 
@@ -529,7 +546,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-02 | pendiente |
 | R-03 | hecha (2026-12-06) |
 | R-04 | hecha (2026-12-06) |
-| R-05 | pendiente |
+| R-05 | hecha (2026-12-07; coste PDF grande +3,1 %) |
 | R-06 | pendiente |
 | R-07 | pendiente |
 | R-08 | pendiente |

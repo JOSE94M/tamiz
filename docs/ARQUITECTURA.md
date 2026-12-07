@@ -47,7 +47,7 @@ flowchart TD
 |---|---|---|
 | `main.rs` | CLI (clap), lotes, sobre, avisos | Todo stdout se emite al final; `normalize_args` convierte `tamiz FILE` en `extract`. |
 | `error.rs` | `Code` (exit) y `TzError` con `suggested_action` | Código nuevo → README, `schema.json` y skill. |
-| `safety.rs` | `Limits`, zip seguro, `RLIMIT_AS`, watchdog, `StdoutMute` | El watchdog hace `process::exit(14)`: no apto para un servidor en el mismo proceso (ver R-11). |
+| `safety.rs` | `Limits`, zip seguro, contador del asignador global, `RLIMIT_AS`, watchdog, `StdoutMute` | El guard de heap emite error 13 con `write`/`_exit` sin asignar; Linux descuenta del presupuesto el espacio virtual ya ocupado para que se adelante a `RLIMIT_AS`. El watchdog hace `process::exit(14)`: no apto para un servidor en el mismo proceso (ver R-11). |
 | `doc.rs` | AST común (`Block`, `Node`, `Doc`) y saneado de texto | Todo formato produce esto; lo nuevo (correo, código) también. |
 | `formats/*` | Un parser por formato | `pdf.rs` es el más grande (~1800 líneas): `parse` → reescritura de páginas → `Collector` → `build`. `pdf_inflate.rs` mide con tope todo flujo que lopdf 0.42 pueda decodificar, imitándolo filtro a filtro (Flate con reintento raw, LZW, ASCII85); si se sube lopdf, revisar que siga imitándolo (`decoders_match_lopdf`). |
 | `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | El id es hash del contenido: estable para la caché de prompts. |

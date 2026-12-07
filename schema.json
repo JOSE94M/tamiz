@@ -42,7 +42,7 @@
         "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
         "--max-file-mb": {"type": "int", "default": 256},
         "--timeout-ms": {"type": "int", "default": 30000, "desc": "per file"},
-        "--max-mem-mb": {"type": "int", "default": 4096}
+        "--max-mem-mb": {"type": "int", "default": 4096, "desc": "memory budget; allocation exhaustion exits with RESOURCE_LIMIT"}
       },
       "selector_order": "pages -> sheet -> section -> table",
       "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` when several files, --sandbox, or risk>=medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",

@@ -188,6 +188,7 @@ fn run() -> i32 {
         Ok(p) => p,
         Err(e) => return emit_err(&e, None),
     };
+    safety::limit_allocations(common.max_mem_mb);
     safety::limit_memory(common.max_mem_mb);
     safety::watchdog(common.timeout_ms.saturating_mul(paths.len() as u64));
 
