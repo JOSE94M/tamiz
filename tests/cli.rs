@@ -931,3 +931,21 @@ fn pdf_unknown_font_encoding_does_not_abort() {
     );
     stderr_is_json(&o);
 }
+
+#[test]
+fn pdf_type0_font_without_descendants_does_not_abort() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/fuzz/pdf_type0_missing_descendants.pdf");
+    let o = bin()
+        .args(["extract", path.to_str().unwrap(), "--max-mem-mb", "128"])
+        .output()
+        .unwrap();
+    assert!(o.status.code().is_some(), "Tamiz terminated by signal");
+    assert_ne!(
+        o.status.code(),
+        Some(1),
+        "unexpected internal panic: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    stderr_is_json(&o);
+}

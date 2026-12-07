@@ -371,8 +371,38 @@ fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
     }
 }
 
-fn sanitize_font_encoding(font: &mut Object) {
+fn sanitize_font_encoding(font: &mut Object, doc: &Document) {
     let Ok(dict) = font.as_dict_mut() else { return };
+    if dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok()) == Some(b"Type0") {
+        let valid_descendant = dict
+            .get(b"DescendantFonts")
+            .ok()
+            .and_then(|o| o.as_array().ok())
+            .and_then(|a| a.first())
+            .and_then(|o| match o {
+                Object::Reference(id) => doc.get_object(*id).ok(),
+                other => Some(other),
+            })
+            .and_then(|o| o.as_dict().ok())
+            .is_some();
+        let valid_encoding = matches!(
+            dict.get(b"Encoding").ok().and_then(|o| o.as_name().ok()),
+            Some(b"Identity-H" | b"Identity-V")
+        );
+        if !valid_descendant || !valid_encoding {
+            // pdf-extract exige estructuras CID completas y paniquea si faltan.
+            *font = Object::Dictionary(Dictionary::from_iter([
+                (b"Type".to_vec(), Object::Name(b"Font".to_vec())),
+                (b"Subtype".to_vec(), Object::Name(b"Type1".to_vec())),
+                (b"BaseFont".to_vec(), Object::Name(b"Helvetica".to_vec())),
+                (
+                    b"Encoding".to_vec(),
+                    Object::Name(b"WinAnsiEncoding".to_vec()),
+                ),
+            ]));
+            return;
+        }
+    }
     let Ok(encoding) = dict.get(b"Encoding") else {
         return;
     };
@@ -621,7 +651,7 @@ impl<'a> Rewriter<'a> {
         let idx = match fonts.get(name).ok()? {
             Object::Reference(id) => {
                 let mut font = deref(self.doc, &Object::Reference(*id))?.clone();
-                sanitize_font_encoding(&mut font);
+                sanitize_font_encoding(&mut font, self.doc);
                 match self.font_ids.get(id) {
                     Some(&i) => i,
                     None => {
@@ -633,7 +663,7 @@ impl<'a> Rewriter<'a> {
             }
             Object::Dictionary(d) if self.fonts.len() < 10_000 => {
                 let mut font = Object::Dictionary(d.clone());
-                sanitize_font_encoding(&mut font);
+                sanitize_font_encoding(&mut font, self.doc);
                 self.fonts.push(font);
                 self.fonts.len() - 1
             }
