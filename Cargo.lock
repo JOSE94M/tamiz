@@ -1525,6 +1525,7 @@ dependencies = [
  "quick-xml",
  "regex",
  "scraper",
+ "serde",
  "serde_json",
  "tiktoken-rs",
  "unicode-normalization",

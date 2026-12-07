@@ -31,6 +31,12 @@ flowchart LR
 código de `error::Code`). `main` envuelve todo en `catch_unwind`: un pánico es
 código 1, no un aborto.
 
+Excepción controlada para `extract --schema-only`: `main::load_json_schema`
+aplica el límite de bytes y abre archivo/stdin como flujo; `data::json_schema`
+usa `BufReader` y un `serde::de::Visitor` que compacta arrays mientras los lee.
+Un escáner de riesgo acotado procesa también claves y valores omitidos; el
+resultado compacto vuelve a `Doc::finalize` y al resto del pipeline común.
+
 ## Módulos y dependencias
 
 ```mermaid
@@ -69,7 +75,7 @@ flowchart TD
 | R-05 OOM | `safety.rs` (asignador global), `main.rs` |
 | R-06 stdin | `main::expand`/`load`, `formats::parse` (olfateo), modo log en `formats/text.rs` |
 | R-07 BM25 | `search.rs` entre `select::apply` y `select::fit`; evalúa el documento ya puntuado por riesgo |
-| R-08 esquemas | `formats/data.rs` (recorrido en *streaming*) |
+| R-08 esquemas | `formats/data.rs` (`serde::de::Visitor`, arrays muestreados, ventana de riesgo acotada) |
 | R-09 correo | nuevo `formats/mail.rs`; reutiliza `formats/html.rs` |
 | R-10 tablas PDF | `formats/pdf.rs`: `Collector`/`Line` (conservar *spans*) y `build` |
 | R-11 MCP | nuevo `mcp.rs`; se invoca a sí mismo como proceso hijo |
@@ -85,7 +91,7 @@ crear puntos de extensión.
 
 | Dominio futuro | Punto de integración previsto | Condición arquitectónica |
 |---|---|---|
-| `tamiz doc` | `main::expand/load`, `formats::*`, `Doc`, `risk`, `select`, `render` | Completar primero R-06…R-08; no repetir R-04/R-05. |
+| `tamiz doc` | `main::expand/load`, `formats::*`, `Doc`, `risk`, `select`, `render` | R-06…R-08 ya implementadas; reutilizar el pipeline y no repetir R-04/R-05. |
 | `tamiz web` | nuevo cargador HTTP separado del parser y reutilización de `formats::parse` | Red solo explícita; validación SSRF antes y después de redirects/conexión; bytes y tiempo acotados. |
 | `tamiz db` | nuevo lector SQLite que produzca resultado acotado hacia `Doc` | Read-only real, authorizer y límites de consulta, filas, tiempo y memoria. |
 | `tamiz diff` | capa de comparación sobre documentos normalizados | Definir semántica, procedencia, evaluación de riesgo de ambas fuentes y presupuesto antes de diseñar módulo. |

@@ -373,15 +373,20 @@ es una pregunta concreta).
   nuevos; abrir historia propia si hace falta).
 - Los ejemplos conservados pasan por el detector de inyección como cualquier texto.
 
-**Errores:** profundidad > 128 → hoy `serde_json` da error de parseo (15):
-mapearlo a 13 ("anidamiento hostil"), que es lo que es.
-**Memoria/CPU:** hoy `serde_json::Value` carga el documento entero y puede
-ocupar de 5 a 10 veces su tamaño (un JSON de 256 MB ≈ 2 GB de RAM). Para
-`--schema-only` usar un recorrido en *streaming* (`serde::de::Visitor`
-que solo guarda los N ejemplos y cuenta el resto): memoria O(profundidad × N).
+**Errores:** profundidad > 128 → código 13; JSON corrupto → 15; límite de
+archivo/memoria/plazo conserva los códigos 13/14 existentes.
+**Memoria/CPU:** `serde::de::Visitor` consume el archivo en streaming, conserva
+solo ejemplos por array (máx. 32 formas adicionales), y evalúa riesgo en ventanas
+de hasta 64 KiB con 512 caracteres de solape. El pico también depende del elemento JSON
+actual y del tamaño de una cadena antes de su recorte; ambos quedan acotados por
+los límites globales de Tamiz. Una muestra de texto se recorta a 16 KiB. Tiempo
+lineal respecto a los bytes de entrada, ya que el riesgo se evalúa incluso en
+los valores omitidos.
 **Aceptación:** JSON sintético de 50 k objetos → salida < 1 % del tamaño
-original con todas las claves presentes; RSS en `bench` < 100 MB para el
-JSON de 256 MB; fixture de anidamiento profundo → 13.
+original con claves presentes; riesgo en valores omitidos; fixture de
+anidamiento profundo → 13; presupuesto pequeño conserva error 12 si ni la
+primera unidad cabe. El objetivo <100 MB para un JSON de 256 MB requiere
+medición antes de afirmarlo y no se da por probado con el fixture de 50 k.
 **Agentes:** sesión principal (skill `lean-build`) → `tamiz-verificador`.
 
 ### R-09 · Correo electrónico `.eml`
@@ -525,7 +530,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | Coste fijo por llamada | ~80 ms, ~61 MB → 15 ms, 17 MB (R-03) → 12–14 ms (R-14 opción 1) | ≤ 8 ms | R-03, R-14 |
 | Pregunta concreta sobre un PDF de 130 k tokens | `outline` + varias `--section` (3–5 llamadas, 5–20 k tokens) | 1 llamada `--query`, ≤ 2 k tokens | R-07 |
 | JSON de 50 k objetos | tabla o código enteros (≈ todo el archivo) | forma + ejemplos (< 1 %) | R-08 |
-| JSON de 256 MB | hasta ~2 GB de RAM | < 100 MB con `--schema-only` | R-08 |
+| JSON grande (`--schema-only`) | ~185 MB RSS / 8 MB de salida (50 k registros) | 17,7 MB RSS / 389 B medidos | R-08 |
 | Bombas PDF por cadenas de filtros, LZW o raw deflate | sin tope | código 13 | R-04 |
 | Falta de memoria | aborto sin mensaje | código 13 + JSON | R-05 |
 | Tablas de PDF | texto mezclado | CSV | R-10 |
@@ -557,7 +562,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-05 | hecha (2026-12-07; coste PDF grande +3,1 %) |
 | R-06 | hecha (2026-12-07) |
 | R-07 | hecha (2026-12-07) |
-| R-08 | pendiente |
+| R-08 | hecha (2026-12-07) |
 | R-09 | pendiente |
 | R-10 | pendiente |
 | R-11 | pendiente |
@@ -589,3 +594,19 @@ texto oculto. En el PDF sintético de 300 páginas (5 ejecuciones), la búsqueda
 añade 6,6 ms medianos sobre `extract` (~382 ms total), bajo el objetivo de
 50 ms. fmt, clippy, 90 unitarios, 30 integración y banco (13 casos, 0 regresiones)
 en verde; el cambio de `schema` es esperado.
+
+**Resultado R-08 (2026-12-07):** `--schema-only` recorre JSON con
+`serde::de::Visitor` y `BufReader`; conserva los primeros N ejemplos, hasta 32
+formas adicionales por array, cuenta omitidos y recorta ejemplos de texto a
+16 KiB. Un escáner de riesgo con memoria acotada revisa también los valores
+omitidos, con solape entre ventanas; sus firmas se contrastan con el análisis
+completo para varias clases de ataques. JSON de 50 k objetos (8,0 MB): `extract`
+normal tarda 1,42 s mínimo, usa 185,0 MB RSS y emite 8,0 MB; `--schema-only`
+tarda 0,77 s, usa 17,7 MB RSS (igual al suelo del banco) y emite 389 bytes
+(99,995 % menos). El objetivo de <100 MB se cumple en este corpus, no es garantía
+para un único objeto/string gigante; el elemento actual y el lector de string
+quedan limitados por `--max-file-mb` y `--max-mem-mb`. fmt y clippy pasan; 93
+unitarias, 40 de integración y el banco de 14 casos pasan con 0 regresiones;
+la línea base ya incluye el nuevo caso y el cambio esperado de `schema.json`.
+`tamiz-adversario` preparó los fixtures y pruebas hostiles; la sesión principal
+ejecutó la verificación porque esta sesión no expuso el rol `tamiz-verificador`.

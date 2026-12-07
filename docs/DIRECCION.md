@@ -47,8 +47,8 @@ estable ni permitir que una llamada evada `--root-dir` o los límites.
 
 R-04 ya limita la descompresión PDF y R-05 ya convierte falta de memoria en
 error 13. No repetir esas tareas salvo que aparezca una vulnerabilidad o hueco
-reproducible nuevo. R-07 y R-08 siguen pendientes en el roadmap; la propuesta
-no significa que ya estén implementados.
+reproducible nuevo. R-06, R-07 y R-08 ya están implementadas; las capacidades
+futuras de esta guía requieren historias propias antes de entrar al contrato.
 
 ## Invariantes y presupuesto de recursos
 

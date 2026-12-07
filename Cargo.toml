@@ -22,7 +22,8 @@ pdf-extract = "0.12.1"
 quick-xml = "0.42.0"
 regex = "1.13.2"
 scraper = "0.29.0"
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde = "1.0.229"
+serde_json = { version = "1.0.154", features = ["preserve_order", "unbounded_depth"] }
 unicode-normalization = "0.1.26"
 weezl = "0.1.12"
 zip = "9.9.0"

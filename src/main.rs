@@ -88,6 +88,12 @@ struct ExtractArgs {
     on_overflow: Overflow,
     #[arg(long)]
     strict_budget: bool,
+    /// Compact JSON arrays to a bounded set of representative examples.
+    #[arg(long)]
+    schema_only: bool,
+    /// Number of leading examples to retain per JSON array.
+    #[arg(long, default_value_t = 2, value_parser = parse_schema_sample)]
+    schema_sample: usize,
     #[arg(long)]
     sandbox: bool,
     #[arg(long, value_enum, default_value_t = risk::Policy::Tag)]
@@ -96,6 +102,17 @@ struct ExtractArgs {
     /// la página exacta de la fuente.
     #[arg(long)]
     page_marks: bool,
+}
+
+fn parse_schema_sample(value: &str) -> Result<usize, String> {
+    let n: usize = value
+        .parse()
+        .map_err(|_| "expected an integer from 1 to 32".to_string())?;
+    if (1..=32).contains(&n) {
+        Ok(n)
+    } else {
+        Err("expected an integer from 1 to 32".into())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -406,7 +423,19 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
             "remove one of these selectors and run the extraction again",
         ));
     }
-    let (doc, _) = load(path, lim, x.input_format)?;
+    let (doc, streaming_risk) = if x.schema_only {
+        if x.input_format != InputFormat::Auto {
+            return Err(TzError::new(
+                Code::Args,
+                "--schema-only cannot be combined with --input-format",
+                "remove --input-format and retry",
+            ));
+        }
+        let (doc, risk) = load_json_schema(path, lim, x.schema_sample)?;
+        (doc, Some(risk))
+    } else {
+        (load(path, lim, x.input_format)?.0, None)
+    };
     if !doc.has_content() {
         let action = if doc.needs_ocr {
             "scanned document without text layer: run OCR first (e.g. `ocrmypdf in.pdf out.pdf`) and retry"
@@ -419,7 +448,7 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
             action,
         ));
     }
-    let r = risk::assess(&doc);
+    let r = streaming_risk.unwrap_or_else(|| risk::assess(&doc));
     if x.on_injection == risk::Policy::Block && r.at_least_medium() {
         return Err(TzError::new(
             Code::Injection,
@@ -466,6 +495,67 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
         risk: r,
         redacted,
     }))
+}
+
+fn load_json_schema(path: &str, lim: &Limits, sample: usize) -> Res<(Doc, risk::Risk)> {
+    let boxed: Box<dyn Read> = if path == "-" {
+        if std::io::stdin().is_terminal() {
+            return Err(TzError::new(
+                Code::Args,
+                "stdin is a terminal and has no piped input",
+                "pass JSON through a pipe or redirect a file to stdin",
+            ));
+        }
+        Box::new(std::io::stdin())
+    } else {
+        let meta = std::fs::metadata(path).map_err(|e| {
+            TzError::new(
+                Code::Io,
+                format!("{path}: {e}"),
+                "check that the path exists and is readable",
+            )
+        })?;
+        if !meta.is_file() {
+            return Err(TzError::new(
+                Code::Io,
+                format!("{path}: not a regular file"),
+                "pass a file, not a directory",
+            ));
+        }
+        if meta.len() > lim.max_file_bytes {
+            return Err(TzError::limit(format!(
+                "{path}: {} bytes exceeds --max-file-mb",
+                meta.len()
+            )));
+        }
+        if std::path::Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| !e.eq_ignore_ascii_case("json"))
+        {
+            return Err(TzError::new(
+                Code::Unsupported,
+                "--schema-only currently supports JSON files",
+                "use a .json input or omit --schema-only",
+            ));
+        }
+        Box::new(std::fs::File::open(path).map_err(|e| {
+            TzError::new(
+                Code::Io,
+                format!("{path}: {e}"),
+                "check that the path exists and is readable",
+            )
+        })?)
+    };
+    let mut limited = boxed.take(lim.max_file_bytes.saturating_add(1));
+    let (mut doc, risk) = formats::data::json_schema(&mut limited, sample)?;
+    if limited.limit() == 0 {
+        return Err(TzError::limit(format!(
+            "{path}: input exceeds --max-file-mb"
+        )));
+    }
+    doc.finalize();
+    Ok((doc, risk))
 }
 
 /// Un párrafo `[p.N]` antes del primer nodo de cada página nueva.

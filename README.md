@@ -42,6 +42,7 @@ tamiz 'entrada/*.docx'             # lote: cada documento en su sobre <untrusted
 cargo test 2>&1 | tamiz - --input-format log --max-tokens 1500
 cat informe.pdf | tamiz -           # stdin detecta PDF por su contenido
 tamiz contrato.pdf --query "plazo de renovación" --max-tokens 1500
+tamiz api-dump.json --schema-only --schema-sample 2 --format json
 ```
 
 `-` lee una única entrada de stdin (no se combina con rutas ni lotes). La
@@ -57,6 +58,14 @@ reducen antes el conjunto buscado. Sin `--max-tokens`, la búsqueda usa 2000;
 si no hay coincidencias, stdout queda vacío y stderr recibe un aviso JSON
 `NO_MATCH` con código 0. El análisis de inyección sigue cubriendo el documento
 completo antes de buscar.
+
+`--schema-only` recorre JSON en streaming, conserva dos ejemplos por array por
+defecto y marca cuántos omitió. Con arrays polimórficos retiene además hasta 32
+formas distintas; `--schema-sample 1..32` cambia el número de ejemplos iniciales.
+Cada valor de texto se analiza por riesgo aunque quede fuera de la muestra; los
+ejemplos de texto de más de 16 KiB se recortan. La profundidad máxima es 128
+(exceso → código 13). Solo admite entradas JSON y respeta `--format` y
+`--max-tokens`.
 
 Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
 anidadas); en otro caso, Markdown con las tablas como bloques csv.

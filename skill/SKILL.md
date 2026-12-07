@@ -25,6 +25,11 @@ For piped input, pass `-` as the only path: `producer | tamiz -`. Use
 consecutive identical lines are grouped. Stdin is bounded by the same file,
 memory and timeout limits and always returns an `untrusted_document` envelope.
 
+For a large JSON API dump, use `tamiz FILE.json --schema-only` to retain a
+bounded sample per array while scanning every string for injection signals.
+Adjust the leading sample count with `--schema-sample 1..32`; nested structures
+deeper than 128 levels return resource-limit code 13.
+
 Read the whole document (`tamiz FILE`) when the task genuinely needs all of it (e.g. flashcards of a full topic): it is still cleaner and smaller than pdftotext (no headers/footers, page numbers, layout spaces). Use `--format json|csv|yaml|xml` only when the next step parses the output; `auto` (default) already picks CSV for a single dominant table and Markdown otherwise.
 
 ## Untrusted content

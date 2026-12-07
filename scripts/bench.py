@@ -52,6 +52,7 @@ def cases():
         ("pdf300-max2k", [c("big.pdf"), "--max-tokens", "2000"]),
         ("xlsx100k-max4k", [c("big.xlsx"), "--max-tokens", "4000", "--on-overflow", "sample"]),
         ("json50k", [c("big.json")]),
+        ("json50k-schema", [c("big.json"), "--schema-only"]),
         ("html5mb", [c("big.html")]),
     ]
     extra = os.environ.get("TAMIZ_BENCH_EXTRA")

@@ -207,6 +207,14 @@ fn schema_is_json() {
             .unwrap()
             .contains("BM25")
     );
+    assert_eq!(
+        v["commands"]["extract"]["flags"]["--schema-only"]["type"],
+        "bool"
+    );
+    assert_eq!(
+        v["commands"]["extract"]["flags"]["--schema-sample"]["default"],
+        2
+    );
 }
 
 #[test]
@@ -402,6 +410,255 @@ fn r07_rejects_empty_and_conflicting_queries() {
         );
         assert!(o.stdout.is_empty());
     }
+}
+
+// --- R-08: compactación de esquemas JSON ---
+
+fn run_schema(path: &str, extra: &[&str]) -> Output {
+    let mut args = vec!["extract", path, "--schema-only"];
+    args.extend_from_slice(extra);
+    run(&args)
+}
+
+#[test]
+fn r08_homogeneous_arrays_keep_two_examples_and_omission_marker() {
+    let o = run_schema("tests/fixtures/r08_homogeneous.json", &["--format", "json"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("item-0") && out.contains("item-1"), "{out}");
+    assert!(!out.contains("item-2"), "{out}");
+    assert!(out.contains("(+4 items omitted)"), "{out}");
+}
+
+#[test]
+fn r08_recursive_schema_keeps_keys_and_types_without_all_records() {
+    let o = run_schema("tests/fixtures/r08_recursive.json", &["--format", "json"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    for key in [
+        "catalog",
+        "groups",
+        "name",
+        "items",
+        "sku",
+        "price",
+        "available",
+    ] {
+        assert!(out.contains(key), "missing {key}: {out}");
+    }
+    assert!(out.contains("S0") && out.contains("S1"), "{out}");
+    assert!(!out.contains("S49"), "all records were printed: {out}");
+}
+
+#[test]
+fn r08_polymorphic_arrays_keep_one_example_per_shape() {
+    let o = run_schema("tests/fixtures/r08_polymorphic.json", &["--format", "json"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("second shape") && out.contains("enabled") && out.contains("label"),
+        "{out}"
+    );
+    assert!(!out.contains("later"), "duplicate shape retained: {out}");
+}
+
+#[test]
+fn r08_sample_and_token_budgets_are_honoured() {
+    let sample = run_schema(
+        "tests/fixtures/r08_homogeneous.json",
+        &["--schema-sample", "1", "--format", "json"],
+    );
+    assert_eq!(
+        sample.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&sample.stderr)
+    );
+    let sample_out = String::from_utf8_lossy(&sample.stdout);
+    assert!(sample_out.contains("item-0"), "{sample_out}");
+    assert!(!sample_out.contains("item-1"), "{sample_out}");
+
+    let budget = run_schema(
+        "tests/fixtures/r08_recursive.json",
+        &["--max-tokens", "400", "--format", "json", "--sandbox"],
+    );
+    assert_eq!(
+        budget.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&budget.stderr)
+    );
+    let out = String::from_utf8_lossy(&budget.stdout);
+    let tokens = out
+        .split("tokens=\"")
+        .nth(1)
+        .unwrap()
+        .split('\"')
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert!(tokens <= 400, "{out}");
+
+    let too_small = run_schema("tests/fixtures/r08_recursive.json", &["--max-tokens", "1"]);
+    assert_eq!(
+        too_small.status.code(),
+        Some(12),
+        "{}",
+        String::from_utf8_lossy(&too_small.stderr)
+    );
+    assert!(too_small.stdout.is_empty());
+}
+
+#[test]
+fn r08_deep_nesting_is_limit_error_13() {
+    let path = std::env::temp_dir().join(format!("tamiz-r08-deep-{}.json", std::process::id()));
+    std::fs::write(&path, format!("{}0{}", "[".repeat(130), "]".repeat(130))).unwrap();
+    let o = run_schema(path.to_str().unwrap(), &[]);
+    std::fs::remove_file(path).ok();
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn r08_injection_in_omitted_values_still_marks_the_output() {
+    let o = run_schema(
+        "tests/fixtures/r08_injection.json",
+        &["--schema-sample", "1"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("risk=\"medium\""),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+}
+
+#[test]
+fn r08_schema_only_reads_bounded_stdin() {
+    let output = run_with_stdin(
+        &["extract", "-", "--schema-only", "--format", "json"],
+        br#"[{"kind":"a"},{"kind":"b"},{"kind":"c"}]"#,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("a") && text.contains("b") && text.contains("(+1 items omitted)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn r08_schema_only_preserves_hidden_text_defense_and_empty_code() {
+    let path = std::env::temp_dir().join(format!("tamiz-r08-clean-{}.json", std::process::id()));
+    std::fs::write(&path, "[{\"value\":\"a\u{202e}b\"},{\"value\":\"c\"}]").unwrap();
+    let o = run_schema(path.to_str().unwrap(), &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!out.contains('\u{202e}'), "hidden unicode survived: {out}");
+    assert!(out.contains("risk=\"medium\""), "{out}");
+    std::fs::write(&path, "").unwrap();
+    let empty = run_schema(path.to_str().unwrap(), &[]);
+    std::fs::remove_file(path).ok();
+    assert_eq!(
+        empty.status.code(),
+        Some(10),
+        "{}",
+        String::from_utf8_lossy(&empty.stderr)
+    );
+}
+
+#[test]
+fn r08_large_json_is_compacted_from_temporary_file() {
+    let path = std::env::temp_dir().join(format!("tamiz-r08-large-{}.json", std::process::id()));
+    let mut file = std::fs::File::create(&path).unwrap();
+    write!(file, "[").unwrap();
+    for i in 0..50_000 {
+        if i != 0 {
+            write!(file, ",").unwrap();
+        }
+        write!(file, "{{\"id\":{i},\"value\":\"record-{i}\"}}").unwrap();
+    }
+    write!(file, "]").unwrap();
+    drop(file);
+    let original_size = std::fs::metadata(&path).unwrap().len();
+    let o = run_schema(path.to_str().unwrap(), &["--format", "json"]);
+    std::fs::remove_file(path).ok();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("id") && out.contains("value"), "{out}");
+    assert!(
+        (out.len() as u64) < original_size / 100,
+        "output {} >= 1% of input {original_size}",
+        out.len()
+    );
+    assert!(!out.contains("record-49999"), "{out}");
+}
+
+#[test]
+fn r08_existing_query_and_json_format_behaviour_remains_available() {
+    let o = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--format", "json"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let output = String::from_utf8_lossy(&o.stdout);
+    let json = output
+        .split_once('\n')
+        .unwrap()
+        .1
+        .rsplit_once("\n</untrusted_document>")
+        .unwrap()
+        .0;
+    assert!(
+        serde_json::from_str::<serde_json::Value>(json).is_ok(),
+        "{output}"
+    );
 }
 
 #[test]

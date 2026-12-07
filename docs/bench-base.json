@@ -16,8 +16,8 @@
    "median_s": 0.0013,
    "rss_kb": 18200,
    "exit": 0,
-   "out_bytes": 4194,
-   "out_sha": "2b52f1ad1ab09e36"
+   "out_bytes": 5031,
+   "out_sha": "d9a274d6446d16be"
   },
   {
    "case": "txt",
@@ -159,6 +159,19 @@
    "exit": 0,
    "out_bytes": 8000285,
    "out_sha": "59f18aebb56326b9"
+  },
+  {
+   "case": "json50k-schema",
+   "args": [
+    "target/bench/big.json",
+    "--schema-only"
+   ],
+   "min_s": 0.7604,
+   "median_s": 0.7658,
+   "rss_kb": 17940,
+   "exit": 0,
+   "out_bytes": 389,
+   "out_sha": "415fe488997ca41b"
   },
   {
    "case": "html5mb",
