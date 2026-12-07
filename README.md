@@ -39,7 +39,16 @@ tamiz datos.xlsx --sheet Ventas    # una hoja; sale como CSV si es una tabla
 tamiz manual.pdf --pages 10-15 --max-tokens 2000 --on-overflow sample
 tamiz tema.pdf --page-marks         # inserta [p.N] para citar la página exacta
 tamiz 'entrada/*.docx'             # lote: cada documento en su sobre <untrusted_document>
+cargo test 2>&1 | tamiz - --input-format log --max-tokens 1500
+cat informe.pdf | tamiz -           # stdin detecta PDF por su contenido
 ```
+
+`-` lee una única entrada de stdin (no se combina con rutas ni lotes). La
+entrada conserva los límites de tamaño, memoria y tiempo; stdin vacío devuelve
+10 y stdin conectado a una terminal devuelve 2. `--input-format log` quita
+secuencias ANSI y agrupa líneas idénticas consecutivas como `[xN] mensaje`.
+El resultado de stdin siempre lleva sobre con `source="stdin"`; el id depende
+del contenido renderizado, igual que para el mismo contenido leído de un archivo.
 
 Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
 anidadas); en otro caso, Markdown con las tablas como bloques csv.

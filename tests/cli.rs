@@ -1,6 +1,7 @@
 //! Contrato M2M sobre todos los fixtures: determinismo byte a byte,
 //! stderr solo JSON, stdout vacío en error y códigos coherentes.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -10,6 +11,125 @@ fn bin() -> Command {
 
 fn run(args: &[&str]) -> Output {
     bin().args(args).output().expect("run tamiz")
+}
+
+fn run_with_stdin(args: &[&str], input: &[u8]) -> Output {
+    let mut child = bin()
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn tamiz");
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn stdin_text_has_stdin_source_and_file_equivalent_id() {
+    let input = b"Texto de stdin para comparar.\n";
+    let path = std::env::temp_dir().join(format!("tamiz-stdin-{}.txt", std::process::id()));
+    std::fs::write(&path, input).unwrap();
+    let file = run(&["extract", path.to_str().unwrap(), "--sandbox"]);
+    let pipe = run_with_stdin(&["extract", "-"], input);
+    let file = String::from_utf8(file.stdout).unwrap();
+    let pipe = String::from_utf8(pipe.stdout).unwrap();
+    let file_id = file
+        .split("id=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let pipe_id = pipe
+        .split("id=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(pipe_id, file_id);
+    assert!(pipe.contains("source=\"stdin\""), "{pipe}");
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
+fn stdin_empty_reports_empty_input() {
+    let o = run_with_stdin(&["extract", "-"], b"");
+    assert_eq!(
+        o.status.code(),
+        Some(10),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn stdin_obeys_max_file_limit() {
+    let o = run_with_stdin(&["extract", "-", "--max-file-mb", "0"], b"x");
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+}
+
+#[test]
+fn log_strips_ansi_and_groups_consecutive_lines() {
+    let input = b"\x1b[31merror\x1b[0m\nerror\nnext\n";
+    let o = run_with_stdin(&["extract", "-", "--input-format", "log"], input);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(out.contains("[x2] error"), "{out}");
+    assert!(!out.contains("\x1b["), "{out}");
+}
+
+#[test]
+fn stdin_binary_is_detected_by_content() {
+    let bytes = std::fs::read("tests/fixtures/pdf_multipage.pdf").unwrap();
+    let o = run_with_stdin(&["extract", "-"], &bytes);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(String::from_utf8_lossy(&o.stdout).contains("source=\"stdin\""));
+}
+
+#[test]
+fn stdin_timeout_covers_a_producer_that_stays_open() {
+    let mut child = bin()
+        .args(["extract", "-", "--timeout-ms", "100"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _open_stdin = child.stdin.take().unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(14));
+            break;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn stdin_cannot_be_combined_with_file_paths() {
+    let o = run_with_stdin(&["extract", "-", "tests/fixtures/text_notes.md"], b"x");
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty());
 }
 
 fn fixtures() -> Vec<PathBuf> {
@@ -77,6 +197,10 @@ fn schema_is_json() {
     assert!(o.status.success());
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert!(v["exit_codes"]["16"].is_string());
+    assert_eq!(
+        v["commands"]["extract"]["flags"]["--input-format"]["enum"][1],
+        "log"
+    );
 }
 
 #[test]

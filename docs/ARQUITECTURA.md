@@ -45,11 +45,11 @@ flowchart TD
 
 | Módulo | Responsabilidad | Notas para tocarlo |
 |---|---|---|
-| `main.rs` | CLI (clap), lotes, sobre, avisos | Todo stdout se emite al final; `normalize_args` convierte `tamiz FILE` en `extract`. |
+| `main.rs` | CLI (clap), lotes, sobre, avisos | Todo stdout se emite al final; `normalize_args` convierte `tamiz FILE` en `extract`; `-` lee una única entrada stdin bajo los límites habituales. |
 | `error.rs` | `Code` (exit) y `TzError` con `suggested_action` | Código nuevo → README, `schema.json` y skill. |
 | `safety.rs` | `Limits`, zip seguro, contador del asignador global, `RLIMIT_AS`, watchdog, `StdoutMute` | El guard de heap emite error 13 con `write`/`_exit` sin asignar; Linux descuenta del presupuesto el espacio virtual ya ocupado para que se adelante a `RLIMIT_AS`. El watchdog hace `process::exit(14)`: no apto para un servidor en el mismo proceso (ver R-11). |
 | `doc.rs` | AST común (`Block`, `Node`, `Doc`) y saneado de texto | Todo formato produce esto; lo nuevo (correo, código) también. |
-| `formats/*` | Un parser por formato | `pdf.rs` es el más grande (~1800 líneas): `parse` → reescritura de páginas → `Collector` → `build`. `pdf_inflate.rs` mide con tope todo flujo que lopdf 0.42 pueda decodificar, imitándolo filtro a filtro (Flate con reintento raw, LZW, ASCII85); si se sube lopdf, revisar que siga imitándolo (`decoders_match_lopdf`). |
+| `formats/*` | Un parser por formato | `text::compact_log` limpia ANSI y agrupa duplicados consecutivos antes de parsear stdin con `--input-format log`. `pdf.rs` es el más grande (~1800 líneas): `parse` → reescritura de páginas → `Collector` → `build`. `pdf_inflate.rs` mide con tope todo flujo que lopdf 0.42 pueda decodificar, imitándolo filtro a filtro (Flate con reintento raw, LZW, ASCII85); si se sube lopdf, revisar que siga imitándolo (`decoders_match_lopdf`). |
 | `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | El id es hash del contenido: estable para la caché de prompts. |
 | `select.rs` | Selección y ajuste a presupuesto | `fit_nodes`: estimación por nodo + ajuste exacto; se renderiza varias veces. |
 | `render.rs` | md/csv/json/yaml/xml y escape | `choose_auto` necesita el coste en tokens de cada nodo. |
@@ -73,6 +73,21 @@ flowchart TD
 | R-11 MCP | nuevo `mcp.rs`; se invoca a sí mismo como proceso hijo |
 | R-12 código | nuevo `formats/code.rs` (tree-sitter → AST común) |
 | R-13 OCR | rama de investigación; `docs/research/ocr.md` |
+
+## Frontera para los dominios futuros
+
+La dirección doc → web → SQLite, los controles de seguridad requeridos y los
+criterios de delegación viven en [DIRECCION.md](DIRECCION.md). No hay todavía
+módulos web, SQLite o diff: cada dominio necesitará historia propia antes de
+crear puntos de extensión.
+
+| Dominio futuro | Punto de integración previsto | Condición arquitectónica |
+|---|---|---|
+| `tamiz doc` | `main::expand/load`, `formats::*`, `Doc`, `risk`, `select`, `render` | Completar primero R-06…R-08; no repetir R-04/R-05. |
+| `tamiz web` | nuevo cargador HTTP separado del parser y reutilización de `formats::parse` | Red solo explícita; validación SSRF antes y después de redirects/conexión; bytes y tiempo acotados. |
+| `tamiz db` | nuevo lector SQLite que produzca resultado acotado hacia `Doc` | Read-only real, authorizer y límites de consulta, filas, tiempo y memoria. |
+| `tamiz diff` | capa de comparación sobre documentos normalizados | Definir semántica, procedencia, evaluación de riesgo de ambas fuentes y presupuesto antes de diseñar módulo. |
+| `tamiz repo` | sin punto asignado | Aplazado; no introducir tree-sitter ni dependencia de git hasta validar necesidad. |
 
 ## Pruebas
 

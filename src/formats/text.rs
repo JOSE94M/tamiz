@@ -3,6 +3,89 @@
 use crate::doc::{Block, Doc, Node};
 use crate::error::Res;
 
+/// Quita controles ANSI y comprime repeticiones de líneas consecutivas.
+pub fn compact_log(input: &str) -> String {
+    fn strip_ansi(line: &str, clean: &mut Vec<u8>) {
+        let bytes = line.as_bytes();
+        clean.clear();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] != 0x1b {
+                clean.push(bytes[i]);
+                i += 1;
+                continue;
+            }
+            i += 1;
+            match bytes.get(i) {
+                Some(b'[') => {
+                    i += 1;
+                    while i < bytes.len() {
+                        let b = bytes[i];
+                        i += 1;
+                        if (0x40..=0x7e).contains(&b) {
+                            break;
+                        }
+                    }
+                }
+                Some(b']') => {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == 0x07 {
+                            i += 1;
+                            break;
+                        }
+                        if bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'\\') {
+                            i += 2;
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                Some(_) => i += 1,
+                None => {}
+            }
+        }
+    }
+    fn flush(out: &mut String, line: &[u8], count: usize, first: &mut bool) {
+        if !*first {
+            out.push('\n');
+        }
+        *first = false;
+        if count > 1 {
+            out.push_str("[x");
+            let _ = std::fmt::Write::write_fmt(out, format_args!("{count}"));
+            out.push_str("] ");
+        }
+        out.push_str(std::str::from_utf8(line).expect("ANSI removal preserves UTF-8"));
+    }
+
+    let mut out = String::with_capacity(input.len());
+    let mut pending = Vec::new();
+    let mut current = Vec::new();
+    let mut count = 0usize;
+    let mut first = true;
+    for raw in input.lines() {
+        strip_ansi(raw, &mut current);
+        if !current.is_empty() && current == pending {
+            count += 1;
+            continue;
+        }
+        if count > 0 {
+            flush(&mut out, &pending, count, &mut first);
+        }
+        std::mem::swap(&mut pending, &mut current);
+        current.clear();
+        count = 1;
+    }
+    if count > 0 {
+        flush(&mut out, &pending, count, &mut first);
+    }
+    if input.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
 pub fn parse(text: &str, markdown: bool) -> Res<Doc> {
     if !markdown {
         let mut doc = Doc::new("txt", "text/plain");
@@ -363,6 +446,19 @@ fn starts_block(ls: &[String], i: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_log_removes_ansi_and_groups_only_consecutive_lines() {
+        assert_eq!(
+            compact_log("\x1b[31merror\x1b[0m\nerror\nother\nerror\n"),
+            "[x2] error\nother\nerror\n"
+        );
+    }
+
+    #[test]
+    fn compact_log_removes_osc_sequences() {
+        assert_eq!(compact_log("a\x1b]0;title\x07b\n"), "ab\n");
+    }
 
     fn md(s: &str) -> Doc {
         parse(s, true).unwrap()

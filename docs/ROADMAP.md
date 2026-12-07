@@ -22,8 +22,13 @@ verificador da verde. Mapa del código: [ARQUITECTURA.md](ARQUITECTURA.md).
 - **Recursos acotados:** toda lectura o descompresión pasa por un contador con
   tope (`safety::Limits`); todo bucle sobre datos hostiles es lineal o
   `O(n log n)`; todo lo que puede crecer tiene un error 13 asociado.
-- **Offline y sin procesos externos:** nada de red ni de binarios de terceros
-  (por eso el OCR, si llega, será embebido: R-13).
+- **Local por defecto y sin procesos externos:** no telemetría ni ejecución de
+  binarios de terceros. La futura excepción de red será únicamente el comando
+  explícito `tamiz web`, sujeto a la política de [DIRECCION.md](DIRECCION.md).
+- **Alcance del proyecto:** el rumbo y los límites para web, SQLite, diff,
+  recursos y delegación están en [DIRECCION.md](DIRECCION.md). Esa guía no
+  convierte por sí sola propuestas en historias implementables: cada capacidad
+  nueva necesita historia, contrato y aceptación propios.
 - **Peso del binario y tiempo de compilación no son criterio** (decisión de
   Chema, 2026-12-06). Sí lo son el tiempo y la memoria *en ejecución*.
 
@@ -59,9 +64,10 @@ HTML son los siguientes candidatos: perfilar antes de abrir una historia.
 |---|---|---|
 | 0. Medir | R-01 banco de rendimiento · R-02 fuzzing | Sin medida no hay "mejora real"; el fuzzing destapa fallos antes de añadir superficie. |
 | 1. Blindar y abaratar | R-03 tokenizador · R-04 descompresión PDF · R-05 OOM determinista · R-14 firmas | Agujeros conocidos y coste fijo de cada llamada. |
-| 2. Capacidades | R-06 stdin · R-07 `--query` BM25 · R-08 `--schema-only` · R-09 correo `.eml` · R-10 tablas PDF | De más barata y general a más heurística. |
-| 3. Integración | R-11 servidor MCP · R-12 código fuente (tree-sitter) | Reutilizan todo lo anterior. |
-| 4. Investigación | R-13 OCR embebido (spike) | Decisión sí/no con datos. |
+| 2. Capacidades documentales | R-06 stdin · R-07 `--query` BM25 · R-08 `--schema-only` | Cerrar primero la base reutilizable para la dirección de producto. |
+| 3. Integración y formatos | R-11 MCP · R-09 correo · R-10 tablas PDF | Reordenables según uso real; conservar el pipeline y medir. |
+| 4. Investigación / aplazadas | R-13 OCR embebido · R-12 AST de código | No bloquean doc/web/db; revisar demanda y coste antes de iniciar. |
+| Siguiente rumbo | `tamiz web` → SQLite de solo lectura → `tamiz diff` | Diseñar seguridad y contrato antes de asignar ids R-NN; detalle en DIRECCION.md. |
 
 Descartado (y por qué): OCR mediante `ocrmypdf`/`tesseract` externos (rompe
 "sin procesos externos" y el determinismo); poda de *stack traces* por lenguaje
@@ -290,15 +296,16 @@ opciones 2 o 3.
 
 ## Fase 2: capacidades
 
-### R-06 · Entrada estándar (`-` / `--stdin`) y modo `log` mínimo
+### R-06 · Entrada estándar (`-`) y modo `log` mínimo
 
 **Para** encadenar tamiz en tuberías (`curl … | tamiz - `, `cargo test 2>&1 | tamiz - --input-format log`),
 **quiero** leer de stdin con los mismos límites y el mismo sobre.
 
-- `-` como ruta (o `--stdin`). Formato por `--input-format` o, si falta, por
+- `-` como única ruta; no añadir un alias `--stdin`. Formato por `--input-format` o, si falta, por
   olfateo de bytes (`infer`, `%PDF`, `PK`, `<html`, `{`/`[`); texto por defecto.
 - Lectura con `Read::take(max_file_bytes + 1)`: si llega al tope → 13.
-- `source="stdin"` en el sobre e `id` = hash del contenido leído (como hoy).
+- stdin siempre genera sobre con `source="stdin"`; el `id` hash del contenido
+  renderizado coincide con el del mismo contenido pasado desde archivo.
 - `--input-format log`: quita secuencias ANSI y agrupa líneas idénticas
   consecutivas como `[x47] mensaje`. Nada más (ver "Descartado").
 - No combinable con lotes (`-` junto a otras rutas → 2).
@@ -306,7 +313,8 @@ opciones 2 o 3.
 **Errores:** stdin vacío → 10; stdin que es un TTY sin datos → 2 con acción
 "pasa datos por tubería"; el watchdog de `--timeout-ms` cubre el productor que
 nunca cierra (→ 14).
-**Memoria/CPU:** un único búfer acotado; ANSI y deduplicación en una pasada.
+**Memoria/CPU:** entrada y salida compactada acotadas por `--max-file-mb` y el
+  guard global; ANSI y agrupación se recorren en una pasada sin asignar por línea.
 **Aceptación:** tests de integración con tubería para PDF, HTML, texto y log;
 tope de tamaño → 13; timeout con productor infinito → 14; mismo `id` que el
 archivo equivalente.
@@ -547,7 +555,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-03 | hecha (2026-12-06) |
 | R-04 | hecha (2026-12-06) |
 | R-05 | hecha (2026-12-07; coste PDF grande +3,1 %) |
-| R-06 | pendiente |
+| R-06 | hecha (2026-12-07) |
 | R-07 | pendiente |
 | R-08 | pendiente |
 | R-09 | pendiente |
@@ -556,3 +564,14 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-12 | pendiente |
 | R-13 | pendiente |
 | R-14 | parcial: opción 1 hecha (2026-12-06); quedan 2 y 3 |
+
+**Resultado R-06 (2026-12-07):** `-` acepta una única entrada stdin bajo el
+tope de bytes, el guard de memoria y el watchdog existentes; se detectan PDF y
+otros formatos por contenido. Vacío → 10, TTY → 2, exceso → 13 y productor que
+no cierra → 14. `--input-format log` limpia CSI/OSC ANSI y agrupa duplicados
+consecutivos en una pasada sin asignar por línea. stdin siempre usa el sobre
+`source="stdin"`; el id pasó a hash del contenido renderizado, así el mismo
+contenido mantiene el id entre archivo y tubería. Verificados fmt, clippy,
+89 unitarios, 20 integración y banco (13 casos, 0 regresiones; cambio de schema
+esperado). La prueba de TTY no usa pseudoterminal; su ruta está implementada,
+pero queda sin prueba automatizada directa.

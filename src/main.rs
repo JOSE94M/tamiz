@@ -19,7 +19,7 @@ use render::Fmt;
 use safety::Limits;
 use select::{Overflow, Sel};
 use serde_json::{Value, json};
-use std::io::Write;
+use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 
 const SCHEMA: &str = include_str!("../schema.json");
@@ -67,6 +67,9 @@ struct ExtractArgs {
     c: Common,
     #[arg(long, value_enum, default_value_t = Fmt::Auto)]
     format: Fmt,
+    /// Interpret input as ordinary content or compact terminal logs.
+    #[arg(long, value_enum, default_value_t = InputFormat::Auto)]
+    input_format: InputFormat,
     #[arg(long)]
     section: Option<String>,
     #[arg(long)]
@@ -89,6 +92,12 @@ struct ExtractArgs {
     /// la página exacta de la fuente.
     #[arg(long)]
     page_marks: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum InputFormat {
+    Auto,
+    Log,
 }
 
 fn main() {
@@ -202,6 +211,16 @@ fn run() -> i32 {
 
 /// Expande globs (orden léxico estable) y elimina duplicados.
 fn expand(raw: &[String]) -> Res<Vec<String>> {
+    if raw.contains(&"-".to_string()) {
+        if raw.len() != 1 {
+            return Err(TzError::new(
+                Code::Args,
+                "stdin cannot be combined with other paths",
+                "pass `-` alone or process files in a separate invocation",
+            ));
+        }
+        return Ok(vec!["-".into()]);
+    }
     let mut v: Vec<String> = Vec::new();
     for p in raw {
         if p.contains(['*', '?', '[']) {
@@ -236,7 +255,7 @@ fn expand(raw: &[String]) -> Res<Vec<String>> {
 }
 
 /// Lee y parsea un archivo con stdout silenciado y pánicos contenidos.
-fn load(path: &str, lim: &Limits) -> Res<(Doc, u64)> {
+fn load(path: &str, lim: &Limits, input_format: InputFormat) -> Res<(Doc, u64)> {
     let io = |e: std::io::Error| {
         TzError::new(
             Code::Io,
@@ -244,32 +263,76 @@ fn load(path: &str, lim: &Limits) -> Res<(Doc, u64)> {
             "check that the path exists and is readable",
         )
     };
-    let meta = std::fs::metadata(path).map_err(io)?;
-    if !meta.is_file() {
+    let (mut bytes, len) = if path == "-" {
+        if std::io::stdin().is_terminal() {
+            return Err(TzError::new(
+                Code::Args,
+                "stdin is a terminal and has no piped input",
+                "pass data through a pipe or redirect a file to stdin",
+            ));
+        }
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .take(lim.max_file_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(io)?;
+        if bytes.len() as u64 > lim.max_file_bytes {
+            return Err(TzError::limit("stdin exceeds --max-file-mb"));
+        }
+        let len = bytes.len() as u64;
+        (bytes, len)
+    } else {
+        let meta = std::fs::metadata(path).map_err(io)?;
+        if !meta.is_file() {
+            return Err(TzError::new(
+                Code::Io,
+                format!("{path}: not a regular file"),
+                "pass files or a glob, not directories",
+            ));
+        }
+        if meta.len() > lim.max_file_bytes {
+            return Err(TzError::limit(format!(
+                "{path}: {} bytes exceeds --max-file-mb",
+                meta.len()
+            )));
+        }
+        let bytes = std::fs::read(path).map_err(io)?;
+        let len = bytes.len() as u64;
+        (bytes, len)
+    };
+    if bytes.is_empty() {
         return Err(TzError::new(
-            Code::Io,
-            format!("{path}: not a regular file"),
-            "pass files or a glob, not directories",
+            Code::Empty,
+            format!("{path}: empty input"),
+            "pass a non-empty document or log",
         ));
     }
-    if meta.len() > lim.max_file_bytes {
-        return Err(TzError::limit(format!(
-            "{path}: {} bytes exceeds --max-file-mb",
-            meta.len()
-        )));
+    let is_log = input_format == InputFormat::Log;
+    if is_log {
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            TzError::new(
+                Code::Unsupported,
+                format!("{path}: log input is not valid UTF-8"),
+                "pass UTF-8 text or use automatic format detection",
+            )
+        })?;
+        bytes = formats::text::compact_log(text).into_bytes();
     }
-    let bytes = std::fs::read(path).map_err(io)?;
     lim.read_total.set(0);
     let parsed = {
         let _mute = safety::StdoutMute::new();
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            formats::parse(Path::new(path), &bytes, lim)
+            if is_log {
+                formats::text::parse(std::str::from_utf8(&bytes).expect("validated UTF-8"), false)
+            } else {
+                formats::parse(Path::new(path), &bytes, lim)
+            }
         }))
     };
     let mut doc = parsed
         .map_err(|_| TzError::parse(format!("{path}: parser crashed on malformed input")))??;
     doc.finalize();
-    Ok((doc, meta.len()))
+    Ok((doc, len))
 }
 
 fn json_cmd(paths: &[String], lim: &Limits, is_probe: bool) -> i32 {
@@ -277,7 +340,7 @@ fn json_cmd(paths: &[String], lim: &Limits, is_probe: bool) -> i32 {
     let mut first_err: Option<i32> = None;
     let mut ok = 0;
     for p in paths {
-        let v = match load(p, lim) {
+        let v = match load(p, lim, InputFormat::Auto) {
             Ok((doc, bytes)) => {
                 ok += 1;
                 let r = risk::assess(&doc);
@@ -327,7 +390,7 @@ struct Piece {
 }
 
 fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>) -> Res<Piece> {
-    let (doc, _) = load(path, lim)?;
+    let (doc, _) = load(path, lim, x.input_format)?;
     if !doc.has_content() {
         let action = if doc.needs_ocr {
             "scanned document without text layer: run OCR first (e.g. `ocrmypdf in.pdf out.pdf`) and retry"
@@ -423,8 +486,8 @@ fn envelope(path: &str, p: &Piece) -> String {
     };
     let mut attrs = format!(
         "id=\"{}\" source=\"{}\" format=\"{}\" tokens=\"{}\" risk=\"{}\"",
-        risk::envelope_id(path, &body),
-        render::esc(path),
+        risk::envelope_id(&body),
+        render::esc(if path == "-" { "stdin" } else { path }),
         if p.fitted.outline {
             "outline"
         } else {
@@ -461,7 +524,7 @@ fn extract(paths: &[String], lim: &Limits, x: &ExtractArgs) -> i32 {
             Ok(piece) => {
                 ok += 1;
                 // Sobre si hay lote, --sandbox o riesgo medio/alto.
-                let wrap = batch || x.sandbox || piece.risk.at_least_medium();
+                let wrap = batch || x.sandbox || p == "-" || piece.risk.at_least_medium();
                 warn(p, &piece, wrap);
                 if wrap {
                     s.push_str(&envelope(p, &piece))

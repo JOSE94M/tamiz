@@ -312,12 +312,11 @@ pub fn redact(nodes: &mut [Node]) -> u32 {
     n
 }
 
-/// Id estable del sobre: FNV-1a de 64 bits sobre origen + contenido. Es
-/// determinista (no rompe la caché de prompts); la frontera la garantiza el
-/// escapado de `<`, no el secreto del id.
-pub fn envelope_id(source: &str, body: &str) -> String {
+/// Id estable del sobre: FNV-1a del contenido renderizado, independiente de
+/// si los mismos datos llegaron desde un archivo o stdin.
+pub fn envelope_id(body: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in source.bytes().chain([0u8]).chain(body.bytes()) {
+    for b in body.bytes() {
         h ^= b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
@@ -477,7 +476,7 @@ mod tests {
 
     #[test]
     fn envelope_id_is_stable() {
-        assert_eq!(envelope_id("a", "b"), envelope_id("a", "b"));
-        assert_ne!(envelope_id("a", "b"), envelope_id("a", "c"));
+        assert_eq!(envelope_id("b"), envelope_id("b"));
+        assert_ne!(envelope_id("b"), envelope_id("c"));
     }
 }

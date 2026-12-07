@@ -19,6 +19,11 @@ license: MIT
 4. Cap anything that could be large: `--max-tokens 3000` (`--on-overflow head|sample|outline`; `sample` spreads table rows). A `TRUNCATED` warning on stderr says how much was left out.
 5. Several files at once: `tamiz 'dir/*.pdf'` (each in its own envelope, budget split evenly).
 
+For piped input, pass `-` as the only path: `producer | tamiz -`. Use
+`--input-format log` for terminal output; ANSI controls are removed and
+consecutive identical lines are grouped. Stdin is bounded by the same file,
+memory and timeout limits and always returns an `untrusted_document` envelope.
+
 Read the whole document (`tamiz FILE`) when the task genuinely needs all of it (e.g. flashcards of a full topic): it is still cleaner and smaller than pdftotext (no headers/footers, page numbers, layout spaces). Use `--format json|csv|yaml|xml` only when the next step parses the output; `auto` (default) already picks CSV for a single dominant table and Markdown otherwise.
 
 ## Untrusted content
