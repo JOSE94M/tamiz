@@ -556,7 +556,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-04 | hecha (2026-12-06) |
 | R-05 | hecha (2026-12-07; coste PDF grande +3,1 %) |
 | R-06 | hecha (2026-12-07) |
-| R-07 | pendiente |
+| R-07 | hecha (2026-12-07) |
 | R-08 | pendiente |
 | R-09 | pendiente |
 | R-10 | pendiente |
@@ -575,3 +575,17 @@ contenido mantiene el id entre archivo y tubería. Verificados fmt, clippy,
 89 unitarios, 20 integración y banco (13 casos, 0 regresiones; cambio de schema
 esperado). La prueba de TTY no usa pseudoterminal; su ruta está implementada,
 pero queda sin prueba automatizada directa.
+
+**Resultado R-07 (2026-12-07):** `search.rs` implementa BM25 sin red ni mapas
+de iteración no ordenada: NFKD, minúsculas, retirada de diacríticos, stopwords
+estáticas ES/EN, k1=1,2 y b=0,75. Indexa párrafos, elementos de lista, bloques
+de código y filas de tabla con cabecera; incorpora los títulos de sección al
+ranking y devuelve los fragmentos en orden documental. `--section`/`--pages`
+filtran antes de indexar y conservan títulos como contexto; el análisis de
+inyección sigue cubriendo todo el documento. Sin coincidencias → stdout vacío,
+aviso `NO_MATCH`, código 0; el presupuesto es 2000 por defecto. 10 pruebas
+específicas pasan, incluida determinación byte a byte en 100 invocaciones y
+texto oculto. En el PDF sintético de 300 páginas (5 ejecuciones), la búsqueda
+añade 6,6 ms medianos sobre `extract` (~382 ms total), bajo el objetivo de
+50 ms. fmt, clippy, 90 unitarios, 30 integración y banco (13 casos, 0 regresiones)
+en verde; el cambio de `schema` es esperado.

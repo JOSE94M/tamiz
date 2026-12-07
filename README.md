@@ -41,6 +41,7 @@ tamiz tema.pdf --page-marks         # inserta [p.N] para citar la página exacta
 tamiz 'entrada/*.docx'             # lote: cada documento en su sobre <untrusted_document>
 cargo test 2>&1 | tamiz - --input-format log --max-tokens 1500
 cat informe.pdf | tamiz -           # stdin detecta PDF por su contenido
+tamiz contrato.pdf --query "plazo de renovación" --max-tokens 1500
 ```
 
 `-` lee una única entrada de stdin (no se combina con rutas ni lotes). La
@@ -49,6 +50,13 @@ entrada conserva los límites de tamaño, memoria y tiempo; stdin vacío devuelv
 secuencias ANSI y agrupa líneas idénticas consecutivas como `[xN] mensaje`.
 El resultado de stdin siempre lleva sobre con `source="stdin"`; el id depende
 del contenido renderizado, igual que para el mismo contenido leído de un archivo.
+
+`--query` usa BM25 local para elegir párrafos, elementos de lista o filas de
+tabla relevantes y los devuelve en su orden original. `--section` y `--pages`
+reducen antes el conjunto buscado. Sin `--max-tokens`, la búsqueda usa 2000;
+si no hay coincidencias, stdout queda vacío y stderr recibe un aviso JSON
+`NO_MATCH` con código 0. El análisis de inyección sigue cubriendo el documento
+completo antes de buscar.
 
 Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
 anidadas); en otro caso, Markdown con las tablas como bloques csv.

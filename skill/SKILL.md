@@ -11,6 +11,7 @@ license: MIT
 ## Workflow (cheapest first)
 
 1. `tamiz probe FILE` → `tokens_est`, `pages`, `sections`, `tables`, `sheets`, `needs_ocr`, `risk`, and `next`.
+   For a concrete question in a long document, use `tamiz FILE --query "terms" --max-tokens 2000` to retrieve relevant fragments directly; `--section` and `--pages` can narrow the search.
 2. Follow `next`:
    - `extract` (small doc) → `tamiz FILE`.
    - `outline` → `tamiz outline FILE` gives `sections: [[id, title, tokens(, page)]]` and `tables: [[index, section, name, rows, cols, tokens]]`; then read only what the task needs: `tamiz FILE --section 2.1` (id or title substring, includes subsections), `--table N`, `--pages 10-15`, `--sheet NAME`.

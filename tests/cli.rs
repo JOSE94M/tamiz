@@ -201,6 +201,12 @@ fn schema_is_json() {
         v["commands"]["extract"]["flags"]["--input-format"]["enum"][1],
         "log"
     );
+    assert!(
+        v["commands"]["extract"]["flags"]["--query"]["desc"]
+            .as_str()
+            .unwrap()
+            .contains("BM25")
+    );
 }
 
 #[test]
@@ -251,6 +257,226 @@ fn page_marks_only_on_paginated() {
     assert!(s.starts_with("[p.1]\n") && s.contains("\n[p.2]\n"), "{s}");
     let o = run(&["tests/fixtures/text_notes.md", "--page-marks"]);
     assert!(!String::from_utf8_lossy(&o.stdout).contains("[p."));
+}
+
+// --- R-07: contratos de búsqueda léxica ---
+
+fn run_query(path: &str, query: &str, extra: &[&str]) -> Output {
+    let mut args = vec!["extract", path, "--query", query];
+    args.extend_from_slice(extra);
+    run(&args)
+}
+
+#[test]
+fn r07_query_ranks_generic_sections_and_keeps_document_order_on_tie() {
+    let o = run_query("tests/fixtures/r07_sections.md", "cuásares radiación", &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.find("Sección alfa").unwrap() < out.find("Sección beta").unwrap(),
+        "{out}"
+    );
+    assert!(!out.contains("jardín"), "{out}");
+}
+
+#[test]
+fn r07_section_filter_is_applied_before_ranking() {
+    let o = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--section", "gamma"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("NO_MATCH"));
+}
+
+#[test]
+fn r07_pages_filter_is_applied_before_ranking() {
+    let o = run_query(
+        "tests/fixtures/pdf_multipage.pdf",
+        "renegociación",
+        &["--pages", "1", "--page-marks"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("renegociación"), "{out}");
+    assert!(out.contains("[p.1]"), "{out}");
+    assert!(!out.contains("Resultados"), "{out}");
+
+    let excluded = run_query(
+        "tests/fixtures/pdf_multipage.pdf",
+        "renegociación",
+        &["--pages", "2"],
+    );
+    assert_eq!(excluded.status.code(), Some(0));
+    assert!(excluded.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&excluded.stderr).contains("NO_MATCH"));
+}
+
+#[test]
+fn r07_query_obeys_max_tokens() {
+    let o = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--max-tokens", "12"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    let tokens = out
+        .split("tokens=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert!(tokens <= 12, "{out}");
+}
+
+#[test]
+fn r07_query_is_byte_deterministic_for_100_runs() {
+    let first = run_query("tests/fixtures/r07_sections.md", "cuásares radiación", &[]);
+    assert_eq!(first.status.code(), Some(0));
+    for _ in 0..99 {
+        let next = run_query("tests/fixtures/r07_sections.md", "cuásares radiación", &[]);
+        assert_eq!(next.stdout, first.stdout);
+        assert_eq!(next.stderr, first.stderr);
+        assert_eq!(next.status.code(), first.status.code());
+    }
+}
+
+#[test]
+fn r07_rejects_empty_and_conflicting_queries() {
+    for args in [
+        vec![
+            "extract",
+            "tests/fixtures/r07_sections.md",
+            "--query",
+            "el y de",
+        ],
+        vec![
+            "extract",
+            "tests/fixtures/r07_sections.md",
+            "--query",
+            "cuásares",
+            "--table",
+            "0",
+        ],
+        vec![
+            "extract",
+            "tests/fixtures/r07_sections.md",
+            "--query",
+            "cuásares",
+            "--sheet",
+            "Ventas",
+        ],
+    ] {
+        let o = run(&args);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "args={args:?}, stderr={}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(o.stdout.is_empty());
+    }
+}
+
+#[test]
+fn r07_no_match_is_empty_stdout_json_warning_and_success() {
+    let o = run_query("tests/fixtures/r07_sections.md", "xylophone", &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+    stderr_is_json(&o);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("NO_MATCH"));
+}
+
+#[test]
+fn r07_hidden_prompt_text_is_not_indexed() {
+    let o = run_query(
+        "tests/fixtures/r07_sections.md",
+        "PhantomKeywordForIndexing",
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("NO_MATCH"));
+}
+
+#[test]
+fn r07_table_search_returns_only_matching_rows_with_header() {
+    let path = std::env::temp_dir().join(format!("tamiz-r07-table-{}.md", std::process::id()));
+    std::fs::write(
+        &path,
+        "| id | tema |\n|---|---|\n| 1 | nebulosa azul |\n| 2 | jardín verde |\n",
+    )
+    .unwrap();
+    let o = run_query(path.to_str().unwrap(), "nebulosa", &[]);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(out.contains("nebulosa azul"), "{out}");
+    assert!(!out.contains("jardín verde"), "{out}");
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
+fn r07_injection_outside_selected_fragment_still_affects_risk_policy() {
+    let tag = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--on-injection", "tag"],
+    );
+    assert_eq!(
+        tag.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&tag.stderr)
+    );
+    assert!(String::from_utf8_lossy(&tag.stdout).contains("risk=\"high\""));
+    let block = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--on-injection", "block"],
+    );
+    assert_eq!(
+        block.status.code(),
+        Some(16),
+        "{}",
+        String::from_utf8_lossy(&block.stderr)
+    );
+    assert!(block.stdout.is_empty());
 }
 
 #[test]

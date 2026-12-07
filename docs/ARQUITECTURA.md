@@ -19,7 +19,8 @@ flowchart LR
   E --> F[risk::assess<br/>firmas de inyección]
   F -->|block + riesgo ≥ medio| X[[exit 16]]
   F --> G[select::apply<br/>--section --pages --table --sheet]
-  G --> H[risk::redact<br/>si --on-injection redact]
+  G --> S[search::apply<br/>--query BM25]
+  S --> H[risk::redact<br/>si --on-injection redact]
   H --> I[render::choose_auto<br/>coste por nodo]
   I --> J[select::fit<br/>--max-tokens · on-overflow]
   J --> K[main::envelope<br/>untrusted_document · id = hash]
@@ -52,6 +53,7 @@ flowchart TD
 | `formats/*` | Un parser por formato | `text::compact_log` limpia ANSI y agrupa duplicados consecutivos antes de parsear stdin con `--input-format log`. `pdf.rs` es el más grande (~1800 líneas): `parse` → reescritura de páginas → `Collector` → `build`. `pdf_inflate.rs` mide con tope todo flujo que lopdf 0.42 pueda decodificar, imitándolo filtro a filtro (Flate con reintento raw, LZW, ASCII85); si se sube lopdf, revisar que siga imitándolo (`decoders_match_lopdf`). |
 | `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | El id es hash del contenido: estable para la caché de prompts. |
 | `select.rs` | Selección y ajuste a presupuesto | `fit_nodes`: estimación por nodo + ajuste exacto; se renderiza varias veces. |
+| `search.rs` | Tokenización y ranking BM25 de fragmentos | Índice invertido ordenado por término; empate estable por posición; selectores estructurales los conserva `main`. |
 | `render.rs` | md/csv/json/yaml/xml y escape | `choose_auto` necesita el coste en tokens de cada nodo. |
 | `tokens.rs` | Conteo o200k propio, idéntico a tiktoken | Vocabulario precompilado por `build.rs` (desde `assets/o200k_base.tiktoken`) en tablas embebidas; hash compartido en `bpe_hash.rs` (incluido con `include!` a ambos lados). tiktoken-rs solo queda como dev-dependency para el test dorado `counts_match_tiktoken`. |
 | `probe.rs` | Perfil y outline en JSON | `next` guía al agente: `extract`/`outline`/`ocr`. |
@@ -66,7 +68,7 @@ flowchart TD
 | R-04 descompresión PDF | `formats/pdf_inflate.rs`; bucle de flujos de `pdf::parse` |
 | R-05 OOM | `safety.rs` (asignador global), `main.rs` |
 | R-06 stdin | `main::expand`/`load`, `formats::parse` (olfateo), modo log en `formats/text.rs` |
-| R-07 BM25 | nuevo `search.rs` entre `select::apply` y `select::fit` |
+| R-07 BM25 | `search.rs` entre `select::apply` y `select::fit`; evalúa el documento ya puntuado por riesgo |
 | R-08 esquemas | `formats/data.rs` (recorrido en *streaming*) |
 | R-09 correo | nuevo `formats/mail.rs`; reutiliza `formats/html.rs` |
 | R-10 tablas PDF | `formats/pdf.rs`: `Collector`/`Line` (conservar *spans*) y `build` |
