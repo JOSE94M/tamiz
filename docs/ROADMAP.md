@@ -567,7 +567,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | Historia | Estado |
 |---|---|
 | R-01 | hecha (2026-12-06) |
-| R-02 | pendiente |
+| R-02 | en curso: harness/corpus listos; smoke PDF encontró dos panics de `pdf-extract`; campañas de 30 min pendientes |
 | R-03 | hecha (2026-12-06) |
 | R-04 | hecha (2026-12-06) |
 | R-05 | hecha (2026-12-07; coste PDF grande +3,1 %) |
@@ -580,6 +580,16 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-12 | pendiente |
 | R-13 | pendiente |
 | R-14 | parcial: opciones 1 y 2 hechas (2026-12-06/07); queda 3 |
+
+**Avance R-02 (2026-12-08):** infraestructura nocturna aislada, ocho objetivos
+y corpus determinista preparados. El primer smoke detectó una expansión de PDF
+que elevaba memoria antes del presupuesto de operadores; ahora los flujos de
+contenido de página tienen un tope de 8 MiB y la regresión devuelve código 13.
+Otro caso reveló un `/Encoding` desconocido que hacía abortar `pdf-extract`; se
+normaliza antes de extraer y su fixture pasa. Un nuevo smoke encontró una fuente
+Type0 sin `/DescendantFonts`; sigue pendiente resolver y repetir la campaña.
+El benchmark de 14 casos informa cero regresiones. No se considera cumplida la
+aceptación hasta triar los hallazgos y ejecutar las campañas completas.
 
 **Resultado R-06 (2026-12-07):** `-` acepta una única entrada stdin bajo el
 tope de bytes, el guard de memoria y el watchdog existentes; se detectan PDF y

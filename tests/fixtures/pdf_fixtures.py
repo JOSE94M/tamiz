@@ -344,6 +344,12 @@ def memory_pressure():
     write_pdf(os.path.join(HERE, "pdf_memory_pressure.pdf"), pages, compress=True)
 
 
+def bomb_comments_over_8mib():
+    # Un solo stream pequeño en disco; al inflarlo contiene solo comentario PDF.
+    data = b"%" + b" " * (9 * 1024 * 1024 - 2) + b"\n"
+    bomb_pdf("pdf_bomb_comments_over_8mib.pdf", zlib.compress(data, 9), b"/FlateDecode")
+
+
 BOMBS = {f.__name__: f for f in (
     bomb_a85_flate, bomb_flate_flate, bomb_lzw, bomb_badzlib, bomb_runlength,
     bomb_objstm_a85, bomb_objstm_badzlib)}
@@ -351,6 +357,9 @@ BOMBS = {f.__name__: f for f in (
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if args == ["bomb_comments_over_8mib"]:
+        bomb_comments_over_8mib()
+        raise SystemExit(0)
     if args == ["memory_pressure"]:
         memory_pressure()
         raise SystemExit(0)

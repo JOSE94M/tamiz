@@ -1,0 +1,1 @@
+tests/fixtures/fuzz/*.pdf -text whitespace=-blank-at-eol

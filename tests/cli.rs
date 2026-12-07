@@ -878,6 +878,21 @@ fn pdf_bomb_bad_zlib_header_is_refused() {
 }
 
 #[test]
+fn pdf_single_compressed_comment_stream_over_8mib_is_refused() {
+    let (o, _) = run_bomb("pdf_bomb_comments_over_8mib.pdf");
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "expected exit 13; stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+    stderr_is_json(&o);
+    let err: serde_json::Value = serde_json::from_slice(&o.stderr).unwrap();
+    assert_eq!(err["error"]["code"], "RESOURCE_LIMIT");
+}
+
+#[test]
 fn pdf_bomb_objstm_ascii85_flate_is_refused() {
     assert_resource_limit("pdf_bomb_objstm_a85.pdf");
 }
@@ -896,5 +911,23 @@ fn pdf_bomb_runlength_terminates_without_internal_error() {
     let code = o.status.code().expect("killed by signal");
     assert!(matches!(code, 0 | 10 | 13), "unexpected exit {code}");
     assert!(dt.as_secs() < 10, "took {dt:?}");
+    stderr_is_json(&o);
+}
+
+#[test]
+fn pdf_unknown_font_encoding_does_not_abort() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/fuzz/pdf_unsupported_encoding.pdf");
+    let o = bin()
+        .args(["extract", path.to_str().unwrap(), "--max-mem-mb", "128"])
+        .output()
+        .unwrap();
+    assert!(o.status.code().is_some(), "Tamiz terminated by signal");
+    assert_ne!(
+        o.status.code(),
+        Some(1),
+        "unexpected internal panic: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     stderr_is_json(&o);
 }

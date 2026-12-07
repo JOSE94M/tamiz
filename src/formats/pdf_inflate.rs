@@ -28,9 +28,9 @@ pub struct Inflate {
 
 impl Inflate {
     /// Mide un flujo ya cargado por lopdf.
-    pub fn measure_stream(&mut self, st: &Stream) -> Res<()> {
+    pub fn measure_stream(&mut self, st: &Stream) -> Res<u64> {
         let Ok(names) = st.filters() else {
-            return Ok(()); // sin /Filter (o mal formado): lopdf lo usa tal cual
+            return Ok(st.content.len() as u64); // sin filtro: lopdf lo usa tal cual
         };
         let early = st
             .dict
@@ -44,7 +44,7 @@ impl Inflate {
     }
 
     /// Mide `data` decodificado con la cadena `names` (orden de /Filter).
-    pub fn measure_chain(&mut self, data: &[u8], names: &[&[u8]], early: bool) -> Res<()> {
+    pub fn measure_chain(&mut self, data: &[u8], names: &[&[u8]], early: bool) -> Res<u64> {
         if names.len() > MAX_FILTERS {
             return Err(TzError::limit(format!(
                 "pdf stream chains {} filters (max {MAX_FILTERS})",
@@ -56,7 +56,7 @@ impl Inflate {
             .map(|n| Filter::from_name(n, early))
             .collect::<Option<Vec<_>>>()
         else {
-            return Ok(()); // lopdf no sabe decodificarlo
+            return Ok(0); // lopdf no sabe decodificarlo
         };
         let over = Cell::new(false);
         let n = count(open(data, &chain, &over), &over)?;
@@ -67,7 +67,7 @@ impl Inflate {
                 MAX_DOC_INFLATE >> 20
             )));
         }
-        Ok(())
+        Ok(n)
     }
 }
 

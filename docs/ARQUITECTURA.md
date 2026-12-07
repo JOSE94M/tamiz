@@ -56,6 +56,7 @@ flowchart TD
 | `error.rs` | `Code` (exit) y `TzError` con `suggested_action` | Código nuevo → README, `schema.json` y skill. |
 | `safety.rs` | `Limits`, zip seguro, contador del asignador global, `RLIMIT_AS`, watchdog, `StdoutMute` | El guard de heap emite error 13 con `write`/`_exit` sin asignar; Linux descuenta del presupuesto el espacio virtual ya ocupado para que se adelante a `RLIMIT_AS`. El watchdog hace `process::exit(14)`: no apto para un servidor en el mismo proceso (ver R-11). |
 | `doc.rs` | AST común (`Block`, `Node`, `Doc`) y saneado de texto | Todo formato produce esto; lo nuevo (correo, código) también. |
+| `lib.rs` (`fuzzing`) | Wrapper oculto para dirigir bytes a `formats::parse` en cargo-fuzz | La feature está apagada por defecto; no cambia el CLI ni expone la API de los parsers. |
 | `formats/*` | Un parser por formato | `text::compact_log` limpia ANSI y agrupa duplicados consecutivos antes de parsear stdin con `--input-format log`. `pdf.rs` es el más grande (~1800 líneas): `parse` → reescritura de páginas → `Collector` → `build`. `pdf_inflate.rs` mide con tope todo flujo que lopdf 0.42 pueda decodificar, imitándolo filtro a filtro (Flate con reintento raw, LZW, ASCII85); si se sube lopdf, revisar que siga imitándolo (`decoders_match_lopdf`). |
 | `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | Las regex se compilan bajo demanda y los literales obligatorios evitan evaluar firmas irrelevantes; las cargas ofuscadas sin literal seguro siempre se comprueban. El id es hash del contenido. |
 | `select.rs` | Selección y ajuste a presupuesto | `fit_nodes`: estimación por nodo + ajuste exacto; se renderiza varias veces. |
@@ -69,7 +70,7 @@ flowchart TD
 | Historia | Zona |
 |---|---|
 | R-01 banco | `scripts/bench.py`, `scripts/bench_corpus.py`, `docs/bench-base.json` |
-| R-02 fuzzing | `fuzz/` (nightly), `tests/fixtures/fuzz/` |
+| R-02 fuzzing | `fuzz/` (nightly), wrapper opt-in en `lib.rs`, `tests/fixtures/fuzz/` |
 | R-03 tokenizador | `tokens.rs`, `bpe_hash.rs`, `build.rs`, `assets/` |
 | R-04 descompresión PDF | `formats/pdf_inflate.rs`; bucle de flujos de `pdf::parse` |
 | R-05 OOM | `safety.rs` (asignador global), `main.rs` |

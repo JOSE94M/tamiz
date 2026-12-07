@@ -34,6 +34,8 @@ use std::sync::LazyLock;
 
 /// Tope de operaciones emitidas por página (bombas de XObject anidados).
 const OP_BUDGET: usize = 2_000_000;
+/// Limita la memoria temporal que `lopdf::Content::decode` puede amplificar.
+const MAX_CONTENT_STREAM_BYTES: u64 = 8 << 20;
 const MAX_FORM_DEPTH: usize = 12;
 const MAX_RECTS: usize = 4000;
 /// Marca del primer componente de color de un marcador de texto.
@@ -73,7 +75,16 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
             let image = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
                 == Some(b"Image".as_slice());
             if !image || contents.contains(id) {
-                budget.measure_stream(st)?;
+                let decoded_bytes = budget.measure_stream(st)?;
+                let subtype = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok());
+                if (contents.contains(id) || subtype == Some(b"Form".as_slice()))
+                    && decoded_bytes > MAX_CONTENT_STREAM_BYTES
+                {
+                    return Err(TzError::limit(format!(
+                        "pdf content stream exceeds {} MiB",
+                        MAX_CONTENT_STREAM_BYTES >> 20
+                    )));
+                }
             }
         }
     }
@@ -360,6 +371,38 @@ fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
     }
 }
 
+fn sanitize_font_encoding(font: &mut Object) {
+    let Ok(dict) = font.as_dict_mut() else { return };
+    let Ok(encoding) = dict.get(b"Encoding") else {
+        return;
+    };
+    match encoding {
+        Object::Name(name)
+            if !matches!(
+                name.as_slice(),
+                b"MacRomanEncoding" | b"MacExpertEncoding" | b"WinAnsiEncoding"
+            ) =>
+        {
+            // pdf-extract hace panic ante nombres de Encoding desconocidos.
+            // Quitar el valor conserva el fallback PDF de la fuente.
+            dict.remove(b"Encoding");
+        }
+        Object::Dictionary(enc) => {
+            if let Ok(Object::Name(base)) = enc.get(b"BaseEncoding")
+                && !matches!(
+                    base.as_slice(),
+                    b"MacRomanEncoding" | b"MacExpertEncoding" | b"WinAnsiEncoding"
+                )
+            {
+                let mut enc = enc.clone();
+                enc.set("BaseEncoding", Object::Name(b"WinAnsiEncoding".to_vec()));
+                dict.set("Encoding", Object::Dictionary(enc));
+            }
+        }
+        _ => {}
+    }
+}
+
 impl<'a> Rewriter<'a> {
     fn emit(&mut self, name: &str, operands: Vec<Object>) {
         self.out.push(op(name, operands));
@@ -577,18 +620,21 @@ impl<'a> Rewriter<'a> {
         let fonts = ddict(self.doc, res?, b"Font")?;
         let idx = match fonts.get(name).ok()? {
             Object::Reference(id) => {
-                deref(self.doc, &Object::Reference(*id))?.as_dict().ok()?;
+                let mut font = deref(self.doc, &Object::Reference(*id))?.clone();
+                sanitize_font_encoding(&mut font);
                 match self.font_ids.get(id) {
                     Some(&i) => i,
                     None => {
-                        self.fonts.push(Object::Reference(*id));
+                        self.fonts.push(font);
                         self.font_ids.insert(*id, self.fonts.len() - 1);
                         self.fonts.len() - 1
                     }
                 }
             }
             Object::Dictionary(d) if self.fonts.len() < 10_000 => {
-                self.fonts.push(Object::Dictionary(d.clone()));
+                let mut font = Object::Dictionary(d.clone());
+                sanitize_font_encoding(&mut font);
+                self.fonts.push(font);
                 self.fonts.len() - 1
             }
             _ => return None,
