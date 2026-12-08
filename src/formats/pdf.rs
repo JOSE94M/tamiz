@@ -187,12 +187,14 @@ fn rect_of(doc: &Document, o: Option<&Object>) -> Option<[f64; 4]> {
 }
 
 fn stream_ops(s: &Stream) -> Option<Vec<Operation>> {
+    let decoded;
     let raw = if s.filters().is_ok() {
-        s.decompressed_content().ok()?
+        decoded = s.decompressed_content().ok()?;
+        &decoded
     } else {
-        s.content.clone()
+        &s.content
     };
-    Content::decode(&raw).ok().map(|c| c.operations)
+    Content::decode(raw).ok().map(|c| c.operations)
 }
 
 /// Grupos de contenido opcional apagados por defecto (/OCProperties /D /OFF).
