@@ -620,6 +620,14 @@ alcanzando el límite de memoria antes del límite de tiempo. El resultado
 mide un PDF válido y deja pendiente el fallo de RSS observado con
 instrumentación.
 
+**R-02, contenido PDF dañado (2026-12-08):** el medidor distingue un error
+del decodificador de respaldo *raw deflate* de un fin normal. Si afecta al
+contenido de una página o formulario, se comprueban primero los límites y
+se rechaza el flujo dañado con código 15 antes de interpretar operadores.
+Una prueba del parser cubre este rechazo con un flujo de tres bytes. La
+comprobación de compatibilidad mantiene la recuperación de flujos válidos.
+Sigue pendiente verificar el RSS instrumentado y completar las ocho campañas.
+
 **Resultado R-06 (2026-12-07):** `-` acepta una única entrada stdin bajo el
 tope de bytes, el guard de memoria y el watchdog existentes; se detectan PDF y
 otros formatos por contenido. Vacío → 10, TTY → 2, exceso → 13 y productor que

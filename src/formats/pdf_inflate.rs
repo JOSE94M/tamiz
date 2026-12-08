@@ -26,11 +26,26 @@ pub struct Inflate {
     pub total: u64,
 }
 
+#[derive(Debug, Default)]
+pub struct StreamMeasure {
+    pub bytes: u64,
+    pub invalid_raw: bool,
+}
+
+#[derive(Default)]
+struct DecodeStatus {
+    over: Cell<bool>,
+    invalid_raw: Cell<bool>,
+}
+
 impl Inflate {
     /// Mide un flujo ya cargado por lopdf.
-    pub fn measure_stream(&mut self, st: &Stream) -> Res<u64> {
+    pub fn measure_stream(&mut self, st: &Stream) -> Res<StreamMeasure> {
         let Ok(names) = st.filters() else {
-            return Ok(st.content.len() as u64); // sin filtro: lopdf lo usa tal cual
+            return Ok(StreamMeasure {
+                bytes: st.content.len() as u64,
+                invalid_raw: false,
+            }); // sin filtro: lopdf lo usa tal cual
         };
         let early = st
             .dict
@@ -44,7 +59,12 @@ impl Inflate {
     }
 
     /// Mide `data` decodificado con la cadena `names` (orden de /Filter).
-    pub fn measure_chain(&mut self, data: &[u8], names: &[&[u8]], early: bool) -> Res<u64> {
+    pub fn measure_chain(
+        &mut self,
+        data: &[u8],
+        names: &[&[u8]],
+        early: bool,
+    ) -> Res<StreamMeasure> {
         if names.len() > MAX_FILTERS {
             return Err(TzError::limit(format!(
                 "pdf stream chains {} filters (max {MAX_FILTERS})",
@@ -56,10 +76,10 @@ impl Inflate {
             .map(|n| Filter::from_name(n, early))
             .collect::<Option<Vec<_>>>()
         else {
-            return Ok(0); // lopdf no sabe decodificarlo
+            return Ok(StreamMeasure::default()); // lopdf no sabe decodificarlo
         };
-        let over = Cell::new(false);
-        let n = count(open(data, &chain, &over), &over)?;
+        let status = DecodeStatus::default();
+        let n = count(open(data, &chain, &status), &status.over)?;
         self.total += n;
         if self.total > MAX_DOC_INFLATE {
             return Err(TzError::limit(format!(
@@ -67,7 +87,10 @@ impl Inflate {
                 MAX_DOC_INFLATE >> 20
             )));
         }
-        Ok(n)
+        Ok(StreamMeasure {
+            bytes: n,
+            invalid_raw: status.invalid_raw.get(),
+        })
     }
 }
 
@@ -112,16 +135,16 @@ impl Filter {
 
 /// Lector de `data` con `chain` aplicada: el último filtro envuelve al resto.
 /// Cada capa va acotada por `Capped`, que marca `over` al pasar del tope.
-fn open<'a>(data: &'a [u8], chain: &'a [Filter], over: &'a Cell<bool>) -> Box<dyn Read + 'a> {
+fn open<'a>(data: &'a [u8], chain: &'a [Filter], status: &'a DecodeStatus) -> Box<dyn Read + 'a> {
     let Some((last, rest)) = chain.split_last() else {
         return Box::new(data);
     };
-    let inner = open(data, rest, over);
+    let inner = open(data, rest, status);
     let layer: Box<dyn Read + 'a> = match last {
         Filter::Flate => Box::new(FlateRead {
             data,
             prefix: rest,
-            over,
+            status,
             emitted: false,
             state: FState::Zlib(ZlibDecoder::new(inner)),
         }),
@@ -131,7 +154,7 @@ fn open<'a>(data: &'a [u8], chain: &'a [Filter], over: &'a Cell<bool>) -> Box<dy
     Box::new(Capped {
         inner: layer,
         n: 0,
-        over,
+        over: &status.over,
     })
 }
 
@@ -168,7 +191,7 @@ enum FState<'a> {
 struct FlateRead<'a> {
     data: &'a [u8],
     prefix: &'a [Filter],
-    over: &'a Cell<bool>,
+    status: &'a DecodeStatus,
     emitted: bool,
     state: FState<'a>,
 }
@@ -190,12 +213,16 @@ impl Read for FlateRead<'_> {
                 Err(_) if !self.emitted && matches!(self.state, FState::Zlib(_)) => {
                     // Se reabre la entrada desde el principio (las capas
                     // anteriores son deterministas) y se saltan 2 bytes.
-                    let mut inner = open(self.data, self.prefix, self.over);
+                    let mut inner = open(self.data, self.prefix, self.status);
                     let mut skip = [0u8; 2];
                     self.state = match inner.read_exact(&mut skip) {
                         Ok(()) => FState::Raw(DeflateDecoder::new(inner)),
                         Err(_) => FState::Done,
                     };
+                }
+                Err(_) if matches!(self.state, FState::Raw(_)) => {
+                    self.status.invalid_raw.set(true);
+                    self.state = FState::Done;
                 }
                 Err(_) => self.state = FState::Done,
             }
@@ -430,8 +457,8 @@ mod tests {
 
     fn decode(data: &[u8], chain: &[Filter]) -> Vec<u8> {
         let mut v = Vec::new();
-        let over = Cell::new(false);
-        open(data, chain, &over).read_to_end(&mut v).unwrap();
+        let status = DecodeStatus::default();
+        open(data, chain, &status).read_to_end(&mut v).unwrap();
         v
     }
 

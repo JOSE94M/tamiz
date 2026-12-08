@@ -75,15 +75,17 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
             let image = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
                 == Some(b"Image".as_slice());
             if !image || contents.contains(id) {
-                let decoded_bytes = budget.measure_stream(st)?;
                 let subtype = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok());
-                if (contents.contains(id) || subtype == Some(b"Form".as_slice()))
-                    && decoded_bytes > MAX_CONTENT_STREAM_BYTES
-                {
+                let content = contents.contains(id) || subtype == Some(b"Form".as_slice());
+                let measured = budget.measure_stream(st)?;
+                if content && measured.bytes > MAX_CONTENT_STREAM_BYTES {
                     return Err(TzError::limit(format!(
                         "pdf content stream exceeds {} MiB",
                         MAX_CONTENT_STREAM_BYTES >> 20
                     )));
+                }
+                if content && measured.invalid_raw {
+                    return Err(TzError::parse("pdf: invalid compressed content stream"));
                 }
             }
         }
@@ -1707,6 +1709,24 @@ mod tests {
         assert!(d.needs_ocr);
         assert!(d.nodes.is_empty());
         assert_eq!(d.pages, 1);
+    }
+
+    #[test]
+    fn pdf_rejects_invalid_raw_deflate_page_content() {
+        let mut pdf = Document::load_mem(&fixture("pdf_structure.pdf")).unwrap();
+        let page = pdf.get_pages()[&1];
+        let id = pdf.get_page_contents(page)[0];
+        let stream = pdf.get_object_mut(id).unwrap().as_stream_mut().unwrap();
+        stream.set_content(vec![0, 0, 7]);
+        stream
+            .dict
+            .set("Filter", Object::Name(b"FlateDecode".to_vec()));
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        assert_eq!(
+            parse(&bytes, &Limits::default()).unwrap_err().code,
+            Code::Parse
+        );
     }
 
     #[test]
