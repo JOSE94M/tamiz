@@ -599,6 +599,8 @@ Corte: **2026-12-08**, sobre `r-09-correo-eml` en `99fff29`. «Cerrada» describ
 
 **Para la siguiente revisión:** actualizar la fila afectada con fecha, commit o artefacto, comprobación efectivamente realizada y punto exacto que falta. Distinguir siempre prueba automatizada, validación manual, integración y publicación.
 
+**Registro de campañas R-02 (2026-12-08, rama `r-02-registro-campanas`):** `scripts/fuzz.sh` conserva el estado por objetivo en TSV. Comprobados `bash -n`, dos éxitos simulados consecutivos y un fallo simulado que conserva la salida 23 y no inicia el siguiente objetivo. Esta comprobación solo valida el registro. No se ejecutó el parser ni se reclasificó el incidente de memoria. Para pdf, docx, pptx, sheet, epub, html, data y text sigue pendiente acreditar individualmente la campaña de 30 minutos.
+
 **Avance R-02 (2026-12-08):** infraestructura nocturna aislada, ocho objetivos
 y corpus determinista preparados. El primer smoke detectó una expansión de PDF
 que elevaba memoria antes del presupuesto de operadores; ahora los flujos de

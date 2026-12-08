@@ -50,3 +50,12 @@ cuando sale con código 13, diagnóstico JSON `RESOURCE_LIMIT` y stdout vacío.
 Registrar ambos resultados por separado: un código 13 del CLI deja pendiente
 el fallo de RSS observado en la campaña. Instalar el guard del CLI dentro del
 proceso persistente terminaría la campaña en el primer rechazo de memoria.
+
+Cada invocación indica en stderr la ruta de su `results.tsv` bajo
+`target/fuzz/runs/`. Por objetivo registra revisión, árbol con cambios, inicio
+UTC, presupuesto solicitado, segundos de pared (incluida compilación) y salida
+del comando. `started` sin evento final significa resultado desconocido. Un
+objetivo ausente no se ejecutó en esa invocación. `failed` no distingue por sí
+solo un error de entorno de un fallo del parser: conservar también el diagnóstico.
+Para futuras revisiones, trasladar los resultados relevantes al roadmap antes
+de limpiar `target/`. Un smoke corto no sustituye una campaña de 30 minutos.
