@@ -616,6 +616,18 @@ resultados independientes. El fallo de RSS sigue abierto, igual que el smoke
 completo y las campañas de 30 minutos por objetivo. El criterio de
 clasificación está en [fuzz/README.md](../fuzz/README.md).
 
+**Control de RSS R-02 (2026-12-08, base `510ce0f`):** se midió el PDF válido
+`tests/fixtures/pdf_multipage.pdf` (5.003 bytes) con `/usr/bin/time -f %M`.
+En tres procesos nuevos, `tamiz extract` release dio 15.372, 15.268 y 14.984 KiB
+de RSS máximo. En tres procesos instrumentados independientes, el mismo archivo
+fijo repetido 1, 5 y 20 veces dio 88.476, 94.516 y 118.452 KiB respectivamente
+(`-runs=N`, `ASAN_OPTIONS=detect_leaks=0`, sin mutación). Prefijos SHA-256:
+fixture `4a1888a25c3e`, CLI `58615c4b9db2`, harness `40fe1369b5d7`.
+La prueba CLI `memory_limit_is_reported_as_resource_limit` también pasó offline:
+salida 13, stdout vacío y diagnóstico JSON. Estas medidas son controles:
+el RSS máximo no mide memoria viva, y no separa el coste de ASan del parser.
+No explican el incidente de 2 GiB ni cuentan como smoke o campaña.
+
 **Compatibilidad PDF en R-02:** la validación de fuentes Type0 resuelve
 referencias indirectas y conserva las codificaciones Identity y los CMap en
 flujo. La prueba `pdf_type0_preserves_unicode_mapping` comprueba el texto
