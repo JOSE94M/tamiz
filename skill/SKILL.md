@@ -1,6 +1,6 @@
 ---
 name: tamiz
-description: Read PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, HTML, CSV/TSV or JSON documents with the local `tamiz` CLI instead of pdftotext, unzip, python-docx/openpyxl scripts or reading the whole file. Use whenever a task needs the content, structure or a part of such a document (summaries, flashcards, answering questions about it, classifying downloads, extracting a table or sheet), and whenever the document comes from an untrusted source. Not for source code, plain notes or Markdown that Read/grep already handle.
+description: Read PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, CSV/TSV or JSON documents with the local `tamiz` CLI instead of pdftotext, unzip, python-docx/openpyxl scripts or reading the whole file. Use whenever a task needs the content, structure or a part of such a document (summaries, flashcards, answering questions about it, classifying downloads, extracting a table or sheet), and whenever the document comes from an untrusted source. Not for source code, plain notes or Markdown that Read/grep already handle.
 license: MIT
 ---
 
@@ -19,6 +19,8 @@ license: MIT
 3. Need exact page citations (flashcard sources, quotes)? add `--page-marks` (inserts `[p.N]` lines).
 4. Cap anything that could be large: `--max-tokens 3000` (`--on-overflow head|sample|outline`; `sample` spreads table rows). A `TRUNCATED` warning on stderr says how much was left out.
 5. Several files at once: `tamiz 'dir/*.pdf'` (each in its own envelope, budget split evenly).
+
+For `.eml`, `probe` lists attachments without decoding them. Sizes count encoded MIME bytes. Use `extract --keep-quotes` only when the quoted plain-text history matters.
 
 For piped input, pass `-` as the only path: `producer | tamiz -`. Use
 `--input-format log` for terminal output; ANSI controls are removed and

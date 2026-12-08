@@ -2,6 +2,7 @@
 
 pub mod data;
 pub mod docx;
+pub mod eml;
 pub mod epub;
 pub mod html;
 pub mod pdf;
@@ -92,6 +93,9 @@ pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
         return Err(unsupported("legacy OLE document (.doc/.ppt)"));
     }
 
+    if ext == "eml" {
+        return eml::parse(bytes, lim);
+    }
     let text = decode_text(bytes).ok_or_else(|| {
         let mime = infer::get(bytes)
             .map(|t| t.mime_type())
@@ -152,6 +156,6 @@ pub fn unsupported(what: &str) -> TzError {
     TzError::new(
         Code::Unsupported,
         format!("unsupported format: {what}"),
-        "supported: pdf docx pptx xlsx xls ods epub html md txt csv tsv json; convert the file first",
+        "supported: pdf docx pptx xlsx xls ods epub eml html md txt csv tsv json; convert the file first",
     )
 }

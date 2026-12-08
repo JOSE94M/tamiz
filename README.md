@@ -1,7 +1,7 @@
 # tamiz
 
 > **EN:** Deterministic, token-efficient document extractor for LLM agents.
-> PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
+> PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
 > `probe` → `outline` → `extract --section/--pages/--table/--sheet` under a hard
 > token budget. Hidden-text removal, prompt-injection scoring and an escaped
 > `<untrusted_document>` envelope. Offline, no telemetry. Machine contract:
@@ -11,7 +11,10 @@ Convierte documentos en contexto denso y determinista para agentes de IA
 (máquina a máquina). Sin colores, sin barras de progreso, sin preguntas:
 `stdout` lleva solo los datos y `stderr` solo JSON.
 
-Formatos: PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, HTML, Markdown, texto, CSV/TSV, JSON.
+Formatos: PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, texto, CSV/TSV, JSON.
+
+En correo `.eml`, `tamiz extract mensaje.eml` prefiere texto plano y, si falta, sanea el HTML. Analiza las cabeceras visibles y el historial antes de colapsar las citas de texto plano. Usa `--keep-quotes` para conservarlas. `tamiz probe mensaje.eml` lista adjuntos como `[nombre, MIME, bytes del cuerpo MIME codificado]`, sin extraerlos. Un correo sin cuerpo legible devuelve 10, MIME malformado devuelve 15 y superar los límites de partes (1000), profundidad (16) o decodificación devuelve 13.
+
 Funciona 100 % sin conexión y sin telemetría.
 
 ## Instalar

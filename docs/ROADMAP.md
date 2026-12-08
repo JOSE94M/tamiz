@@ -584,7 +584,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-06 | hecha (2026-12-07) |
 | R-07 | hecha (2026-12-07) |
 | R-08 | hecha (2026-12-07) |
-| R-09 | en curso: evaluación de mail-parser en docs/research/r09-correo.md. Sin soporte CLI todavía. |
+| R-09 | Completada: extracción MIME local, citas opcionales y metadatos de adjuntos en `probe`. Aceptación en `tests/eml.rs`. |
 | R-10 | pendiente |
 | R-11 | implementada (2026-12-08): 3 pruebas stdio y banco de 14 casos sin regresiones. Pendiente prueba manual en Claude Desktop. |
 | R-12 | pendiente |

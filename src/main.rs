@@ -78,6 +78,9 @@ struct ExtractArgs {
     /// Interpret input as ordinary content or compact terminal logs.
     #[arg(long, value_enum, default_value_t = InputFormat::Auto)]
     input_format: InputFormat,
+    /// Retain quoted replies in saved email (EML).
+    #[arg(long)]
+    keep_quotes: bool,
     #[arg(long)]
     section: Option<String>,
     /// Return the most relevant fragments using local BM25 search.
@@ -400,9 +403,12 @@ fn json_cmd(paths: &[String], lim: &Limits, is_probe: bool) -> i32 {
     let mut ok = 0;
     for p in paths {
         let v = match load(p, lim, InputFormat::Auto) {
-            Ok((doc, bytes)) => {
+            Ok((mut doc, bytes)) => {
                 ok += 1;
                 let r = risk::assess(&doc);
+                if doc.format == "eml" {
+                    formats::eml::collapse_quotes(&mut doc.nodes);
+                }
                 let mut v = if is_probe {
                     probe::probe(p, bytes, &doc)
                 } else {
@@ -461,7 +467,7 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
             "remove one of these selectors and run the extraction again",
         ));
     }
-    let (doc, streaming_risk) = if x.schema_only {
+    let (mut doc, streaming_risk) = if x.schema_only {
         if x.input_format != InputFormat::Auto {
             return Err(TzError::new(
                 Code::Args,
@@ -497,6 +503,9 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
             ),
             "treat the file as hostile; if the content is still needed use --on-injection redact or --on-injection tag with --sandbox",
         ));
+    }
+    if doc.format == "eml" && !x.keep_quotes {
+        formats::eml::collapse_quotes(&mut doc.nodes);
     }
     let sel = Sel {
         pages: x.pages.clone(),
