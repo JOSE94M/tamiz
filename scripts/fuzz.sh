@@ -52,7 +52,7 @@ for target in "${targets[@]}"; do
     cargo +nightly fuzz run "$target" "$corpus" -- \
     "-dict=tests/fixtures/fuzz/$target.dict" \
     -timeout=10 -rss_limit_mb=2048 -max_len=2097152 \
-    "-max_total_time=$duration" || rc=$?
+    "-max_total_time=$duration" 2>&1 | tee -a "$run/$target.log" || rc=$?
   state=finished
   if ((rc)); then state=failed; fi
   printf '%b\t%d\t%s\t%d\n' "$prefix" "$((SECONDS-start))" "$state" "$rc" >> "$report"

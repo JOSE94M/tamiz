@@ -56,6 +56,8 @@ Cada invocación indica en stderr la ruta de su `results.tsv` bajo
 UTC, presupuesto solicitado, segundos de pared (incluida compilación) y salida
 del comando. `started` sin evento final significa resultado desconocido. Un
 objetivo ausente no se ejecutó en esa invocación. `failed` no distingue por sí
-solo un error de entorno de un fallo del parser: conservar también el diagnóstico.
+solo un error de entorno de un fallo del parser. El archivo `<objetivo>.log`
+junto al TSV conserva la salida de Cargo y del proceso instrumentado, sin el
+filtro aplicado por un supervisor externo. No publicar estos logs sin revisión.
 Para futuras revisiones, trasladar los resultados relevantes al roadmap antes
 de limpiar `target/`. Un smoke corto no sustituye una campaña de 30 minutos.

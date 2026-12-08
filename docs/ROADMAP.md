@@ -631,6 +631,25 @@ de Markdown. No se ejecutó el artefacto ni se estableció la causa del timeout.
 Durante el arranque Cargo sincronizó el lockfile aislado de fuzz con la
 dependencia MIME ya presente en el proyecto principal.
 
+**Resultado final de la tarea `4884335n9y` (2026-12-08 19:16 UTC): 0/8 campañas aprobadas.**
+Duración de pared según los TSV (incluye preparación); todos recibieron presupuesto de 1.800 s:
+
+| Objetivo | Revisión | Segundos | Resultado observado |
+|---|---|---:|---|
+| text | `f1f6ad9` | 52 | Timeout de una entrada; firma PDF (véase arriba). |
+| data | `f1f6ad9` | 824 | Señal fatal, causa no determinada. |
+| html | `a410161` | 190 | Señal fatal, causa no determinada. |
+| epub | `a410161` | 158 | Señal fatal, causa no determinada. |
+| sheet | `a410161` | 78 | Señal fatal, causa no determinada. |
+| pptx | `a410161` | 11 | Señal fatal, causa no determinada. |
+| docx | `a410161` | 463 | Señal fatal, causa no determinada. |
+| pdf | `a410161` | 97 | Señal fatal, causa no determinada. |
+
+El supervisor conservó el resumen pero filtró la salida detallada; siete señales
+iguales no demuestran siete defectos distintos ni una causa común. R-02 sigue
+abierta. Se añade registro completo por objetivo para no perder diagnóstico en
+futuras ejecuciones. No se modificaron límites ni se contabilizó una campaña parcial.
+
 **Control de RSS R-02 (2026-12-08, base `510ce0f`):** se midió el PDF válido
 `tests/fixtures/pdf_multipage.pdf` (5.003 bytes) con `/usr/bin/time -f %M`.
 En tres procesos nuevos, `tamiz extract` release dio 15.372, 15.268 y 14.984 KiB
