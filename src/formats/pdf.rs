@@ -373,22 +373,18 @@ fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
 
 fn sanitize_font_encoding(font: &mut Object, doc: &Document) {
     let Ok(dict) = font.as_dict_mut() else { return };
-    if dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok()) == Some(b"Type0") {
-        let valid_descendant = dict
-            .get(b"DescendantFonts")
-            .ok()
+    if dget(doc, dict, b"Subtype").and_then(|o| o.as_name().ok()) == Some(b"Type0") {
+        let valid_descendant = dget(doc, dict, b"DescendantFonts")
             .and_then(|o| o.as_array().ok())
             .and_then(|a| a.first())
-            .and_then(|o| match o {
-                Object::Reference(id) => doc.get_object(*id).ok(),
-                other => Some(other),
-            })
+            .and_then(|o| deref(doc, o))
             .and_then(|o| o.as_dict().ok())
             .is_some();
-        let valid_encoding = matches!(
-            dict.get(b"Encoding").ok().and_then(|o| o.as_name().ok()),
-            Some(b"Identity-H" | b"Identity-V")
-        );
+        let valid_encoding = matches!(dget(doc, dict, b"Encoding"), Some(Object::Stream(_)))
+            || matches!(
+                dget(doc, dict, b"Encoding").and_then(|o| o.as_name().ok()),
+                Some(b"Identity-H" | b"Identity-V"),
+            );
         if !valid_descendant || !valid_encoding {
             // pdf-extract exige estructuras CID completas y paniquea si faltan.
             *font = Object::Dictionary(Dictionary::from_iter([
@@ -400,8 +396,8 @@ fn sanitize_font_encoding(font: &mut Object, doc: &Document) {
                     Object::Name(b"WinAnsiEncoding".to_vec()),
                 ),
             ]));
-            return;
         }
+        return;
     }
     let Ok(encoding) = dict.get(b"Encoding") else {
         return;
@@ -1714,6 +1710,48 @@ mod tests {
     fn pdf_malformed_is_parse_error() {
         let e = parse(b"%PDF-1.4\n garbage \n%%EOF", &Limits::default()).unwrap_err();
         assert_eq!(e.code, Code::Parse);
+    }
+
+    #[test]
+    fn pdf_type0_preserves_unicode_mapping() {
+        use pdf_extract::dictionary;
+        let mut d = Document::with_version("1.5");
+        let descriptor = d.add_object(dictionary! { "Type" => "FontDescriptor" });
+        let cid = d.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "Example",
+            "FontDescriptor" => descriptor,
+        });
+        let descendants = d.add_object(Object::Array(vec![cid.into()]));
+        let encoding = d.add_object(Object::Name(b"Identity-H".to_vec()));
+        let unicode = d.add_object(Stream::new(
+            Dictionary::new(),
+            b"begincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n1 beginbfchar\n<0001> <732B>\nendbfchar\nendcmap\n".to_vec(),
+        ));
+        let font = d.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Example",
+            "DescendantFonts" => descendants, "Encoding" => encoding, "ToUnicode" => unicode,
+        });
+        let content = d.add_object(Stream::new(
+            Dictionary::new(),
+            b"BT /F1 12 Tf 72 700 Td <00010001> Tj ET".to_vec(),
+        ));
+        let pages = d.new_object_id();
+        let page = d.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content, "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        });
+        d.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+            }),
+        );
+        let root = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        d.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        d.save_to(&mut bytes).unwrap();
+        let doc = parse(&bytes, &Limits::default()).unwrap();
+        assert_eq!(all_text(&doc).trim(), "猫猫");
     }
 
     /// Formulario que se invoca a sí mismo (ciclo) y se coloca con /Matrix:

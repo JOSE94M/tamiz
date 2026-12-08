@@ -567,7 +567,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | Historia | Estado |
 |---|---|
 | R-01 | hecha (2026-12-06) |
-| R-02 | en curso: harness/corpus listos; dos panics corregidos; alinear guard de memoria del harness con CLI antes de continuar campañas |
+| R-02 | en curso: dos panics corregidos y compatibilidad Type0 comprobada; fallo de RSS instrumentado y campañas completas pendientes |
 | R-03 | hecha (2026-12-06) |
 | R-04 | hecha (2026-12-06) |
 | R-05 | hecha (2026-12-07; coste PDF grande +3,1 %) |
@@ -591,9 +591,15 @@ sin `/DescendantFonts` se evita sustituyendo solo la fuente malformada por una
 fuente estándar; su replay y regresión pasan. El benchmark de 14 casos informa
 cero regresiones. En el siguiente smoke, otro PDF de 121 KiB llevó el harness
 directo por encima de 2 GiB; el CLI real lo rechazó con código 13 usando su
-guard de memoria. El harness aún no aplica ese guard y debe alinearse para
-distinguir rechazos esperados de OOM reales. Después hay que repetir el smoke
-completo y ejecutar las campañas de 30 minutos por objetivo.
+guard de memoria. El rechazo del CLI y el fallo de RSS instrumentado son
+resultados independientes. El fallo de RSS sigue abierto, igual que el smoke
+completo y las campañas de 30 minutos por objetivo. El criterio de
+clasificación está en [fuzz/README.md](../fuzz/README.md).
+
+**Compatibilidad PDF en R-02:** la validación de fuentes Type0 resuelve
+referencias indirectas y conserva las codificaciones Identity y los CMap en
+flujo. La prueba `pdf_type0_preserves_unicode_mapping` comprueba el texto
+Unicode extraído de un PDF válido con codificación y descendientes indirectos.
 
 **Resultado R-06 (2026-12-07):** `-` acepta una única entrada stdin bajo el
 tope de bytes, el guard de memoria y el watchdog existentes; se detectan PDF y

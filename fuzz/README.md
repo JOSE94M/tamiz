@@ -43,3 +43,10 @@ Los flags fijan 10 s por entrada, 2 GiB de RSS y 2 MiB de longitud máxima.
 Los objetivos se ejecutan en serie para que el límite de memoria sea por
 proceso y comparable entre formatos. Cada crash debe convertirse en una fixture
 pequeña y una prueba de regresión antes de cerrar R-02.
+
+El límite de RSS vigila el proceso instrumentado completo. El CLI, por su
+parte, aplica su presupuesto de memoria y confirma un rechazo controlado
+cuando sale con código 13, diagnóstico JSON `RESOURCE_LIMIT` y stdout vacío.
+Registrar ambos resultados por separado: un código 13 del CLI deja pendiente
+el fallo de RSS observado en la campaña. Instalar el guard del CLI dentro del
+proceso persistente terminaría la campaña en el primer rechazo de memoria.
