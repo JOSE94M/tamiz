@@ -4,6 +4,7 @@
   "description": "Deterministic document->LLM context extractor. stdout=data only; stderr=JSON only; same input+args => identical bytes. `tamiz FILE...` = `tamiz extract FILE...`. Workflow: probe -> (outline) -> extract with selectors.",
   "formats_in": ["pdf", "docx", "pptx", "xlsx", "xls", "ods", "epub", "html", "md", "txt", "csv", "tsv", "json"],
   "commands": {
+    "mcp": {"transport":"stdio","flags":{"--root-dir":{"type":"string","default":"."}},"tools":["tamiz_probe","tamiz_outline","tamiz_extract"]},
     "schema": {"out": "this document"},
     "probe": {
       "args": "PATH|GLOB...",

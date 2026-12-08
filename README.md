@@ -70,6 +70,26 @@ ejemplos de texto de más de 16 KiB se recortan. La profundidad máxima es 128
 Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
 anidadas); en otro caso, Markdown con las tablas como bloques csv.
 
+## MCP: leer documentos sin shell
+
+Si el cliente admite servidores MCP por `stdio`, configúralo para lanzar `tamiz mcp`.
+Ejemplo para clientes con configuración `mcpServers` (sustituye ambas rutas por rutas absolutas existentes):
+
+```json
+{
+  "mcpServers": {
+    "tamiz": {
+      "command": "/home/usuario/.cargo/bin/tamiz",
+      "args": ["mcp", "--root-dir", "/home/usuario/documentos-para-el-agente"]
+    }
+  }
+}
+```
+
+Elige una carpeta dedicada: las rutas deben quedar dentro de `--root-dir` incluso después de resolver enlaces simbólicos. Sin esa opción se usa el directorio de trabajo del servidor. No abre un puerto de red. La apertura segura de archivos requiere Unix. Cada petición ocupa como máximo 1 MiB y cada canal de salida del hijo, 16 MiB. El cliente puede reducir los límites de tiempo, archivo y memoria, pero no desactivarlos ni elevarlos.
+
+Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un documento largo, usa `tamiz_outline` y después `tamiz_extract` sobre la parte necesaria. `tools/list` anuncia los argumentos de cada herramienta. Si el extractor falla, la llamada devuelve `isError: true` con el diagnóstico JSON, sin cerrar la sesión. El texto extraído sigue siendo contenido no confiable.
+
 ## Códigos de salida
 
 | Código | Significado |

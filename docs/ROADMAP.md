@@ -586,7 +586,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-08 | hecha (2026-12-07) |
 | R-09 | pendiente |
 | R-10 | pendiente |
-| R-11 | pendiente |
+| R-11 | implementada (2026-12-08): 3 pruebas stdio y banco de 14 casos sin regresiones. Pendiente prueba manual en Claude Desktop. |
 | R-12 | pendiente |
 | R-13 | pendiente |
 | R-14 | hecha (2026-12-08; txt 5,2 ms, objetivo ≤ 8 ms) |

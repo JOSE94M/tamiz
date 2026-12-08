@@ -5,6 +5,8 @@
 mod doc;
 mod error;
 mod formats;
+mod mcp;
+mod mcp_tools;
 mod probe;
 mod render;
 mod risk;
@@ -41,6 +43,11 @@ struct Cli {
 enum Cmd {
     /// JSON Schema of commands, flags, outputs and exit codes.
     Schema,
+    /// Serve document tools over MCP stdio under a local directory.
+    Mcp {
+        #[arg(long, default_value = ".")]
+        root_dir: std::path::PathBuf,
+    },
     /// Fast profile of each file (no content).
     Probe(Common),
     /// Structural map: sections, tables, sheets, page costs.
@@ -141,6 +148,7 @@ fn normalize_args() -> Vec<String> {
     let mut a: Vec<String> = std::env::args().collect();
     const KNOWN: &[&str] = &[
         "schema",
+        "mcp",
         "probe",
         "outline",
         "extract",
@@ -201,6 +209,19 @@ fn run() -> i32 {
     };
 
     let common = match &cli.cmd {
+        Cmd::Mcp { root_dir } => {
+            return match root_dir.canonicalize() {
+                Ok(root) if root.is_dir() => mcp::serve(&root),
+                _ => emit_err(
+                    &TzError::new(
+                        Code::Args,
+                        "invalid --root-dir",
+                        "choose an existing directory",
+                    ),
+                    None,
+                ),
+            };
+        }
         Cmd::Schema => {
             let v: Value = serde_json::from_str(SCHEMA).expect("valid schema.json");
             out(&format!("{v}\n"));
@@ -214,7 +235,19 @@ fn run() -> i32 {
         max_file_bytes: common.max_file_mb.saturating_mul(1 << 20),
         ..Limits::default()
     };
-    let paths = match expand(&common.paths) {
+    let expanded = if mcp_file_stdin() {
+        match common.paths.as_slice() {
+            [path] => Ok(vec![path.clone()]),
+            _ => Err(TzError::new(
+                Code::Args,
+                "expected one MCP input",
+                "pass one file",
+            )),
+        }
+    } else {
+        expand(&common.paths)
+    };
+    let paths = match expanded {
         Ok(p) => p,
         Err(e) => return emit_err(&e, None),
     };
@@ -226,7 +259,7 @@ fn run() -> i32 {
         Cmd::Probe(_) => json_cmd(&paths, &lim, true),
         Cmd::Outline(_) => json_cmd(&paths, &lim, false),
         Cmd::Extract(x) => extract(&paths, &lim, x),
-        Cmd::Schema => unreachable!(),
+        Cmd::Schema | Cmd::Mcp { .. } => unreachable!(),
     }
 }
 
@@ -275,6 +308,11 @@ fn expand(raw: &[String]) -> Res<Vec<String>> {
     Ok(v)
 }
 
+/// El supervisor entrega el fichero abierto como stdin y el nombre literal en argv.
+fn mcp_file_stdin() -> bool {
+    std::env::var_os("TAMIZ_MCP_FILE_STDIN").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 /// Lee y parsea un archivo con stdout silenciado y pánicos contenidos.
 fn load(path: &str, lim: &Limits, input_format: InputFormat) -> Res<(Doc, u64)> {
     let io = |e: std::io::Error| {
@@ -284,7 +322,7 @@ fn load(path: &str, lim: &Limits, input_format: InputFormat) -> Res<(Doc, u64)> 
             "check that the path exists and is readable",
         )
     };
-    let (mut bytes, len) = if path == "-" {
+    let (mut bytes, len) = if path == "-" || mcp_file_stdin() {
         if std::io::stdin().is_terminal() {
             return Err(TzError::new(
                 Code::Args,
@@ -498,7 +536,19 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
 }
 
 fn load_json_schema(path: &str, lim: &Limits, sample: usize) -> Res<(Doc, risk::Risk)> {
-    let boxed: Box<dyn Read> = if path == "-" {
+    if path != "-"
+        && Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| !e.eq_ignore_ascii_case("json"))
+    {
+        return Err(TzError::new(
+            Code::Unsupported,
+            "--schema-only currently supports JSON files",
+            "use a .json input or omit --schema-only",
+        ));
+    }
+    let boxed: Box<dyn Read> = if path == "-" || mcp_file_stdin() {
         if std::io::stdin().is_terminal() {
             return Err(TzError::new(
                 Code::Args,
@@ -527,17 +577,6 @@ fn load_json_schema(path: &str, lim: &Limits, sample: usize) -> Res<(Doc, risk::
                 "{path}: {} bytes exceeds --max-file-mb",
                 meta.len()
             )));
-        }
-        if std::path::Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| !e.eq_ignore_ascii_case("json"))
-        {
-            return Err(TzError::new(
-                Code::Unsupported,
-                "--schema-only currently supports JSON files",
-                "use a .json input or omit --schema-only",
-            ));
         }
         Box::new(std::fs::File::open(path).map_err(|e| {
             TzError::new(
