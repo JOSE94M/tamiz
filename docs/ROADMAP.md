@@ -623,6 +623,11 @@ entrada superó los 10 s. No es una campaña aprobada y no se ha atribuido aún
 la causa. `data` empezó a las 18:45:40 UTC y seguía en ejecución en este corte.
 `html`, `epub`, `sheet`, `pptx`, `docx` y `pdf` estaban en cola, no aprobados.
 El registro `target/fuzz/runs/run.jCGRkiRI/results.tsv` corresponde a `text`.
+Inspección estática a las 18:53 UTC: el artefacto de timeout de `text` tiene
+153.703 bytes, firma PDF y SHA-256 `dd287b0f13fbde7e208ae9bc005204b05b314a0a8472cc6c0b53a7495a20ebdc`.
+El objetivo pasa los bytes al despachador común con extensiones `txt` y `md`;
+la firma PDF prevalece sobre ambas. Por tanto no hay evidencia de un fallo
+de Markdown. No se ejecutó el artefacto ni se estableció la causa del timeout.
 Durante el arranque Cargo sincronizó el lockfile aislado de fuzz con la
 dependencia MIME ya presente en el proyecto principal.
 
