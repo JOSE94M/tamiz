@@ -616,6 +616,16 @@ resultados independientes. El fallo de RSS sigue abierto, igual que el smoke
 completo y las campañas de 30 minutos por objetivo. El criterio de
 clasificación está en [fuzz/README.md](../fuzz/README.md).
 
+**Campañas R-02, corte 2026-12-08 18:51 UTC** (tarea local `4884335n9y`,
+base `f1f6ad9`, 1.800 s por objetivo, sin red). `text` empezó a las
+18:44:48 UTC y terminó tras 52 s con salida 1: libFuzzer notificó que una
+entrada superó los 10 s. No es una campaña aprobada y no se ha atribuido aún
+la causa. `data` empezó a las 18:45:40 UTC y seguía en ejecución en este corte.
+`html`, `epub`, `sheet`, `pptx`, `docx` y `pdf` estaban en cola, no aprobados.
+El registro `target/fuzz/runs/run.jCGRkiRI/results.tsv` corresponde a `text`.
+Durante el arranque Cargo sincronizó el lockfile aislado de fuzz con la
+dependencia MIME ya presente en el proyecto principal.
+
 **Control de RSS R-02 (2026-12-08, base `510ce0f`):** se midió el PDF válido
 `tests/fixtures/pdf_multipage.pdf` (5.003 bytes) con `/usr/bin/time -f %M`.
 En tres procesos nuevos, `tamiz extract` release dio 15.372, 15.268 y 14.984 KiB
