@@ -299,9 +299,19 @@ acepta como letra ASCII conserva esa letra tras `fold` y minúsculas; fixtures
 adversarios cubren ſ, Kelvin y mayúsculas, además de texto benigno. Clippy y las
 94 pruebas unitarias + 41 de CLI pasan. En el banco de 14 casos: 0 regresiones,
 salidas idénticas; `.txt` 17 → 5,3 ms y suelo RSS 20,3 → 17,6 MB. Bajan también
-PDF de 300 páginas 0,350 → 0,299 s y HTML de 5 MB 1,040 → 0,683 s. Queda la
-opción 3 (mover cotas de regex a comprobaciones en código); no se afirma R-14
-terminada.
+PDF de 300 páginas 0,350 → 0,299 s y HTML de 5 MB 1,040 → 0,683 s.
+
+**Cierre (2026-12-08):** en cinco ejecuciones del binario release, el caso
+`txt` dio 5,2 ms de mínimo y 5,7 ms de mediana (objetivo ≤ 8 ms). El banco
+completo dio cero regresiones en 14 casos. Se comparó `probe` con un binario
+del mismo parser que usaba las firmas de `c669b09`, anteriores al prefiltro.
+En los 33 documentos comparados coincidieron el nivel y los motivos de riesgo
+cuando había clasificación, incluidos los cuatro casos Unicode de R-14. Los
+dos documentos cifrados conservaron el resultado sin clasificación y la hoja
+que excede el límite conservó el código 13. La equivalencia de la primera
+optimización la comprueba `tail_in_code_matches_old_regex`. Se conservan las
+cotas internas de las regex (opción 3) porque las dos optimizaciones medidas
+ya cumplen el objetivo de arranque del CLI.
 
 ---
 
@@ -579,7 +589,7 @@ Objetivos que hay que medir con R-01, no promesas:
 | R-11 | pendiente |
 | R-12 | pendiente |
 | R-13 | pendiente |
-| R-14 | parcial: opciones 1 y 2 hechas (2026-12-06/07); queda 3 |
+| R-14 | hecha (2026-12-08; txt 5,2 ms, objetivo ≤ 8 ms) |
 
 **Avance R-02 (2026-12-08):** infraestructura nocturna aislada, ocho objetivos
 y corpus determinista preparados. El primer smoke detectó una expansión de PDF
