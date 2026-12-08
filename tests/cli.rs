@@ -796,11 +796,12 @@ fn r07_injection_outside_selected_fragment_still_affects_risk_policy() {
 #[test]
 fn memory_limit_is_reported_as_resource_limit() {
     let path = "tests/fixtures/pdf_memory_pressure.pdf";
+    // La extracción por página reduce el pico; 32 MiB aún ejercitan el guard.
     let o = run(&[
         "extract",
         path,
         "--max-mem-mb",
-        "64",
+        "32",
         "--timeout-ms",
         "20000",
     ]);

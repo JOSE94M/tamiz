@@ -601,6 +601,15 @@ referencias indirectas y conserva las codificaciones Identity y los CMap en
 flujo. La prueba `pdf_type0_preserves_unicode_mapping` comprueba el texto
 Unicode extraído de un PDF válido con codificación y descendientes indirectos.
 
+**Memoria PDF en R-02:** se libera el flujo temporal tras extraer cada página.
+En cinco pasadas del PDF sintético de 300 páginas, el pico de RSS de
+`extract` pasó de 25.792 a 22.652 KiB (−12,2 %). Los cuatro comandos de ese
+PDF mantuvieron la misma huella de salida. El benchmark completo registró
+cero regresiones en 14 casos. La prueba del código 13 usa 32 MiB para seguir
+alcanzando el límite de memoria antes del límite de tiempo. El resultado
+mide un PDF válido y deja pendiente el fallo de RSS observado con
+instrumentación.
+
 **Resultado R-06 (2026-12-07):** `-` acepta una única entrada stdin bajo el
 tope de bytes, el guard de memoria y el watchdog existentes; se detectan PDF y
 otros formatos por contenido. Vacío → 10, TTY → 2, exceso → 13 y productor que

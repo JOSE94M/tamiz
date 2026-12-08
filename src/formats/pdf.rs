@@ -90,24 +90,23 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     }
 
     let off_ocgs = off_ocgs(&pdf);
-    let mut infos = Vec::with_capacity(pages.len());
-    for &(_, pid) in &pages {
-        let info = rewrite_page(&pdf, pid, &off_ocgs);
-        let crop = info.crop;
-        let has_image = info.has_image;
-        install_page(&mut pdf, pid, info);
-        infos.push((crop, has_image));
-    }
-
     let mut col = Collector::default();
     let mut data = Vec::with_capacity(pages.len());
-    for (&(num, _), &(crop, has_image)) in pages.iter().zip(&infos) {
+    for &(num, pid) in &pages {
+        let info = rewrite_page(&pdf, pid, &off_ocgs);
+        let (crop, has_image) = (info.crop, info.has_image);
         col.start(crop);
-        // pdf-extract entra en pánico con fuentes raras: se pierde el resto de
-        // esa página, no el documento.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            pdf_extract::output_doc_page(&pdf, &mut col, num)
-        }));
+        if let Some((sid, original)) = install_page(&mut pdf, pid, info) {
+            // Una fuente que falla puede interrumpir esta página.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                pdf_extract::output_doc_page(&pdf, &mut col, num)
+            }));
+            // Las siguientes páginas deben resolver recursos sobre el PDF original.
+            if let Ok(page) = pdf.get_object_mut(pid) {
+                *page = original;
+            }
+            pdf.objects.remove(&sid);
+        }
         let (lines, visible) = col.finish();
         data.push(PageData {
             lines,
@@ -346,7 +345,8 @@ fn rewrite_page(doc: &Document, pid: ObjectId, off: &BTreeSet<ObjectId>) -> Page
     }
 }
 
-fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
+fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) -> Option<(ObjectId, Object)> {
+    let mut page = pdf.get_dictionary(pid).ok()?.clone();
     let bytes = Content {
         operations: info.ops,
     }
@@ -359,16 +359,19 @@ fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
     }
     let mut res = Dictionary::new();
     res.set("Font", Object::Dictionary(fonts));
-    if let Ok(page) = pdf.get_object_mut(pid).and_then(|o| o.as_dict_mut()) {
-        page.set("Contents", Object::Reference(sid));
-        page.set("Resources", Object::Dictionary(res));
-        if !info.has_media {
-            page.set(
-                "MediaBox",
-                Object::Array(info.crop.iter().map(|&v| Object::Real(v as f32)).collect()),
-            );
-        }
+    page.set("Contents", Object::Reference(sid));
+    page.set("Resources", Object::Dictionary(res));
+    if !info.has_media {
+        page.set(
+            "MediaBox",
+            Object::Array(info.crop.iter().map(|&v| Object::Real(v as f32)).collect()),
+        );
     }
+    let Ok(slot) = pdf.get_object_mut(pid) else {
+        pdf.objects.remove(&sid);
+        return None;
+    };
+    Some((sid, std::mem::replace(slot, Object::Dictionary(page))))
 }
 
 fn sanitize_font_encoding(font: &mut Object, doc: &Document) {
@@ -645,18 +648,16 @@ impl<'a> Rewriter<'a> {
     fn font(&mut self, res: Option<&'a Dictionary>, name: &[u8]) -> Option<Vec<u8>> {
         let fonts = ddict(self.doc, res?, b"Font")?;
         let idx = match fonts.get(name).ok()? {
-            Object::Reference(id) => {
-                let mut font = deref(self.doc, &Object::Reference(*id))?.clone();
-                sanitize_font_encoding(&mut font, self.doc);
-                match self.font_ids.get(id) {
-                    Some(&i) => i,
-                    None => {
-                        self.fonts.push(font);
-                        self.font_ids.insert(*id, self.fonts.len() - 1);
-                        self.fonts.len() - 1
-                    }
+            Object::Reference(id) => match self.font_ids.get(id) {
+                Some(&i) => i,
+                None => {
+                    let mut font = deref(self.doc, &Object::Reference(*id))?.clone();
+                    sanitize_font_encoding(&mut font, self.doc);
+                    self.fonts.push(font);
+                    self.font_ids.insert(*id, self.fonts.len() - 1);
+                    self.fonts.len() - 1
                 }
-            }
+            },
             Object::Dictionary(d) if self.fonts.len() < 10_000 => {
                 let mut font = Object::Dictionary(d.clone());
                 sanitize_font_encoding(&mut font, self.doc);
