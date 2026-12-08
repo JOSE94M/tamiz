@@ -574,22 +574,30 @@ Objetivos que hay que medir con R-01, no promesas:
 
 ## Estado
 
-| Historia | Estado |
-|---|---|
-| R-01 | hecha (2026-12-06) |
-| R-02 | en curso: dos panics corregidos y compatibilidad Type0 comprobada; fallo de RSS instrumentado y campañas completas pendientes |
-| R-03 | hecha (2026-12-06) |
-| R-04 | hecha (2026-12-06) |
-| R-05 | hecha (2026-12-07; coste PDF grande +3,1 %) |
-| R-06 | hecha (2026-12-07) |
-| R-07 | hecha (2026-12-07) |
-| R-08 | hecha (2026-12-07) |
-| R-09 | Completada: extracción MIME local, citas opcionales y metadatos de adjuntos en `probe`. Aceptación en `tests/eml.rs`. |
-| R-10 | pendiente |
-| R-11 | implementada (2026-12-08): 3 pruebas stdio y banco de 14 casos sin regresiones. Pendiente prueba manual en Claude Desktop. |
-| R-12 | pendiente |
-| R-13 | pendiente |
-| R-14 | hecha (2026-12-08; txt 5,2 ms, objetivo ≤ 8 ms) |
+Corte: **2026-12-08**, sobre `r-09-correo-eml` en `99fff29`. «Cerrada» describe la historia en esta línea de trabajo, no una publicación ni una fusión en `master`. Los commits y resultados son evidencia histórica, no pruebas reejecutadas en esta revisión.
+
+**Orden recomendado:** retomar R-02 antes de ampliar el parser PDF. La validación manual de R-11 puede hacerse en paralelo si hay un cliente disponible. **R-10 es la siguiente funcionalidad nueva.** No iniciar OCR ni AST por orden numérico.
+
+| Historia | Estado y evidencia | Próxima acción o condición de cierre |
+|---|---|---|
+| R-01 · Banco | Cerrada, 2026-12-06. Banco reproducible y línea base en `e5d8c7a`. | Mantener la comparación por historia. No actualizar la base para ocultar regresiones. |
+| R-02 · Fuzzing | **En curso, prioridad inmediata.** Ocho objetivos preparados (`2e42f8e`), correcciones PDF hasta `9a15939`. El CLI devuelve 13 en el caso de RSS, pero eso no valida el harness instrumentado. | Clasificar el pico de RSS según `fuzz/README.md`, registrar el resultado, completar el smoke y 30 min por cada uno de los ocho objetivos. Guardar revisión, duración y resultado por objetivo. |
+| R-03 · Tokenizador | Cerrada, 2026-12-06. o200k precompilado en `4e00db0`. | Vigilar coste de arranque y estabilidad del conteo en el banco. |
+| R-04 · Descompresión PDF | Cerrada, 2026-12-06. Tope para cadenas de filtros en `5106890`. | Mantener regresiones de límites. El seguimiento del RSS instrumentado pertenece a R-02. |
+| R-05 · Memoria | Cerrada, 2026-12-07. Código 13 en vez de aborto (`00ee143`), coste medido en PDF grande: +3,1 %. | Conservar la prueba de agotamiento bajo el guard del CLI. |
+| R-06 · Stdin y log | Cerrada, 2026-12-07 (`c5c3156`). Verificación y límites detallados abajo. | Deuda de cobertura: falta prueba directa con pseudoterminal para la ruta TTY. |
+| R-07 · Búsqueda BM25 | Cerrada, 2026-12-07 (`9512d64`). Diez pruebas específicas y 100 invocaciones para determinismo. | Mantener ranking y orden documental al modificar selectores. |
+| R-08 · Esquema JSON | Cerrada, 2026-12-07 (`c669b09`). Caso de 50 000 objetos: 17,7 MB RSS y 389 bytes de salida. | Mantener el caso en el banco. Esta medida no garantiza el mismo pico para un único objeto gigante. |
+| R-09 · Correo EML | Cerrada, 2026-12-08 (`99fff29`). Siete pruebas EML, suite completa, fmt, Clippy y banco de 14 casos pasaron. | Conservar extracción sin decodificar adjuntos y evaluación de riesgo antes de colapsar las citas. |
+| R-10 · Tablas PDF | **Pendiente, próxima funcionalidad.** Hay diseño y criterios de aceptación, no una implementación cerrada. | Empezar por factura 5×4 con CSV exacto, artículo a dos columnas que no sea tabla y tabla numérica sin bordes. Comparar byte a byte los PDFs sin tablas antes de cerrar. |
+| R-11 · MCP | Implementada el 2026-12-08 (`e01faa2`). Tres pruebas stdio y banco de 14 casos sin regresiones. **Validación manual pendiente.** | En Claude Desktop, comprobar descubrimiento e invocación de las herramientas sobre un documento de la raíz permitida. Anotar cliente, versión, commit y resultado antes de cerrar. |
+| R-12 · AST de código | Aplazada. Hay propuesta para `outline`, `--symbol` y `--skeleton`, no un compromiso de implementación. | Retomar solo con demanda demostrada y una evaluación del coste de incorporar gramáticas. |
+| R-13 · OCR embebido | Investigación aplazada. No hay decisión de incorporar OCR. | Si se prioriza, registrar en `docs/research/ocr.md` determinismo en dos CPU, calidad en cinco escaneados, tiempo, RSS, peso y licencia. Cierra con decisión sí/no, no con una promesa de soporte. |
+| R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
+
+**Fuera del recuento:** `tamiz web`, SQLite de solo lectura y `tamiz diff` son rumbo futuro sin ID ni fecha comprometida. Véase [DIRECCION.md](DIRECCION.md). Antes de iniciar otra rama, comprobar qué cambios están integrados: en este corte `master` local está en `10444ca`, anterior a los commits de R-11 y R-09.
+
+**Para la siguiente revisión:** actualizar la fila afectada con fecha, commit o artefacto, comprobación efectivamente realizada y punto exacto que falta. Distinguir siempre prueba automatizada, validación manual, integración y publicación.
 
 **Avance R-02 (2026-12-08):** infraestructura nocturna aislada, ocho objetivos
 y corpus determinista preparados. El primer smoke detectó una expansión de PDF
