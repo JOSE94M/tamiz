@@ -597,6 +597,16 @@ Corte: **2026-12-08**, sobre `r-09-correo-eml` en `99fff29`. «Cerrada» describ
 
 **Fuera del recuento:** `tamiz web`, SQLite de solo lectura y `tamiz diff` son rumbo futuro sin ID ni fecha comprometida. Véase [DIRECCION.md](DIRECCION.md). Antes de iniciar otra rama, comprobar qué cambios están integrados: en este corte `master` local está en `10444ca`, anterior a los commits de R-11 y R-09.
 
+**R-11, 2026-12-09:** cuatro pruebas de integración MCP pasan. La nueva prueba
+`pdf_table_selection_over_stdio_matches_expected_csv` descubre el índice de la
+factura con `tamiz_outline` y comprueba el CSV de `tamiz_extract` sobre stdio.
+Clippy sin avisos. Se intentó la validación con Claude Desktop Linux 18.35363.2,
+perfil temporal sin credenciales y red restringida a sockets Unix. Al vencer la
+ventana de 25 s no se obtuvo evidencia de `initialize`, `tools/list` ni
+`tools/call` en ese perfil. El intento no acredita aceptación manual ni implica
+un fallo del servidor. Pendiente: observar las tres operaciones desde Desktop;
+no se usó la cuenta personal ni se solicitó inferencia de pago.
+
 **Para la siguiente revisión:** actualizar la fila afectada con fecha, commit o artefacto, comprobación efectivamente realizada y punto exacto que falta. Distinguir siempre prueba automatizada, validación manual, integración y publicación.
 
 **Registro de campañas R-02 (2026-12-08, rama `r-02-registro-campanas`):** `scripts/fuzz.sh` conserva el estado por objetivo en TSV. Comprobados `bash -n`, dos éxitos simulados consecutivos y un fallo simulado que conserva la salida 23 y no inicia el siguiente objetivo. Esta comprobación solo valida el registro. No se ejecutó el parser ni se reclasificó el incidente de memoria. Para pdf, docx, pptx, sheet, epub, html, data y text sigue pendiente acreditar individualmente la campaña de 30 minutos.

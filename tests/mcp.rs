@@ -150,3 +150,32 @@ fn paths_cannot_escape_the_configured_root() {
         assert!(!r.to_string().contains("SENTINEL-MCP-OUTSIDE"));
     }
 }
+
+#[test]
+fn pdf_table_selection_over_stdio_matches_expected_csv() {
+    let root = Path::new("tests/fixtures").canonicalize().unwrap();
+    let replies = session(
+        &root,
+        &[
+            call(1, "tamiz_outline", json!({"path":"r10_invoice.pdf"})),
+            call(
+                2,
+                "tamiz_extract",
+                json!({"path":"r10_invoice.pdf", "table":0, "format":"csv"}),
+            ),
+        ],
+    );
+    for reply in &replies[1..] {
+        assert_eq!(reply["result"]["isError"], false);
+    }
+    let outline: Value =
+        serde_json::from_str(replies[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(outline["tables"][0][0], 0);
+    assert_eq!(
+        replies[2]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .trim_end(),
+        "Item,Units,Price,Total\nPen,2,3,6\nBook,1,12,12\nPaper,4,2,8\nClip,6,1,6"
+    );
+}
