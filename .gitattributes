@@ -1,1 +1,4 @@
 tests/fixtures/fuzz/*.pdf -text whitespace=-blank-at-eol
+
+# PDF cross-reference records are byte-sensitive.
+tests/fixtures/*.pdf binary

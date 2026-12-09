@@ -950,3 +950,24 @@ fn pdf_type0_font_without_descendants_does_not_abort() {
     );
     stderr_is_json(&o);
 }
+
+#[test]
+fn r10_pdf_geometry() {
+    for (name, count) in [("invoice", 1), ("numbers", 1), ("prose", 0)] {
+        let path = format!("tests/fixtures/r10_{name}.pdf");
+        let o = run(&["probe", &path]);
+        let value: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(value["tables"], count, "{name}");
+    }
+    let o = run(&[
+        "extract",
+        "tests/fixtures/r10_invoice.pdf",
+        "--format",
+        "csv",
+    ]);
+    assert!(o.status.success());
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap().trim_end(),
+        "Item,Units,Price,Total\nPen,2,3,6\nBook,1,12,12\nPaper,4,2,8\nClip,6,1,6"
+    );
+}

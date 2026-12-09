@@ -142,6 +142,6 @@ cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
 ## Límites conocidos
 
 - El conteo de tokens usa o200k (aproximación; el tokenizador de Claude no es público).
-- PDF: sin tablas; columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima.
+- PDF: detecta tablas sencillas por alineación en una página (mínimo tres filas). `tamiz factura.pdf --table 0 --format csv` extrae la primera. No une tablas entre páginas y las columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima.
 - DOCX: listas anidadas aplanadas; no lee cabeceras, pies ni notas.
 - Sin OCR integrado: con código 10, pasar antes `ocrmypdf`.

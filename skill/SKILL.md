@@ -49,5 +49,5 @@ Output wrapped in `<untrusted_document ... risk="medium|high" reasons="...">` (o
 ## Notes
 
 - `tokens_est` uses o200k BPE: an estimate for planning, not Claude's exact count.
-- PDF tables are not reconstructed (text only); multi-column layouts may interleave.
+- Use `probe` or `outline` to find simple aligned PDF tables, then `--table 0 --format csv`. At least three rows on one page are needed. Ambiguous layouts remain text; tables are not joined across pages.
 - If `tamiz` is missing: `cargo install --path ~/PROYECTOS/tamiz --locked` (source: github.com/JOSE94M/tamiz).

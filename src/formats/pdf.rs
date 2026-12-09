@@ -805,6 +805,9 @@ impl<'a> Rewriter<'a> {
 
 #[derive(Debug, Clone)]
 struct Line {
+    // Byte offsets and visible glyph edges, discarded when the page finishes.
+    spans: Vec<(usize, f64, f64)>,
+    table: Option<Vec<Vec<String>>>,
     text: String,
     x0: f64,
     x1: f64,
@@ -844,7 +847,7 @@ impl Collector {
 
     fn finish(&mut self) -> (Vec<Line>, usize) {
         self.flush();
-        (std::mem::take(&mut self.lines), self.visible)
+        (page_tables(std::mem::take(&mut self.lines)), self.visible)
     }
 
     fn flush(&mut self) {
@@ -1015,6 +1018,14 @@ impl OutputDev for Collector {
                 if x - l.x1 > 0.15 * ys && !l.text.ends_with(' ') {
                     l.text.push(' ');
                 }
+                if x - l.x1 > 1.5 * adv.max(ys * 0.3) && l.spans.len() <= 30 {
+                    if l.spans.is_empty() {
+                        l.spans.push((0, l.x0, l.x1));
+                    }
+                    l.spans.push((l.text.len(), x, end));
+                } else if let Some(span) = l.spans.last_mut() {
+                    span.2 = span.2.max(end);
+                }
                 l.text.push_str(ch);
                 l.x1 = l.x1.max(end);
                 l.any = l.any.max(ys);
@@ -1024,6 +1035,8 @@ impl OutputDev for Collector {
             }
             None => {
                 self.cur = Some(Line {
+                    spans: Vec::new(),
+                    table: None,
                     text: ch.to_string(),
                     x0: x,
                     x1: end,
@@ -1038,6 +1051,62 @@ impl OutputDev for Collector {
 }
 
 // ───────────────────────── maquetación ─────────────────────────
+
+// A candidate requires three consecutive aligned rows. Keep original lines on doubt.
+fn page_tables(lines: Vec<Line>) -> Vec<Line> {
+    fn cells(l: &Line) -> impl Iterator<Item = &str> {
+        l.spans
+            .iter()
+            .enumerate()
+            .map(|(i, s)| l.text[s.0..l.spans.get(i + 1).map_or(l.text.len(), |n| n.0)].trim())
+    }
+    let candidate = |l: &Line| {
+        (2..=30).contains(&l.spans.len())
+            && cells(l).map(|s| s.chars().count()).sum::<usize>() < 40 * l.spans.len()
+    };
+    let mut result = Vec::new();
+    let mut lines = lines.into_iter().peekable();
+    while let Some(mut first) = lines.next() {
+        if candidate(&first) {
+            let mut rows = Vec::new();
+            let mut y = first.y;
+            while let Some(l) = lines.peek() {
+                if l.spans.len() != first.spans.len()
+                    || !candidate(l)
+                    || !(0.0..=3.0 * first.any.max(l.any)).contains(&(y - l.y))
+                    || !l
+                        .spans
+                        .iter()
+                        .zip(&first.spans)
+                        .all(|(a, b)| (a.1 - b.1).abs() <= 2.0 || (a.2 - b.2).abs() <= 2.0)
+                {
+                    break;
+                }
+                y = l.y;
+                rows.push(lines.next().unwrap());
+            }
+            if rows.len() >= 2 {
+                first.table = Some(
+                    std::iter::once(&first)
+                        .chain(&rows)
+                        .map(|r| cells(r).map(str::to_owned).collect())
+                        .collect(),
+                );
+            } else {
+                first.spans = Vec::new();
+                result.push(first);
+                for mut r in rows {
+                    r.spans = Vec::new();
+                    result.push(r);
+                }
+                continue;
+            }
+        }
+        first.spans = Vec::new();
+        result.push(first);
+    }
+    result
+}
 
 struct PageData {
     lines: Vec<Line>,
@@ -1232,6 +1301,9 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
                 .lines
                 .into_iter()
                 .filter(|l| {
+                    if l.table.is_some() {
+                        return true;
+                    }
                     if PAGE_WORD.is_match(&l.text) || repeated_place(l) {
                         return false;
                     }
@@ -1474,6 +1546,18 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
         // Título repetido descartado (y sus líneas de continuación).
         let mut dropped: Option<&Line> = None;
         for (l, &k) in lines.iter().zip(ks) {
+            if let Some(rows) = &l.table {
+                flush(cur.take(), doc);
+                dropped = None;
+                doc.nodes.push(Node::on_page(
+                    Block::Table {
+                        name: None,
+                        rows: rows.clone(),
+                    },
+                    page,
+                ));
+                continue;
+            }
             if let (Some(d), Kind::Head(None)) = (dropped, k)
                 && (l.size - d.size).abs() <= 0.5
                 && d.y - l.y <= 1.6 * lead * d.size.max(l.size)
