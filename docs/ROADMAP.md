@@ -67,7 +67,7 @@ HTML son los siguientes candidatos: perfilar antes de abrir una historia.
 | 2. Capacidades documentales | R-06 stdin · R-07 `--query` BM25 · R-08 `--schema-only` | Cerrar primero la base reutilizable para la dirección de producto. |
 | 3. Integración y formatos | R-11 MCP · R-09 correo · R-10 tablas PDF | Reordenables según uso real; conservar el pipeline y medir. |
 | 4. Investigación / aplazadas | R-13 OCR embebido · R-12 AST de código | No bloquean doc/web/db; revisar demanda y coste antes de iniciar. |
-| Siguiente rumbo | `tamiz web` → SQLite de solo lectura → `tamiz diff` | Diseñar seguridad y contrato antes de asignar ids R-NN; detalle en DIRECCION.md. |
+| Siguiente rumbo | R-15 lectura web → SQLite de solo lectura → `tamiz diff` | Contrato web propuesto en [WEB.md](WEB.md); SQLite y diff sin ID. |
 
 Descartado (y por qué): OCR mediante `ocrmypdf`/`tesseract` externos (rompe
 "sin procesos externos" y el determinismo); poda de *stack traces* por lenguaje
@@ -594,8 +594,9 @@ Corte: **2026-12-08**, sobre `r-09-correo-eml` en `99fff29`. «Cerrada» describ
 | R-12 · AST de código | Aplazada. Hay propuesta para `outline`, `--symbol` y `--skeleton`, no un compromiso de implementación. | Retomar solo con demanda demostrada y una evaluación del coste de incorporar gramáticas. |
 | R-13 · OCR embebido | Investigación aplazada. No hay decisión de incorporar OCR. | Si se prioriza, registrar en `docs/research/ocr.md` determinismo en dos CPU, calidad en cinco escaneados, tiempo, RSS, peso y licencia. Cierra con decisión sí/no, no con una promesa de soporte. |
 | R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
+| R-15 · Lectura web | Diseño, no implementada. [Contrato y criterios](WEB.md), 2026-12-09. Ningún comando usa la red por este cambio. | Probar primero la política con resolver y conector simulados. No anunciar en `tamiz schema` hasta verificar transporte, límites y pipeline. |
 
-**Fuera del recuento:** `tamiz web`, SQLite de solo lectura y `tamiz diff` son rumbo futuro sin ID ni fecha comprometida. Véase [DIRECCION.md](DIRECCION.md). Antes de iniciar otra rama, comprobar qué cambios están integrados: en este corte `master` local está en `10444ca`, anterior a los commits de R-11 y R-09.
+**Fuera del recuento:** SQLite de solo lectura y `tamiz diff` siguen sin ID ni fecha comprometida. Véase [DIRECCION.md](DIRECCION.md). Antes de iniciar otra rama, comprobar qué cambios están integrados: en el corte inicial `master` local estaba en `10444ca`, anterior a los commits de R-11 y R-09.
 
 **R-11, 2026-12-09:** cuatro pruebas de integración MCP pasan. La nueva prueba
 `pdf_table_selection_over_stdio_matches_expected_csv` descubre el índice de la
