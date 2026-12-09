@@ -971,3 +971,35 @@ fn r10_pdf_geometry() {
         "Item,Units,Price,Total\nPen,2,3,6\nBook,1,12,12\nPaper,4,2,8\nClip,6,1,6"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn terminal_stdin_rejected_before_read() {
+    use std::{fs::File, os::fd::FromRawFd};
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: both outputs are writable and the optional PTY settings are null.
+    let rc = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: openpty returned two distinct owned file descriptors on success.
+    let (_master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+    for args in [vec!["extract", "-"], vec!["extract", "-", "--schema-only"]] {
+        let o = bin()
+            .args(args)
+            .args(["--timeout-ms", "2000"])
+            .stdin(slave.try_clone().unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2));
+        assert!(o.stdout.is_empty());
+        let error: serde_json::Value = serde_json::from_slice(&o.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "INVALID_ARGS");
+    }
+}

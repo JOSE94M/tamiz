@@ -585,7 +585,7 @@ Corte: **2026-12-08**, sobre `r-09-correo-eml` en `99fff29`. «Cerrada» describ
 | R-03 · Tokenizador | Cerrada, 2026-12-06. o200k precompilado en `4e00db0`. | Vigilar coste de arranque y estabilidad del conteo en el banco. |
 | R-04 · Descompresión PDF | Cerrada, 2026-12-06. Tope para cadenas de filtros en `5106890`. | Mantener regresiones de límites. El seguimiento del RSS instrumentado pertenece a R-02. |
 | R-05 · Memoria | Cerrada, 2026-12-07. Código 13 en vez de aborto (`00ee143`), coste medido en PDF grande: +3,1 %. | Conservar la prueba de agotamiento bajo el guard del CLI. |
-| R-06 · Stdin y log | Cerrada, 2026-12-07 (`c5c3156`). Verificación y límites detallados abajo. | Deuda de cobertura: falta prueba directa con pseudoterminal para la ruta TTY. |
+| R-06 · Stdin y log | Cerrada, 2026-12-07 (`c5c3156`). Verificación y límites detallados abajo. | Deuda de cobertura cerrada el 2026-12-09: `terminal_stdin_rejected_before_read` valida con PTY Linux las rutas normal y `--schema-only`: código 2, stdout vacío y stderr `INVALID_ARGS`. |
 | R-07 · Búsqueda BM25 | Cerrada, 2026-12-07 (`9512d64`). Diez pruebas específicas y 100 invocaciones para determinismo. | Mantener ranking y orden documental al modificar selectores. |
 | R-08 · Esquema JSON | Cerrada, 2026-12-07 (`c669b09`). Caso de 50 000 objetos: 17,7 MB RSS y 389 bytes de salida. | Mantener el caso en el banco. Esta medida no garantiza el mismo pico para un único objeto gigante. |
 | R-09 · Correo EML | Cerrada, 2026-12-08 (`99fff29`). Siete pruebas EML, suite completa, fmt, Clippy y banco de 14 casos pasaron. | Conservar extracción sin decodificar adjuntos y evaluación de riesgo antes de colapsar las citas. |
@@ -692,8 +692,7 @@ consecutivos en una pasada sin asignar por línea. stdin siempre usa el sobre
 `source="stdin"`; el id pasó a hash del contenido renderizado, así el mismo
 contenido mantiene el id entre archivo y tubería. Verificados fmt, clippy,
 89 unitarios, 20 integración y banco (13 casos, 0 regresiones; cambio de schema
-esperado). La prueba de TTY no usa pseudoterminal; su ruta está implementada,
-pero queda sin prueba automatizada directa.
+esperado). En ese corte faltaba prueba directa de TTY; se añadió el 2026-12-09 (véase tabla de estado).
 
 **Resultado R-07 (2026-12-07):** `search.rs` implementa BM25 sin red ni mapas
 de iteración no ordenada: NFKD, minúsculas, retirada de diacríticos, stopwords
