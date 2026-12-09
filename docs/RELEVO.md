@@ -28,7 +28,13 @@ Para el agente que reciba el encargo de integrar:
    conjunto y autorizar su fusión. Si continúas el desarrollo de R-15 mientras
    se revisa el borrador, usa una **rama hija** para no ampliar la PR #1.
 
-## Primera tarea: R-15 sin red
+## Prioridad actual: consolidar el extractor documental
+
+Revisar la PR #1 y completar, cuando sea posible, la aceptación manual de R-11.
+No empezar R-15 por defecto: pertenece al rumbo futuro `doc → web → db`.
+El diseño se conserva para cuando se decida iniciar esa etapa. R-02 sigue última.
+
+## Solo si se reactiva R-15: primer incremento sin red
 
 1. Lee `docs/ARQUITECTURA.md`, `docs/WEB.md` (diseño `3878e14`) y la política
    web de `docs/DIRECCION.md`. El subcomando aún no existe y no se anunció en
