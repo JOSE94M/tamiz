@@ -7,6 +7,27 @@ y `git log -5 --oneline` antes de editar. En un clon nuevo, usa
 ramas intermedias. No tocar `.codex/` ni `docs/research/mcp.md`: eran archivos
 locales sin seguimiento, no parte del relevo. No hacer push a `master`.
 
+## Integración en GitHub: PR #1 en borrador
+
+En `JOSE94M/tamiz`, la PR #1 propone `r-15-contrato-web` → `master`. Es un
+borrador acumulativo, no una fusión ni una asignación automática a un agente.
+En el corte del 2026-12-09 a las 10:08 UTC, todas las puntas de las ramas
+locales eran ancestros de la rama de relevo. Algunas no tienen una rama
+remota homónima, pero **sus commits sí están en GitHub**.
+
+Para el agente que reciba el encargo de integrar:
+
+1. Ejecuta `git fetch origin` y `git log --oneline --branches --not --remotes=origin`.
+   Si el segundo comando no imprime nada, no hay commits de ramas locales sin
+   publicar. Los archivos sin seguimiento son otra cosa y no deben añadirse.
+2. Revisa `gh pr view 1` y `git diff --stat origin/master...origin/r-15-contrato-web`.
+   Revisa el diff completo, no solo el último commit de documentación.
+3. Comprueba `gh pr checks 1` sobre la punta vigente. CI verde no acredita
+   los puntos pendientes de R-02 ni la aceptación manual de R-11.
+4. No actives auto-merge. El mantenedor decide cuándo dar por revisado el
+   conjunto y autorizar su fusión. Si continúas el desarrollo de R-15 mientras
+   se revisa el borrador, usa una **rama hija** para no ampliar la PR #1.
+
 ## Primera tarea: R-15 sin red
 
 1. Lee `docs/ARQUITECTURA.md`, `docs/WEB.md` (diseño `3878e14`) y la política
