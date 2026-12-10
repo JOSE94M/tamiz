@@ -112,7 +112,8 @@ tamiz db datos.sqlite --table pedidos --columns id,cliente,total \
 - Lee 100 filas por defecto (`--limit`, hasta 10000). Si quedan más, avisa en stderr con
   `MORE_ROWS` y el `--offset` siguiente. Sin `--order`, el orden no significa nada.
 - Nunca modifica la base ni crea archivos junto a ella. Puede leerla mientras otro programa la
-  usa. Si hay cambios pendientes que no puede leer sin escribir, da error en vez de datos antiguos.
+  usa. Si cambia a mitad de la lectura, o tiene cambios pendientes que no puede leer sin
+  escribir, da error (3) en vez de datos antiguos o mezclados.
 - No lee vistas ni tablas virtuales, porque ejecutarían código guardado en el archivo.
 - La salida va siempre en su sobre; `risk` describe las filas leídas, no la base entera.
 - Límite de 8 MiB de texto por consulta. El servidor MCP no ofrece este comando.

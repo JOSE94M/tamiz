@@ -72,7 +72,7 @@
       "flags": {
         "--table": {"type": "string", "desc": "read rows of this table; without it, list tables with their columns"},
         "--columns": {"type": "string", "desc": "comma-separated; default all"},
-        "--where": {"type": "string", "desc": "repeatable (all must hold, max 16): `COLUMN OP VALUE` with = != < <= > >= or ~ (contains), or `COLUMN is [not] null`; single quotes around the value are optional; no and/or, no SQL"},
+        "--where": {"type": "string", "desc": "repeatable (all must hold, max 16): `COLUMN OP VALUE` with = != < <= > >= or ~ (contains), or `COLUMN is [not] null`; single quotes around the value are optional, but required if it contains and/or; no SQL"},
         "--order": {"type": "string", "desc": "column; prefix `-` for descending. Without it row order has no meaning"},
         "--limit": {"type": "int", "default": 100, "range": "1..10000"},
         "--offset": {"type": "int", "default": 0},
@@ -81,7 +81,7 @@
         "--max-mem-mb": {"type": "int", "default": 4096}
       },
       "reads": "ordinary tables only (views and virtual tables are listed, not read: exit 4); max 8 MiB of text per call",
-      "out": "always in the `<untrusted_document>` envelope, one table. Listing columns: name,kind(table|view|virtual),columns. NULL -> NULL, blob -> [blob N bytes]. risk covers the rows read, not the whole database. MORE_ROWS warning carries next_offset"
+      "out": "always in the `<untrusted_document>` envelope, one table. Listing columns: name,kind(table|view|virtual table),columns. NULL -> NULL, blob -> [blob N bytes]. risk covers the rows read, not the whole database. MORE_ROWS warning carries next_offset"
     }
   },
   "stderr": {

@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 /// Texto máximo leído de la base, contando nombres.
 const MAX_TEXT: usize = 8 << 20;
 const MAX_WHERE: usize = 16;
+/// SQLite rechaza patrones de más de 50000 bytes, y `~` puede duplicar el valor.
+const MAX_VALUE: usize = 4096;
 const LIST: &str = "run `tamiz db FILE` to list tables and columns";
 const WHERE_HELP: &str = "use one `COLUMN OP VALUE` per --where (= != < <= > >= or ~ for contains) or `COLUMN is [not] null`; quote values containing and/or with single quotes; repeat --where to require several";
 
@@ -45,12 +47,45 @@ struct Column {
 
 /// Documento con una tabla y, si quedan filas, el `--offset` siguiente.
 pub fn read(path: &str, q: &Query) -> Res<(Doc, Option<u64>)> {
-    let mut conn = open(path)?;
+    let (mut conn, unlocked) = open(path)?;
+    let result = read_open(&mut conn, q);
+    // Sin bloqueos, otro proceso puede haber escrito a mitad: ni sus datos ni sus errores valen.
+    if unlocked.is_some_and(|before| before != Stamp::of(&before.path)) {
+        return Err(TzError::new(
+            Code::Io,
+            "the database changed while it was being read",
+            "retry later",
+        ));
+    }
+    result
+}
+
+/// Estado de una base abierta con `immutable=1`, que no toma bloqueos.
+#[derive(PartialEq)]
+struct Stamp {
+    path: PathBuf,
+    main: Option<(u64, std::time::SystemTime)>,
+    wal: u64,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Self {
+        Stamp {
+            path: path.into(),
+            main: std::fs::metadata(path)
+                .and_then(|m| Ok((m.len(), m.modified()?)))
+                .ok(),
+            wal: size(path, "-wal"),
+        }
+    }
+}
+
+fn read_open(conn: &mut Connection, q: &Query) -> Res<(Doc, Option<u64>)> {
     let mut budget = MAX_TEXT;
     let (name, rows, next) = match &q.table {
-        None => (None, list(&conn, &mut budget)?, None),
+        None => (None, list(conn, &mut budget)?, None),
         Some(wanted) => {
-            let (table, rows, next) = select(&mut conn, wanted, q, &mut budget)?;
+            let (table, rows, next) = select(conn, wanted, q, &mut budget)?;
             (Some(table), rows, next)
         }
     };
@@ -95,11 +130,21 @@ fn sql_err(e: rusqlite::Error) -> TzError {
             "reading this table requires running code stored in the database",
             "read another table",
         ),
-        _ => TzError::parse("the database is corrupt or its schema is malformed"),
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) | None => TzError::new(
+            Code::Parse,
+            "the database is corrupt or its schema is malformed",
+            "skip this file or ask its owner for a sound copy",
+        ),
+        // Por ejemplo, una colación que solo conoce la aplicación dueña de la base.
+        _ => TzError::new(
+            Code::Unsupported,
+            "SQLite cannot run this selection on this database",
+            "retry without --where/--order on that column, or with other --columns",
+        ),
     }
 }
 
-fn open(path: &str) -> Res<Connection> {
+fn open(path: &str) -> Res<(Connection, Option<Stamp>)> {
     // Absoluta y sin enlaces: los archivos -wal y -shm están junto al real.
     let real = Path::new(path).canonicalize().map_err(io_err)?;
     if !real.is_file() {
@@ -123,22 +168,31 @@ fn open(path: &str) -> Res<Connection> {
             "use `tamiz FILE` for documents; tamiz never handles passwords",
         ));
     }
+    // SQLite aplica un -wal aunque la cabecera no diga WAL: manda lo que haya en la carpeta.
     let wal_mode = head[18] == 2 || head[19] == 2;
-    let mode = if !wal_mode {
-        "mode=ro"
-    } else if size(&real, "-wal") == 0 {
-        "mode=ro&immutable=1"
-    } else if beside(&real, "-shm").exists() {
-        "mode=ro&readonly_shm=1"
-    } else {
-        return Err(TzError::new(
+    let pending = || {
+        TzError::new(
             Code::Io,
-            "the database has changes pending in its -wal file",
+            "the database has changes pending in a -wal or -journal file",
             "ask its owner to close it cleanly or export a copy; the pending data would be missing",
-        ));
+        )
+    };
+    let stamp = Stamp::of(&real);
+    let shared = beside(&real, "-wal").exists() && beside(&real, "-shm").exists();
+    if !shared && stamp.wal > 0 {
+        return Err(pending());
+    }
+    let unlocked = wal_mode && !shared;
+    if unlocked && size(&real, "-journal") > 0 {
+        return Err(pending());
+    }
+    let mode = if unlocked {
+        "immutable=1"
+    } else {
+        "readonly_shm=1"
     };
     let conn = Connection::open_with_flags(
-        format!("file:{}?{mode}", uri_path(&real)?),
+        format!("file:{}?mode=ro&{mode}", uri_path(&real)?),
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_URI
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -155,7 +209,7 @@ fn open(path: &str) -> Res<Connection> {
         )
     };
     setup().map_err(sql_err)?;
-    Ok(conn)
+    Ok((conn, unlocked.then_some(stamp)))
 }
 
 fn beside(db: &Path, suffix: &str) -> PathBuf {
@@ -217,23 +271,24 @@ fn tables(conn: &Connection, budget: &mut usize) -> Res<Vec<(String, &'static st
     while let Some(r) = rows.next().map_err(sql_err)? {
         let name: String = r.get(0).map_err(sql_err)?;
         spend(budget, name.len())?;
-        let kind = ["table", "view", "virtual"][r.get::<_, u8>(1).map_err(sql_err)? as usize];
+        let kind = ["table", "view", "virtual table"][r.get::<_, u8>(1).map_err(sql_err)? as usize];
         out.push((name, kind));
     }
     Ok(out)
 }
 
 fn columns(conn: &Connection, table: &str, budget: &mut usize) -> Res<Vec<Column>> {
+    // PRAGMA directo: una tabla del archivo puede llamarse como la función `pragma_table_xinfo`.
     let mut st = conn
-        .prepare("SELECT name, type, pk FROM pragma_table_xinfo(?1) WHERE hidden <> 1")
+        .prepare(&format!("PRAGMA main.table_xinfo({})", quote(table)))
         .map_err(sql_err)?;
-    let mut rows = st.query([table]).map_err(sql_err)?;
+    let mut rows = st.query([]).map_err(sql_err)?;
     let mut out = Vec::new();
     while let Some(r) = rows.next().map_err(sql_err)? {
         let c = Column {
-            name: r.get(0).map_err(sql_err)?,
-            decl: r.get(1).map_err(sql_err)?,
-            key: r.get::<_, i64>(2).map_err(sql_err)? > 0,
+            name: r.get("name").map_err(sql_err)?,
+            decl: r.get("type").map_err(sql_err)?,
+            key: r.get::<_, i64>("pk").map_err(sql_err)? > 0,
         };
         spend(budget, c.name.len())?;
         spend(budget, c.decl.len())?;
@@ -280,7 +335,11 @@ fn quote(name: &str) -> String {
 /// Igual que SQLite: sin distinguir mayúsculas ASCII.
 fn find<'a>(cols: &'a [Column], name: &str) -> Res<&'a Column> {
     cols.iter()
-        .find(|c| c.name.eq_ignore_ascii_case(name.trim()))
+        .find(|c| c.name.eq_ignore_ascii_case(name))
+        .or_else(|| {
+            cols.iter()
+                .find(|c| c.name.eq_ignore_ascii_case(name.trim()))
+        })
         .ok_or_else(|| TzError::new(Code::Args, "no such column in the table", LIST))
 }
 
@@ -299,6 +358,13 @@ fn select(conn: &mut Connection, wanted: &str, q: &Query, budget: &mut usize) ->
         ));
     }
     let all = columns(conn, &table, budget)?;
+    if q.columns.len() > all.len() {
+        return Err(TzError::new(
+            Code::Args,
+            "more --columns than the table has",
+            LIST,
+        ));
+    }
     let cols: Vec<&Column> = if q.columns.is_empty() {
         all.iter().collect()
     } else {
@@ -308,7 +374,7 @@ fn select(conn: &mut Connection, wanted: &str, q: &Query, budget: &mut usize) ->
             .collect::<Res<_>>()?
     };
     if cols.is_empty() {
-        return Err(sql_err(rusqlite::Error::InvalidQuery));
+        return Err(sql_err(rusqlite::Error::InvalidQuery)); // sin código: esquema dañado
     }
     let picked = cols
         .iter()
@@ -348,9 +414,9 @@ fn select(conn: &mut Connection, wanted: &str, q: &Query, budget: &mut usize) ->
         AuthAction::Read { table_name, .. } if table_name.eq_ignore_ascii_case(&only) => {
             Authorization::Allow
         }
-        AuthAction::Function {
-            function_name: "like",
-        } => Authorization::Allow,
+        // `like` es nuestra; cualquier otra viene de un DEFAULT o columna calculada de la
+        // tabla, y `trusted_schema` ya la limita a las inocuas.
+        AuthAction::Function { .. } => Authorization::Allow,
         _ => Authorization::Deny,
     }))
     .map_err(sql_err)?;
@@ -429,12 +495,21 @@ fn condition(cols: &[Column], cond: &str, args: &mut Vec<Value>) -> Res<String> 
         }
         inner.replace("''", "'")
     } else {
-        let lower = raw.to_ascii_lowercase();
-        if raw.is_empty() || lower.contains(" and ") || lower.contains(" or ") {
-            return Err(bad("--where takes a single condition"));
+        // Errores típicos que darían cero filas sin avisar.
+        if raw.is_empty()
+            || raw.starts_with(['"', '=', '<', '>', '~'])
+            || raw.eq_ignore_ascii_case("null")
+            || raw
+                .split_whitespace()
+                .any(|w| w.eq_ignore_ascii_case("and") || w.eq_ignore_ascii_case("or"))
+        {
+            return Err(bad("unsupported value in --where"));
         }
         raw.to_string()
     };
+    if text.len() > MAX_VALUE {
+        return Err(bad("value too long in --where"));
+    }
     if op == "~" {
         let escaped = text
             .replace('\\', "\\\\")
@@ -443,17 +518,30 @@ fn condition(cols: &[Column], cond: &str, args: &mut Vec<Value>) -> Res<String> 
         args.push(Value::Text(format!("%{escaped}%")));
         return Ok(format!("{name} LIKE ? ESCAPE '\\'"));
     }
-    // Sin tipo declarado, SQLite no convierte el texto: 5 no sería igual a '5'.
+    // Afinidad de SQLite. Sin ella no convierte el texto: 5 no sería igual a '5'.
     let decl = col.decl.to_ascii_uppercase();
-    let typed = !(decl.is_empty() || decl == "ANY" || decl.contains("BLOB"));
+    let has = |words: &[&str]| words.iter().any(|w| decl.contains(w));
+    let untyped = decl.is_empty() || decl == "ANY" || !has(&["INT"]) && has(&["BLOB"]);
+    let numeric = !untyped && (has(&["INT"]) || !has(&["CHAR", "CLOB", "TEXT"]));
+    let quoted = raw.starts_with('\'');
+    let text = match text.to_ascii_lowercase().as_str() {
+        "true" if numeric && !quoted => "1".into(),
+        "false" if numeric && !quoted => "0".into(),
+        _ => text,
+    };
     let number = text.parse::<i64>().map(Value::Integer).ok().or_else(|| {
         text.parse::<f64>()
             .ok()
             .filter(|f| f.is_finite())
             .map(Value::Real)
     });
+    let range = !matches!(op, "=" | "==" | "!=" | "<>");
+    // Todo texto es mayor que cualquier número: «n < 10,5» daría todas las filas.
+    if range && numeric && number.is_none() && !has(&["DATE", "TIME"]) {
+        return Err(bad("that column is numeric: compare it with a number"));
+    }
     match number {
-        Some(n) if !typed && !raw.starts_with('\'') => {
+        Some(n) if untyped && !quoted => {
             args.push(n);
             Ok(match op {
                 "=" | "==" | "!=" | "<>" => {

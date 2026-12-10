@@ -80,7 +80,10 @@ fn lists_tables() {
     let d = Dir::new("list");
     let f = sample(&d);
     let s = body(&["db", &f]);
-    assert!(s.contains("name,kind,columns\nbusca,virtual,\n"), "{s}");
+    assert!(
+        s.contains("name,kind,columns\nbusca,virtual table,\n"),
+        "{s}"
+    );
     assert!(
         s.contains("gente,table,\"id INTEGER PK, nombre TEXT, edad INT, foto BLOB, a=b TEXT\"\n"),
         "{s}"
@@ -172,6 +175,13 @@ fn bad_requests_never_become_sql() {
         &["--table", "gente", "--where", "nombre='Ana' OR 1=1"],
         &["--table", "gente", "--where", "nombre='a' or nombre='b'"],
         &["--table", "gente", "--where", "nombre="],
+        &["--table", "gente", "--where", "nombre = \"Ana\""],
+        &["--table", "gente", "--where", "nombre = null"],
+        &["--table", "gente", "--where", "edad => 5"],
+        &["--table", "gente", "--where", "edad =< 5"],
+        &["--table", "gente", "--where", "edad = 5 AND\tid = 1"],
+        &["--table", "gente", "--where", "edad < 10,5"],
+        &["--table", "gente", "--columns", "id,id,id,id,id,id"],
         &["--table", "gente", "--where", "ñ=1"],
         &["--table", "gente", "--limit", "0"],
         &["--table", "gente", "--limit", "10001"],
@@ -181,6 +191,8 @@ fn bad_requests_never_become_sql() {
     }
     let many: Vec<&str> = ["--where", "id=1"].repeat(17);
     fails(&[&["db", &f, "--table", "gente"], &many[..]].concat(), 2);
+    let long = format!("nombre ~ {}", "a".repeat(5000));
+    fails(&["db", &f, "--table", "gente", "--where", &long], 2);
     for t in ["vista", "busca"] {
         fails(&["db", &f, "--table", t], 4);
     }
@@ -324,4 +336,121 @@ fn cells_are_untrusted_and_bounded() {
     fails(&["db", &f, "--table", "t", "--timeout-ms", "0"], 14);
     let none = body(&["db", &f, "--table", "t", "--where", "id=99"]);
     assert_eq!(none, "id,x\n");
+}
+
+/// Esquemas corrientes: valores por defecto, columnas calculadas, booleanos y fechas.
+#[test]
+fn common_schemas_are_readable() {
+    let d = Dir::new("common");
+    let f = d.file("c.db");
+    let c = Connection::open(&f).unwrap();
+    c.execute_batch(
+        "CREATE TABLE p(id INTEGER PRIMARY KEY, ok BOOLEAN, dia DATE, creado TEXT DEFAULT CURRENT_TIMESTAMP,
+            otro DEFAULT (datetime('now')), mayus AS (upper(dia)) STORED);
+         INSERT INTO p(id,ok,dia,creado,otro) VALUES (1,1,'2024-05-01','x','y'),(2,0,'2025-05-01','x','y');",
+    )
+    .unwrap();
+    let q = |extra: &[&str]| body(&[&["db", &f, "--table", "p"], extra].concat());
+    assert!(q(&[]).ends_with("2,0,2025-05-01,x,y,2025-05-01\n"));
+    let ids = |w| q(&["--columns", "id", "--where", w]);
+    assert_eq!(ids("ok = true"), "id\n1\n");
+    assert_eq!(ids("ok != true"), "id\n2\n");
+    assert_eq!(ids("dia >= 2025-01-01"), "id\n2\n");
+    assert_eq!(ids("creado = x"), "id\n1\n2\n");
+}
+
+/// Objetos del archivo con nombres de funciones internas de SQLite.
+#[test]
+fn schema_cannot_impersonate_sqlite() {
+    let d = Dir::new("fake");
+    let f = d.file("f.db");
+    Connection::open(&f)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE clientes(nombre TEXT);
+             CREATE VIRTUAL TABLE pragma_table_xinfo USING fts5(name,type,pk,hidden);
+             INSERT INTO pragma_table_xinfo VALUES('FALSA','clientes',1,0);",
+        )
+        .unwrap();
+    let s = body(&["db", &f]);
+    assert!(s.contains("clientes,table,nombre TEXT\n"), "{s}");
+    assert!(!s.contains("FALSA"), "{s}");
+}
+
+#[test]
+fn stray_wal_and_journal_are_errors() {
+    let d = Dir::new("stray");
+    let f = sample(&d);
+    let c = Connection::open(&f).unwrap();
+    c.pragma_update(None, "journal_mode", "wal").unwrap();
+    c.execute("INSERT INTO gente(id) VALUES (77)", []).unwrap();
+    // Base sin cabecera WAL junto a un -wal ajeno: SQLite lo aplicaría y crearía el -shm.
+    let stray = d.file("otra.db");
+    let mut bytes = std::fs::read(&f).unwrap();
+    std::fs::copy(format!("{f}-wal"), format!("{stray}-wal")).unwrap();
+    (bytes[18], bytes[19]) = (1, 1);
+    std::fs::write(&stray, &bytes).unwrap();
+    let before = d.state();
+    fails(&["db", &stray], 3);
+    assert!(d.state() == before);
+    drop(c);
+    std::fs::write(format!("{f}-journal"), b"pendiente").unwrap();
+    fails(&["db", &f], 3);
+}
+
+/// Otro proceso abre, escribe y cierra sin parar: instantánea coherente o error.
+#[test]
+fn concurrent_writes_never_mix() {
+    let d = Dir::new("race");
+    let f = d.file("w.db");
+    Connection::open(&f)
+        .unwrap()
+        .execute_batch(
+            "PRAGMA journal_mode=WAL; CREATE TABLE t(id INTEGER PRIMARY KEY, v INT, pad TEXT);
+             WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<60000)
+             INSERT INTO t SELECT i, 0, hex(randomblob(60)) FROM s;
+             UPDATE t SET pad='zzz' WHERE id IN (1,60000);",
+        )
+        .unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for n in 1.. {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let c = Connection::open(&f).unwrap();
+                c.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+                c.execute("UPDATE t SET v=? WHERE id IN (1,60000)", [n])
+                    .unwrap();
+                drop(c);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        let mut mixed = Vec::new();
+        for _ in 0..60 {
+            let out = tamiz(&[
+                "db",
+                &f,
+                "--table",
+                "t",
+                "--columns",
+                "v",
+                "--where",
+                "pad ~ zzz",
+            ]);
+            let s = String::from_utf8(out.stdout).unwrap();
+            match out.status.code() {
+                Some(0) => {
+                    let v: Vec<_> = s.lines().skip(2).take(2).collect();
+                    if v[0] != v[1] {
+                        mixed.push(s);
+                    }
+                }
+                code => assert_eq!(code, Some(3), "{}", String::from_utf8_lossy(&out.stderr)),
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(mixed.is_empty(), "{mixed:?}");
+    });
 }

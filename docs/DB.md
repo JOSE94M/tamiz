@@ -15,28 +15,32 @@ lectura necesitaría una historia propia.
 
 Una condición es `COLUMNA OPERADOR VALOR` con `=`, `!=`, `<`, `<=`, `>`, `>=` o `~`
 (contiene, sin distinguir mayúsculas ASCII), o bien `COLUMNA is null` / `is not null`.
-El valor puede ir entre comillas simples. Un `and`/`or` fuera de comillas es un error,
-no un texto que se busca en silencio.
+El valor puede ir entre comillas simples. Sin ellas, son error los valores que casi siempre
+delatan otra sintaxis (`and`/`or`, `null`, comillas dobles, `=>`), y también comparar por rango una
+columna numérica con un texto: SQLite daría cero filas, o todas, sin avisar. `true` y
+`false` valen 1 y 0 en columnas numéricas.
 
 Se admiten también `--format`, `--max-tokens`, `--on-overflow`, `--strict-budget`,
 `--on-injection`, `--timeout-ms` y `--max-mem-mb`. La salida va siempre en el sobre.
 
 ## Decisiones
 
-1. **El archivo no se modifica ni se crean otros al lado.** Se abre con `mode=ro`. En modo WAL:
-   con `-wal` y `-shm` presentes se lee con `readonly_shm=1` (incluye lo último confirmado);
-   sin `-wal` pendiente se usa `immutable=1`; un `-wal` con datos pero sin `-shm` es un
-   error, porque ignorarlo daría datos antiguos sin avisar. Un diario pendiente de
-   recuperar también es un error.
-2. **Solo se lee la tabla pedida.** Un authorizer deniega todo salvo leer esa tabla y la
-   función `like`. Además: `trusted_schema` y vistas desactivadas, modo defensivo, sin extensiones
-   y temporales en memoria. Nombres de tabla y columna se comprueban contra el esquema y
-   se citan; los valores van siempre como parámetros.
+1. **El archivo no se modifica ni se crean otros al lado.** Se abre con `mode=ro`. Con `-wal` y `-shm`
+   presentes se lee con `readonly_shm=1` e incluye lo último confirmado. Un `-wal` con datos pero sin
+   `-shm`, o un diario pendiente, es un error: ignorarlo daría datos antiguos sin avisar. SQLite aplica
+   un `-wal` aunque la cabecera no diga WAL, así que se mira siempre la carpeta.
+   Una base WAL cerrada se abre con `immutable=1`, sin bloqueos: si al terminar ha cambiado su
+   tamaño, su fecha o su `-wal`, es un error (3, «retry later»), nunca una mezcla de dos momentos.
+2. **Solo se lee la tabla pedida.** Un authorizer deniega todo salvo leer esa tabla y usar funciones: las
+   piden los `DEFAULT` y columnas calculadas corrientes, y `trusted_schema` desactivado las limita a las
+   inocuas. Además: vistas desactivadas, modo defensivo, sin extensiones y temporales en memoria.
+   Nombres de tabla y columna se comprueban contra el esquema y se citan; los valores van siempre
+   como parámetros.
 3. **Las vistas no se leen:** ejecutarían SQL escrito por quien creó el archivo.
 4. **El riesgo se evalúa sobre todas las filas leídas, antes de recortar por presupuesto,
    no sobre la base entera.** Es una excepción a la regla general: recorrer gigabytes en cada
    consulta no es viable. Por eso el sobre es obligatorio y `risk` describe solo lo leído.
-5. **Límites:** 8 MiB de texto leído y 16 condiciones; exceso → 13 y 2. El plazo lo impone el vigilante del
+5. **Límites:** 8 MiB de texto leído (13), 16 condiciones y 4096 bytes por valor (2). El plazo lo impone el vigilante del
    proceso (14), que no depende de que SQLite colabore. La memoria de SQLite la limita `RLIMIT_AS` (13).
    Sin tope de tamaño de archivo: no se carga entero.
 6. `NULL` se escribe `NULL` y un binario, `[blob N bytes]`. Si quedan filas, stderr avisa con
@@ -57,6 +61,9 @@ Se admiten también `--format`, `--max-tokens`, `--on-overflow`, `--strict-budge
 | Archivo y carpeta tras leer (normal, WAL abierto, WAL cerrado) | Mismos bytes y mismos archivos. |
 | WAL abierto por otro proceso | Aparece la última fila confirmada. |
 | WAL huérfano o diario pendiente | Error, nunca datos antiguos. |
+| Otro proceso abre, escribe y cierra sin parar | Datos de un solo momento, o 3. |
+| `DEFAULT CURRENT_TIMESTAMP`, columnas calculadas, booleanos | Se leen. |
+| Objeto llamado como una función interna de SQLite | No altera el esquema mostrado. |
 | Comillas, `;` y SQL en tabla, columna o valor | Se tratan como texto o dan 2. |
 | Vista o tabla virtual | 4, sin ejecutar su SQL. Una vista disfrazada de tabla → 15. |
 | Base dañada, no SQLite, vacía | 15, 4 y 10. |
@@ -74,5 +81,10 @@ Listar tablas o leer cinco filas: menos de 10 ms y 16 MB de RSS. Buscar un texto
 - Una fila cuyas celdas elegidas son todas texto vacío no aparece.
 - Los saltos de línea y espacios repetidos de una celda se reducen a un espacio, como en las hojas.
 - `~` solo ignora mayúsculas en ASCII. `!=` no devuelve los `NULL`, como en SQL.
+- Una columna sin tipo declarado que guarda números como texto: `=` los encuentra, `<` y `>` no. En una
+  columna `DATE` con texto ISO, compara con la fecha completa: `2025` es un número y todo texto es mayor.
+- Filtrar u ordenar por una columna con colación propia de una aplicación (Android) da 4; leerla funciona.
+- Una columna con comas en el nombre no se puede pedir en `--columns`, ni filtrar si empieza por espacio.
+- Un enlace duro a una base WAL abierta con otro nombre no ve su `-wal`: le faltarían las últimas filas.
 - Sin recuentos, uniones ni agregados. `tamiz db` ya no lee un archivo llamado `db`: usa `tamiz extract db`.
 - Las tablas internas de una búsqueda FTS aparecen en la lista como tablas normales.
