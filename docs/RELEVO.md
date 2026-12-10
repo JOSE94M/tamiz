@@ -14,18 +14,15 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 | Aceptación manual de R-11 | Hecha el 2026-12-10 en Claude Desktop 18.57950.2; evidencia en el [roadmap](ROADMAP.md) |
 | Fusión en `master` | Hecha el 2026-12-10 (`adf550a`), autorizada por el mantenedor y con CI verde en la rama |
 
-## Prioridad actual: R-15, lectura web
+## Prioridad actual
 
-El mantenedor la reactivó el 2026-12-10. Es el primer paso de `doc → web → db`: las
-piezas comunes se extraen cuando un segundo dominio las necesite, no antes. R-02 sigue última.
+R-15 (`tamiz web`) está cerrada; contrato y decisiones en [WEB.md](WEB.md). El rumbo acordado
+el 2026-12-10 es `tamiz db` (SQLite de solo lectura) y, con dos dominios reales, extraer las
+piezas comunes. `tamiz db` aún no tiene historia: hay que escribirla antes de programar, según
+la política de [DIRECCION.md](DIRECCION.md), que exige decidir entre SQL restringido y un DSL.
+R-02 sigue última.
 
-- **Hecho:** incrementos 1 (política) y 2 (transporte). No llegan al binario: el módulo es
-  `cfg(test)` y sus dependencias son de desarrollo.
-- **Siguiente:** incremento 3, el subcomando. Lee `docs/WEB.md` (contrato, decisiones e
-  incrementos). Al activarlo, quita `cfg(test)` y pasa `url`, `httparse`, `rustls` y
-  `webpki-roots` a dependencias normales.
-- `scripts/test_web_net.sh` prueba la red de verdad sin salir a Internet.
-- Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
+Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
 
 ## Qué no repetir
 

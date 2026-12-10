@@ -594,7 +594,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-12 · AST de código | Aplazada. Hay propuesta para `outline`, `--symbol` y `--skeleton`, no un compromiso de implementación. | Retomar solo con demanda demostrada y una evaluación del coste de incorporar gramáticas. |
 | R-13 · OCR embebido | Investigación aplazada. No hay decisión de incorporar OCR. | Si se prioriza, registrar en `docs/research/ocr.md` determinismo en dos CPU, calidad en cinco escaneados, tiempo, RSS, peso y licencia. Cierra con decisión sí/no, no con una promesa de soporte. |
 | R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
-| R-15 · Lectura web | **En curso**, reactivada por el mantenedor el 2026-12-10. Hechos la política (`a0d8901`) y el transporte, probado en una red aislada; ambos solo se compilan en pruebas. Ningún comando usa la red. [Contrato e incrementos](WEB.md). | Subcomando `tamiz web URL`: MIME, parsers, riesgo, sobre, contrato público y medidas de CPU, RSS y memoria limitada. |
+| R-15 · Lectura web | Cerrada, 2026-12-10. `tamiz web URL`: política, transporte y subcomando, probados con el binario real en una red aislada y en CI. [Contrato, decisiones y medidas](WEB.md). | Mantener `scripts/test_web_net.sh` en verde. Actualizar `webpki-roots` y `rustls` con `cargo update` periódico y `cargo audit`. |
 
 **Fuera del recuento:** SQLite de solo lectura y `tamiz diff` siguen sin ID ni fecha comprometida. Véase [DIRECCION.md](DIRECCION.md). Antes de iniciar otra rama, comprobar qué cambios están integrados: en el corte inicial `master` local estaba en `10444ca`, anterior a los commits de R-11 y R-09.
 

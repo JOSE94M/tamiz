@@ -63,6 +63,7 @@ flowchart TD
 | `search.rs` | Tokenización y ranking BM25 de fragmentos | Índice invertido ordenado por término; empate estable por posición; selectores estructurales los conserva `main`. |
 | `render.rs` | md/csv/json/yaml/xml y escape | `choose_auto` necesita el coste en tokens de cada nodo. |
 | `tokens.rs` | Conteo o200k propio, idéntico a tiktoken | Vocabulario precompilado por `build.rs` (desde `assets/o200k_base.tiktoken`) en tablas embebidas; hash compartido en `bpe_hash.rs` (incluido con `include!` a ambos lados). tiktoken-rs solo queda como dev-dependency para el test dorado `counts_match_tiktoken`. |
+| `web.rs`, `web/transport.rs` | Única puerta a la red: política de destinos y tipos; transporte con plazo y topes | El parser se elige por `Content-Type`, sin pasar por `formats::parse`. Todo cambio pasa `scripts/test_web_net.sh`. |
 | `probe.rs` | Perfil y outline en JSON | `next` guía al agente: `extract`/`outline`/`ocr`. |
 
 ## Dónde cae cada historia del roadmap
@@ -80,7 +81,7 @@ flowchart TD
 | R-09 correo | nuevo `formats/mail.rs`; reutiliza `formats/html.rs` |
 | R-10 tablas PDF | `formats/pdf.rs`: `Collector`/`Line` (conservar *spans*) y `build` |
 | R-11 MCP | nuevo `mcp.rs`; se invoca a sí mismo como proceso hijo |
-| R-15 web | nuevo `web.rs`: política de destinos y saltos, con resolver y conector inyectables; `web/transport.rs`: DNS, TCP, TLS y HTTP acotados. De momento solo `cfg(test)` |
+| R-15 web | nuevo `web.rs`: política de destinos y saltos, con resolver y conector inyectables; `web/transport.rs`: DNS, TCP, TLS y HTTP acotados; `main::web_cmd` → `main::process` |
 | R-12 código | nuevo `formats/code.rs` (tree-sitter → AST común) |
 | R-13 OCR | rama de investigación; `docs/research/ocr.md` |
 
@@ -88,13 +89,13 @@ flowchart TD
 
 La dirección doc → web → SQLite, los controles de seguridad requeridos y los
 criterios de delegación viven en [DIRECCION.md](DIRECCION.md). `web.rs` y `web/` contienen la política y el
-transporte de R-15, sin subcomando. No hay todavía módulos SQLite o diff: cada dominio necesitará historia propia antes de
+transporte de R-15, con su subcomando. No hay todavía módulos SQLite o diff: cada dominio necesitará historia propia antes de
 crear puntos de extensión.
 
 | Dominio futuro | Punto de integración previsto | Condición arquitectónica |
 |---|---|---|
 | `tamiz doc` | `main::expand/load`, `formats::*`, `Doc`, `risk`, `select`, `render` | R-06…R-08 ya implementadas; reutilizar el pipeline y no repetir R-04/R-05. |
-| `tamiz web` | nuevo cargador HTTP separado del parser y reutilización de `formats::parse` | Red solo explícita; validación SSRF antes y después de redirects/conexión; bytes y tiempo acotados. |
+| `tamiz web` | Implementado (R-15): `web.rs` → `main::process` | Contrato y límites en [WEB.md](WEB.md). |
 | `tamiz db` | nuevo lector SQLite que produzca resultado acotado hacia `Doc` | Read-only real, authorizer y límites de consulta, filas, tiempo y memoria. |
 | `tamiz diff` | capa de comparación sobre documentos normalizados | Definir semántica, procedencia, evaluación de riesgo de ambas fuentes y presupuesto antes de diseñar módulo. |
 | `tamiz repo` | sin punto asignado | Aplazado; no introducir tree-sitter ni dependencia de git hasta validar necesidad. |
