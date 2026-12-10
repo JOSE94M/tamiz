@@ -57,8 +57,28 @@ fn web_is_never_implicit() {
     // Una URL sin `web` es una ruta de archivo que no existe.
     let out = tamiz(&["http://127.0.0.1/"]);
     assert_eq!(out.status.code(), Some(3));
-    for args in [&["web"][..], &["web", "http://a.test/", "http://b.test/"]] {
-        assert_eq!(tamiz(args).status.code(), Some(2), "{args:?}");
+    for args in [
+        &["web"][..],
+        &["web", "http://a.test/SECRETO", "http://b.test/SECRETO"],
+        &["web", "http://a.test/SECRETO", "--nada"],
+        &["web", "http://a.test/", "--table=http://b.test/SECRETO"],
+    ] {
+        assert_fails(&tamiz(args), 2, &format!("{args:?}"));
+    }
+    #[cfg(unix)]
+    for command in ["web", "extract"] {
+        use std::os::unix::ffi::OsStrExt;
+        let out = Command::new(env!("CARGO_BIN_EXE_tamiz"))
+            .arg(command)
+            .arg(std::ffi::OsStr::from_bytes(b"http://a.test/SECRETO\xff"))
+            .output()
+            .unwrap();
+        assert_fails(&out, 2, "argumento que no es UTF-8");
+    }
+    // El plazo de red y el vigilante del proceso no informan los dos.
+    for _ in 0..20 {
+        let out = tamiz(&["web", "http://127.0.0.1/", "--timeout-ms", "0"]);
+        assert_fails(&out, 14, "plazo cero");
     }
     let contract: serde_json::Value = serde_json::from_slice(&tamiz(&["schema"]).stdout).unwrap();
     assert!(contract["commands"]["web"]["flags"].is_object());
@@ -207,6 +227,24 @@ fn isolated_web_command() {
     ] {
         assert_fails(&web(answer, extra), code, case);
     }
+
+    // Las sugerencias sirven para una URL: no hay `tamiz outline URL` ni páginas.
+    let long = format!("<h1>Uno</h1><p>{}</p>", "hola ".repeat(200));
+    for extra in [
+        &["--section", "zzz"][..],
+        &["--max-tokens", "20", "--strict-budget"],
+        &["--max-tokens", "20"],
+    ] {
+        let err = text(&web(ok("text/html", &long), extra).stderr);
+        assert!(err.contains("--on-overflow outline"), "{extra:?}: {err}");
+        assert!(
+            !err.contains("tamiz outline") && !err.contains("--pages"),
+            "{err}"
+        );
+    }
+    let none = web(ok("text/html", &long), &["--query", "zzz"]);
+    assert_eq!(none.status.code(), Some(0));
+    assert!(none.stdout.is_empty() && text(&none.stderr).contains("NO_MATCH"));
 
     // Nadie contesta: manda el plazo.
     let start = Instant::now();

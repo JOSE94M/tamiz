@@ -90,5 +90,7 @@ del servidor. No convertir una lectura parcial en una extracción válida.
 
 - Un prefijo NAT64 propio de una red parece una IP pública. Un cortafuegos de salida sigue
   siendo la defensa adecuada en un servidor con acceso a servicios internos.
+- `--query` sin coincidencias deja stdout vacío con el aviso `NO_MATCH`, como en local.
+- `tamiz web` ya no lee un archivo llamado `web`: usa `tamiz extract web`.
 - No comprueba la revocación de certificados ni acepta autoridades privadas.
 - Una página dibujada con JavaScript sale vacía (código 10) o incompleta.

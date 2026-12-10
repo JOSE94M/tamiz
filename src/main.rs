@@ -208,8 +208,8 @@ fn main() {
 }
 
 /// `tamiz file.pdf ...` equivale a `tamiz extract file.pdf ...`.
-fn normalize_args() -> Vec<String> {
-    let mut a: Vec<String> = std::env::args().collect();
+fn normalize_args() -> Vec<std::ffi::OsString> {
+    let mut a: Vec<_> = std::env::args_os().collect();
     const KNOWN: &[&str] = &[
         "schema",
         "mcp",
@@ -222,7 +222,7 @@ fn normalize_args() -> Vec<String> {
         "-V",
         "--version",
     ];
-    if a.len() > 1 && !KNOWN.contains(&a[1].as_str()) {
+    if a.len() > 1 && !KNOWN.iter().any(|k| a[1] == *k) {
         a.insert(1, "extract".into());
     }
     a
@@ -262,6 +262,14 @@ fn run() -> i32 {
                 .map(|l| l.trim().trim_start_matches("error: "))
                 .collect::<Vec<_>>()
                 .join("; ");
+            // clap repite el argumento que sobra: en `web` puede ser una URL.
+            let first = if std::env::args_os().nth(1).is_some_and(|c| c == "web")
+                && first.contains("://")
+            {
+                "invalid arguments for `web`: expected exactly one URL".into()
+            } else {
+                first
+            };
             return emit_err(
                 &TzError::new(
                     Code::Args,
@@ -477,9 +485,10 @@ fn parse_guarded(label: &str, parse: impl FnOnce() -> Res<Doc>) -> Res<Doc> {
 fn web_cmd(url: &str, x: &ExtractArgs) -> i32 {
     safety::limit_allocations(x.c.max_mem_mb);
     safety::limit_memory(x.c.max_mem_mb);
-    safety::watchdog(x.c.timeout_ms);
+    // Con margen: si vence la red, informa ella y el vigilante no repite el error.
+    safety::watchdog(x.c.timeout_ms.saturating_add(500));
     let budget = x.max_tokens.or_else(|| x.query.as_ref().map(|_| 2000));
-    let read = || {
+    let read = || -> Res<(String, Extracted)> {
         check_selectors(x)?;
         let page = web::read(url, x.c.timeout_ms)?;
         let doc = parse_guarded("web", || match page.kind {
@@ -490,7 +499,7 @@ fn web_cmd(url: &str, x: &ExtractArgs) -> i32 {
     };
     match read() {
         Ok((origin, Extracted::Match(piece))) => {
-            warn("web", &piece, true);
+            warn("web", &piece, true, MORE_WEB);
             out(&envelope(&origin, &piece));
             0
         }
@@ -499,7 +508,13 @@ fn web_cmd(url: &str, x: &ExtractArgs) -> i32 {
             warn_no_match("web", x.query.as_deref().unwrap_or_default());
             0
         }
-        Err(e) => emit_err(&e, None),
+        Err(mut e) => {
+            // `tamiz outline` y `--pages` no sirven para una URL.
+            if e.action.contains("outline") {
+                e.action = MORE_WEB.into();
+            }
+            emit_err(&e, None)
+        }
     }
 }
 
@@ -763,11 +778,14 @@ fn with_page_marks(nodes: Vec<doc::Node>) -> Vec<doc::Node> {
     out
 }
 
-fn warn(path: &str, p: &Piece, wrapped: bool) {
+const MORE_LOCAL: &str = "request the rest with --section/--pages/--table (see `tamiz outline`)";
+const MORE_WEB: &str = "narrow with --section/--table/--query; list section ids with --max-tokens 300 --on-overflow outline";
+
+fn warn(path: &str, p: &Piece, wrapped: bool, more: &str) {
     let mut e = std::io::stderr().lock();
     if let Some((total, pol)) = p.fitted.truncated {
         let w = json!({"warning": {"code": "TRUNCATED", "path": path, "policy": pol.name(), "shown_tokens": p.fitted.tokens, "total_tokens": total,
-            "suggested_action": "request the rest with --section/--pages/--table (see `tamiz outline`)"}});
+            "suggested_action": more}});
         let _ = writeln!(e, "{w}");
     }
     drop(e);
@@ -844,7 +862,7 @@ fn extract(paths: &[String], lim: &Limits, x: &ExtractArgs) -> i32 {
                 ok += 1;
                 // Sobre si hay lote, --sandbox o riesgo medio/alto.
                 let wrap = batch || x.sandbox || p == "-" || piece.risk.at_least_medium();
-                warn(p, &piece, wrap);
+                warn(p, &piece, wrap, MORE_LOCAL);
                 if wrap {
                     s.push_str(&envelope(p, &piece))
                 } else {

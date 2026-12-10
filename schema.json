@@ -65,12 +65,12 @@
         "--max-mem-mb": {"type": "int", "default": 4096}
       },
       "reads": "one GET; UTF-8 text/html or application/json chosen by Content-Type; max 8 MiB body, 3 redirects; links, scripts and page resources are never loaded",
-      "out": "always in the `<untrusted_document>` envelope; source is the final scheme and host. Section ids: --max-tokens N --on-overflow outline. Errors and warnings never quote the URL or the page"
+      "out": "always in the `<untrusted_document>` envelope (empty stdout if --query finds nothing); source is the final scheme and host. Section ids: --max-tokens N --on-overflow outline. Errors and warnings never quote the URL or the page"
     }
   },
   "stderr": {
     "error": "{\"error\":{code,exit,message,suggested_action,path?}}",
-    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK,...}} (exit stays 0)"
+    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|NO_MATCH,...}} (exit stays 0)"
   },
   "exit_codes": {
     "0": "ok (batch: at least one file ok)", "1": "INTERNAL", "2": "INVALID_ARGS (web: destination not allowed)", "3": "IO (web: DNS, connection, TLS, HTTP status)", "4": "UNSUPPORTED_FORMAT",
