@@ -1,10 +1,9 @@
 # Relevo para Claude · 2026-12-10
 
-**Estado.** `r-15-contrato-web` es la cabeza de la PR #1 y acumula todos los
-entregables anteriores, incluidas las correcciones de la revisión (`revision-pr1`,
-incorporada el 2026-12-10 con avance rápido y autorización del mantenedor). Ejecuta `git status -sb` y `git log -5 --oneline` antes de editar. No tocar
-`.codex/` ni `docs/research/mcp.md`: son archivos locales ajenos a la entrega. No
-hacer push a `master`.
+**Estado.** La PR #1 está fusionada en `master` (`adf550a`, 2026-12-10) con todos los
+entregables anteriores. Parte de `master` en una rama nueva. Ejecuta `git status -sb` y
+`git log -5 --oneline` antes de editar. No tocar `.codex/` ni `docs/research/mcp.md`:
+son archivos locales ajenos a la entrega. No hacer push a `master`.
 
 | Paso | Estado |
 |---|---|
@@ -13,33 +12,11 @@ hacer push a `master`.
 | Publicación en rama | `r-15-contrato-web` y `revision-pr1` en GitHub |
 | Correcciones dentro de la PR #1 | Hecho el 2026-12-10 |
 | Aceptación manual de R-11 | Hecha el 2026-12-10 en Claude Desktop 18.57950.2; evidencia en el [roadmap](ROADMAP.md) |
-| Fusión en `master` | **Pendiente**: requiere autorización expresa |
-
-## Integración en GitHub: PR #1 en borrador
-
-En `JOSE94M/tamiz`, la PR #1 propone `r-15-contrato-web` → `master`. Es un
-borrador acumulativo, no una fusión ni una asignación automática a un agente.
-En el corte del 2026-12-09 a las 10:08 UTC, todas las puntas de las ramas
-locales eran ancestros de la rama de relevo. Algunas no tienen una rama
-remota homónima, pero **sus commits sí están en GitHub**.
-
-Para el agente que reciba el encargo de integrar:
-
-1. Ejecuta `git fetch origin` y `git log --oneline --branches --not --remotes=origin`.
-   Si el segundo comando no imprime nada, no hay commits de ramas locales sin
-   publicar. Los archivos sin seguimiento son otra cosa y no deben añadirse.
-2. Revisa `gh pr view 1` y `git diff --stat origin/master...origin/r-15-contrato-web`.
-   Revisa el diff completo, no solo el último commit de documentación.
-3. Comprueba `gh pr checks 1` sobre la punta vigente. CI verde no acredita
-   los puntos pendientes de R-02.
-4. No actives auto-merge. El mantenedor decide cuándo dar por revisado el
-   conjunto y autorizar su fusión. Si continúas el desarrollo de R-15 mientras
-   se revisa el borrador, usa una **rama hija** para no ampliar la PR #1.
+| Fusión en `master` | Hecha el 2026-12-10 (`adf550a`), autorizada por el mantenedor y con CI verde en la rama |
 
 ## Prioridad actual: consolidar el extractor documental
 
-La PR #1 está revisada y corregida. Queda la decisión del mantenedor
-sobre la fusión en `master`.
+No queda trabajo en la cola activa: lo siguiente lo decide el mantenedor.
 No empezar R-15 por defecto: pertenece al rumbo futuro `doc → web → db`.
 El diseño se conserva para cuando se decida iniciar esa etapa. R-02 sigue última.
 
