@@ -20,6 +20,7 @@
 
 use crate::doc::{Block, Doc, Node};
 use crate::error::{Res, TzError};
+use crate::formats::pdf_inflate::{Inflate, prescan_load_streams};
 use crate::safety::Limits;
 use pdf_extract::content::{Content, Operation};
 use pdf_extract::{
@@ -33,6 +34,8 @@ use std::sync::LazyLock;
 
 /// Tope de operaciones emitidas por página (bombas de XObject anidados).
 const OP_BUDGET: usize = 2_000_000;
+/// Limita la memoria temporal que `lopdf::Content::decode` puede amplificar.
+const MAX_CONTENT_STREAM_BYTES: u64 = 8 << 20;
 const MAX_FORM_DEPTH: usize = 12;
 const MAX_RECTS: usize = 4000;
 /// Marca del primer componente de color de un marcador de texto.
@@ -59,43 +62,53 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     }
 
     // Todo flujo que lopdf o pdf-extract puedan descomprimir (contenido,
-    // formularios, fuentes, CMaps) se mide con tope antes de usarlo.
-    for obj in pdf.objects.values() {
+    // formularios, fuentes, CMaps) se mide con tope antes de usarlo. Las
+    // imágenes no se decodifican nunca, salvo que se usen como /Contents de
+    // una página: la reescritura las leería sin mirar su /Subtype.
+    let pages: Vec<(u32, ObjectId)> = pdf.get_pages().into_iter().collect();
+    let contents: BTreeSet<ObjectId> = pages
+        .iter()
+        .flat_map(|&(_, pid)| pdf.get_page_contents(pid))
+        .collect();
+    for (id, obj) in &pdf.objects {
         if let Object::Stream(st) = obj {
             let image = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
                 == Some(b"Image".as_slice());
-            if !image
-                && st
-                    .filters()
-                    .ok()
-                    .and_then(|f| f.first().map(|f| f == b"FlateDecode"))
-                    .unwrap_or(false)
-            {
-                budget.measure(&st.content)?;
+            if !image || contents.contains(id) {
+                let subtype = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok());
+                let content = contents.contains(id) || subtype == Some(b"Form".as_slice());
+                let measured = budget.measure_stream(st)?;
+                if content && measured.bytes > MAX_CONTENT_STREAM_BYTES {
+                    return Err(TzError::limit(format!(
+                        "pdf content stream exceeds {} MiB",
+                        MAX_CONTENT_STREAM_BYTES >> 20
+                    )));
+                }
+                if content && measured.invalid_raw {
+                    return Err(TzError::parse("pdf: invalid compressed content stream"));
+                }
             }
         }
     }
 
-    let pages: Vec<(u32, ObjectId)> = pdf.get_pages().into_iter().collect();
     let off_ocgs = off_ocgs(&pdf);
-    let mut infos = Vec::with_capacity(pages.len());
-    for &(_, pid) in &pages {
-        let info = rewrite_page(&pdf, pid, &off_ocgs);
-        let crop = info.crop;
-        let has_image = info.has_image;
-        install_page(&mut pdf, pid, info);
-        infos.push((crop, has_image));
-    }
-
     let mut col = Collector::default();
     let mut data = Vec::with_capacity(pages.len());
-    for (&(num, _), &(crop, has_image)) in pages.iter().zip(&infos) {
+    for &(num, pid) in &pages {
+        let info = rewrite_page(&pdf, pid, &off_ocgs);
+        let (crop, has_image) = (info.crop, info.has_image);
         col.start(crop);
-        // pdf-extract entra en pánico con fuentes raras: se pierde el resto de
-        // esa página, no el documento.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            pdf_extract::output_doc_page(&pdf, &mut col, num)
-        }));
+        if let Some((sid, original)) = install_page(&mut pdf, pid, info) {
+            // Una fuente que falla puede interrumpir esta página.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                pdf_extract::output_doc_page(&pdf, &mut col, num)
+            }));
+            // Las siguientes páginas deben resolver recursos sobre el PDF original.
+            if let Ok(page) = pdf.get_object_mut(pid) {
+                *page = original;
+            }
+            pdf.objects.remove(&sid);
+        }
         let (lines, visible) = col.finish();
         data.push(PageData {
             lines,
@@ -111,84 +124,6 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     doc.needs_ocr = data.iter().any(|p| p.has_image && p.visible_chars < 20);
     build(&mut doc, data);
     Ok(doc)
-}
-
-/// Topes de descompresión (bombas Flate): por flujo y por documento.
-const MAX_STREAM_BYTES: u64 = 64 << 20;
-const MAX_DOC_INFLATE: u64 = 256 << 20;
-
-#[derive(Default)]
-struct Inflate {
-    total: u64,
-}
-
-impl Inflate {
-    /// Cuenta los bytes que daría descomprimir `data` (zlib), sin guardarlos.
-    /// Un flujo corrupto no cuenta: quien lo use después fallará igual.
-    fn measure(&mut self, data: &[u8]) -> Res<()> {
-        use std::io::Read;
-        let mut dec = flate2::read::ZlibDecoder::new(data).take(MAX_STREAM_BYTES + 1);
-        let mut buf = vec![0u8; 64 << 10];
-        let mut n = 0u64;
-        loop {
-            match dec.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(k) => n += k as u64,
-            }
-        }
-        if n > MAX_STREAM_BYTES {
-            return Err(TzError::limit(format!(
-                "pdf stream inflates beyond {} MiB",
-                MAX_STREAM_BYTES >> 20
-            )));
-        }
-        self.total += n;
-        if self.total > MAX_DOC_INFLATE {
-            return Err(TzError::limit(format!(
-                "pdf streams inflate beyond {} MiB in total",
-                MAX_DOC_INFLATE >> 20
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// Mide en los bytes crudos los flujos /ObjStm y /XRef comprimidos con Flate,
-/// que lopdf descomprime durante la carga (antes de que podamos intervenir).
-fn prescan_load_streams(bytes: &[u8], budget: &mut Inflate) -> Res<()> {
-    let mut i = 0;
-    while let Some(off) = find(&bytes[i..], b"stream") {
-        let at = i + off;
-        i = at + 6;
-        if at >= 3 && &bytes[at - 3..at] == b"end" {
-            continue;
-        }
-        let data = match bytes.get(i..) {
-            Some([b'\r', b'\n', ..]) => i + 2,
-            Some([b'\n', ..]) | Some([b'\r', ..]) => i + 1,
-            _ => continue,
-        };
-        let from = at.saturating_sub(4096);
-        let head = &bytes[from..at];
-        let dict = match rfind(head, b"obj") {
-            Some(p) => &head[p..],
-            None => head,
-        };
-        if (find(dict, b"/ObjStm").is_some() || find(dict, b"/XRef").is_some())
-            && find(dict, b"/FlateDecode").is_some()
-        {
-            budget.measure(&bytes[data..])?;
-        }
-    }
-    Ok(())
-}
-
-fn find(h: &[u8], n: &[u8]) -> Option<usize> {
-    h.windows(n.len()).position(|w| w == n)
-}
-
-fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
-    h.windows(n.len()).rposition(|w| w == n)
 }
 
 fn has_encrypt_marker(bytes: &[u8]) -> bool {
@@ -254,12 +189,14 @@ fn rect_of(doc: &Document, o: Option<&Object>) -> Option<[f64; 4]> {
 }
 
 fn stream_ops(s: &Stream) -> Option<Vec<Operation>> {
+    let decoded;
     let raw = if s.filters().is_ok() {
-        s.decompressed_content().ok()?
+        decoded = s.decompressed_content().ok()?;
+        &decoded
     } else {
-        s.content.clone()
+        &s.content
     };
-    Content::decode(&raw).ok().map(|c| c.operations)
+    Content::decode(raw).ok().map(|c| c.operations)
 }
 
 /// Grupos de contenido opcional apagados por defecto (/OCProperties /D /OFF).
@@ -412,7 +349,8 @@ fn rewrite_page(doc: &Document, pid: ObjectId, off: &BTreeSet<ObjectId>) -> Page
     }
 }
 
-fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
+fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) -> Option<(ObjectId, Object)> {
+    let mut page = pdf.get_dictionary(pid).ok()?.clone();
     let bytes = Content {
         operations: info.ops,
     }
@@ -425,15 +363,76 @@ fn install_page(pdf: &mut Document, pid: ObjectId, info: PageInfo) {
     }
     let mut res = Dictionary::new();
     res.set("Font", Object::Dictionary(fonts));
-    if let Ok(page) = pdf.get_object_mut(pid).and_then(|o| o.as_dict_mut()) {
-        page.set("Contents", Object::Reference(sid));
-        page.set("Resources", Object::Dictionary(res));
-        if !info.has_media {
-            page.set(
-                "MediaBox",
-                Object::Array(info.crop.iter().map(|&v| Object::Real(v as f32)).collect()),
+    page.set("Contents", Object::Reference(sid));
+    page.set("Resources", Object::Dictionary(res));
+    if !info.has_media {
+        page.set(
+            "MediaBox",
+            Object::Array(info.crop.iter().map(|&v| Object::Real(v as f32)).collect()),
+        );
+    }
+    let Ok(slot) = pdf.get_object_mut(pid) else {
+        pdf.objects.remove(&sid);
+        return None;
+    };
+    Some((sid, std::mem::replace(slot, Object::Dictionary(page))))
+}
+
+fn sanitize_font_encoding(font: &mut Object, doc: &Document) {
+    let Ok(dict) = font.as_dict_mut() else { return };
+    if dget(doc, dict, b"Subtype").and_then(|o| o.as_name().ok()) == Some(b"Type0") {
+        let valid_descendant = dget(doc, dict, b"DescendantFonts")
+            .and_then(|o| o.as_array().ok())
+            .and_then(|a| a.first())
+            .and_then(|o| deref(doc, o))
+            .and_then(|o| o.as_dict().ok())
+            .is_some();
+        let valid_encoding = matches!(dget(doc, dict, b"Encoding"), Some(Object::Stream(_)))
+            || matches!(
+                dget(doc, dict, b"Encoding").and_then(|o| o.as_name().ok()),
+                Some(b"Identity-H" | b"Identity-V"),
             );
+        if !valid_descendant || !valid_encoding {
+            // pdf-extract exige estructuras CID completas y paniquea si faltan.
+            *font = Object::Dictionary(Dictionary::from_iter([
+                (b"Type".to_vec(), Object::Name(b"Font".to_vec())),
+                (b"Subtype".to_vec(), Object::Name(b"Type1".to_vec())),
+                (b"BaseFont".to_vec(), Object::Name(b"Helvetica".to_vec())),
+                (
+                    b"Encoding".to_vec(),
+                    Object::Name(b"WinAnsiEncoding".to_vec()),
+                ),
+            ]));
         }
+        return;
+    }
+    let Ok(encoding) = dict.get(b"Encoding") else {
+        return;
+    };
+    match encoding {
+        Object::Name(name)
+            if !matches!(
+                name.as_slice(),
+                b"MacRomanEncoding" | b"MacExpertEncoding" | b"WinAnsiEncoding"
+            ) =>
+        {
+            // pdf-extract hace panic ante nombres de Encoding desconocidos.
+            // Quitar el valor conserva el fallback PDF de la fuente.
+            dict.remove(b"Encoding");
+        }
+        Object::Dictionary(enc) => {
+            if let Ok(Object::Name(base)) = enc.get(b"BaseEncoding")
+                && !matches!(
+                    base.as_slice(),
+                    b"MacRomanEncoding" | b"MacExpertEncoding" | b"WinAnsiEncoding"
+                )
+            {
+                let mut enc = enc.clone();
+                enc.set("BaseEncoding", Object::Name(b"WinAnsiEncoding".to_vec()));
+                dict.set("Encoding", Object::Dictionary(enc));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -653,19 +652,20 @@ impl<'a> Rewriter<'a> {
     fn font(&mut self, res: Option<&'a Dictionary>, name: &[u8]) -> Option<Vec<u8>> {
         let fonts = ddict(self.doc, res?, b"Font")?;
         let idx = match fonts.get(name).ok()? {
-            Object::Reference(id) => {
-                deref(self.doc, &Object::Reference(*id))?.as_dict().ok()?;
-                match self.font_ids.get(id) {
-                    Some(&i) => i,
-                    None => {
-                        self.fonts.push(Object::Reference(*id));
-                        self.font_ids.insert(*id, self.fonts.len() - 1);
-                        self.fonts.len() - 1
-                    }
+            Object::Reference(id) => match self.font_ids.get(id) {
+                Some(&i) => i,
+                None => {
+                    let mut font = deref(self.doc, &Object::Reference(*id))?.clone();
+                    sanitize_font_encoding(&mut font, self.doc);
+                    self.fonts.push(font);
+                    self.font_ids.insert(*id, self.fonts.len() - 1);
+                    self.fonts.len() - 1
                 }
-            }
+            },
             Object::Dictionary(d) if self.fonts.len() < 10_000 => {
-                self.fonts.push(Object::Dictionary(d.clone()));
+                let mut font = Object::Dictionary(d.clone());
+                sanitize_font_encoding(&mut font, self.doc);
+                self.fonts.push(font);
                 self.fonts.len() - 1
             }
             _ => return None,
@@ -805,6 +805,9 @@ impl<'a> Rewriter<'a> {
 
 #[derive(Debug, Clone)]
 struct Line {
+    // Byte offsets and visible glyph edges, discarded when the page finishes.
+    spans: Vec<(usize, f64, f64)>,
+    table: Option<Vec<Vec<String>>>,
     text: String,
     x0: f64,
     x1: f64,
@@ -844,7 +847,7 @@ impl Collector {
 
     fn finish(&mut self) -> (Vec<Line>, usize) {
         self.flush();
-        (std::mem::take(&mut self.lines), self.visible)
+        (page_tables(std::mem::take(&mut self.lines)), self.visible)
     }
 
     fn flush(&mut self) {
@@ -1015,6 +1018,14 @@ impl OutputDev for Collector {
                 if x - l.x1 > 0.15 * ys && !l.text.ends_with(' ') {
                     l.text.push(' ');
                 }
+                if x - l.x1 > 1.5 * adv.max(ys * 0.3) && l.spans.len() <= 30 {
+                    if l.spans.is_empty() {
+                        l.spans.push((0, l.x0, l.x1));
+                    }
+                    l.spans.push((l.text.len(), x, end));
+                } else if let Some(span) = l.spans.last_mut() {
+                    span.2 = span.2.max(end);
+                }
                 l.text.push_str(ch);
                 l.x1 = l.x1.max(end);
                 l.any = l.any.max(ys);
@@ -1024,6 +1035,8 @@ impl OutputDev for Collector {
             }
             None => {
                 self.cur = Some(Line {
+                    spans: Vec::new(),
+                    table: None,
                     text: ch.to_string(),
                     x0: x,
                     x1: end,
@@ -1038,6 +1051,62 @@ impl OutputDev for Collector {
 }
 
 // ───────────────────────── maquetación ─────────────────────────
+
+// A candidate requires three consecutive aligned rows. Keep original lines on doubt.
+fn page_tables(lines: Vec<Line>) -> Vec<Line> {
+    fn cells(l: &Line) -> impl Iterator<Item = &str> {
+        l.spans
+            .iter()
+            .enumerate()
+            .map(|(i, s)| l.text[s.0..l.spans.get(i + 1).map_or(l.text.len(), |n| n.0)].trim())
+    }
+    let candidate = |l: &Line| {
+        (2..=30).contains(&l.spans.len())
+            && cells(l).map(|s| s.chars().count()).sum::<usize>() < 40 * l.spans.len()
+    };
+    let mut result = Vec::new();
+    let mut lines = lines.into_iter().peekable();
+    while let Some(mut first) = lines.next() {
+        if candidate(&first) {
+            let mut rows = Vec::new();
+            let mut y = first.y;
+            while let Some(l) = lines.peek() {
+                if l.spans.len() != first.spans.len()
+                    || !candidate(l)
+                    || !(0.0..=3.0 * first.any.max(l.any)).contains(&(y - l.y))
+                    || !l
+                        .spans
+                        .iter()
+                        .zip(&first.spans)
+                        .all(|(a, b)| (a.1 - b.1).abs() <= 2.0 || (a.2 - b.2).abs() <= 2.0)
+                {
+                    break;
+                }
+                y = l.y;
+                rows.push(lines.next().unwrap());
+            }
+            if rows.len() >= 2 {
+                first.table = Some(
+                    std::iter::once(&first)
+                        .chain(&rows)
+                        .map(|r| cells(r).map(str::to_owned).collect())
+                        .collect(),
+                );
+            } else {
+                first.spans = Vec::new();
+                result.push(first);
+                for mut r in rows {
+                    r.spans = Vec::new();
+                    result.push(r);
+                }
+                continue;
+            }
+        }
+        first.spans = Vec::new();
+        result.push(first);
+    }
+    result
+}
 
 struct PageData {
     lines: Vec<Line>,
@@ -1232,6 +1301,9 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
                 .lines
                 .into_iter()
                 .filter(|l| {
+                    if l.table.is_some() {
+                        return true;
+                    }
                     if PAGE_WORD.is_match(&l.text) || repeated_place(l) {
                         return false;
                     }
@@ -1474,6 +1546,18 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
         // Título repetido descartado (y sus líneas de continuación).
         let mut dropped: Option<&Line> = None;
         for (l, &k) in lines.iter().zip(ks) {
+            if let Some(rows) = &l.table {
+                flush(cur.take(), doc);
+                dropped = None;
+                doc.nodes.push(Node::on_page(
+                    Block::Table {
+                        name: None,
+                        rows: rows.clone(),
+                    },
+                    page,
+                ));
+                continue;
+            }
             if let (Some(d), Kind::Head(None)) = (dropped, k)
                 && (l.size - d.size).abs() <= 0.5
                 && d.y - l.y <= 1.6 * lead * d.size.max(l.size)
@@ -1712,9 +1796,69 @@ mod tests {
     }
 
     #[test]
+    fn pdf_rejects_invalid_raw_deflate_page_content() {
+        let mut pdf = Document::load_mem(&fixture("pdf_structure.pdf")).unwrap();
+        let page = pdf.get_pages()[&1];
+        let id = pdf.get_page_contents(page)[0];
+        let stream = pdf.get_object_mut(id).unwrap().as_stream_mut().unwrap();
+        stream.set_content(vec![0, 0, 7]);
+        stream
+            .dict
+            .set("Filter", Object::Name(b"FlateDecode".to_vec()));
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        assert_eq!(
+            parse(&bytes, &Limits::default()).unwrap_err().code,
+            Code::Parse
+        );
+    }
+
+    #[test]
     fn pdf_malformed_is_parse_error() {
         let e = parse(b"%PDF-1.4\n garbage \n%%EOF", &Limits::default()).unwrap_err();
         assert_eq!(e.code, Code::Parse);
+    }
+
+    #[test]
+    fn pdf_type0_preserves_unicode_mapping() {
+        use pdf_extract::dictionary;
+        let mut d = Document::with_version("1.5");
+        let descriptor = d.add_object(dictionary! { "Type" => "FontDescriptor" });
+        let cid = d.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "Example",
+            "FontDescriptor" => descriptor,
+        });
+        let descendants = d.add_object(Object::Array(vec![cid.into()]));
+        let encoding = d.add_object(Object::Name(b"Identity-H".to_vec()));
+        let unicode = d.add_object(Stream::new(
+            Dictionary::new(),
+            b"begincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n1 beginbfchar\n<0001> <732B>\nendbfchar\nendcmap\n".to_vec(),
+        ));
+        let font = d.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Example",
+            "DescendantFonts" => descendants, "Encoding" => encoding, "ToUnicode" => unicode,
+        });
+        let content = d.add_object(Stream::new(
+            Dictionary::new(),
+            b"BT /F1 12 Tf 72 700 Td <00010001> Tj ET".to_vec(),
+        ));
+        let pages = d.new_object_id();
+        let page = d.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content, "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        });
+        d.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+            }),
+        );
+        let root = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        d.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        d.save_to(&mut bytes).unwrap();
+        let doc = parse(&bytes, &Limits::default()).unwrap();
+        assert_eq!(all_text(&doc).trim(), "猫猫");
     }
 
     /// Formulario que se invoca a sí mismo (ciclo) y se coloca con /Matrix:
@@ -1855,9 +1999,21 @@ mod tests {
         assert!(LEADER.is_match("Presentación ........ 3"));
     }
 
-    /// Bomba Flate: un flujo de contenido que se infla a 80 MiB → RESOURCE_LIMIT.
+    /// Bomba Flate: un flujo de contenido que se infla a 80 MiB → RESOURCE_LIMIT,
+    /// también si se declara imagen (la reescritura lo leería igual).
     #[test]
     fn pdf_inflate_bomb_is_limited() {
+        use pdf_extract::dictionary;
+        for dict in [
+            dictionary! { "Filter" => "FlateDecode" },
+            dictionary! { "Filter" => "FlateDecode", "Subtype" => "Image" },
+        ] {
+            let e = parse(&bomb_pdf(dict), &Limits::default()).unwrap_err();
+            assert_eq!(e.code, Code::Limit, "{}", e.msg);
+        }
+    }
+
+    fn bomb_pdf(dict: Dictionary) -> Vec<u8> {
         use pdf_extract::dictionary;
         use std::io::Write;
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -1867,10 +2023,7 @@ mod tests {
         }
         let packed = z.finish().unwrap();
         let mut d = Document::with_version("1.5");
-        let content = d.add_object(Stream::new(
-            dictionary! { "Filter" => "FlateDecode" },
-            packed,
-        ));
+        let content = d.add_object(Stream::new(dict, packed));
         let pages_id = d.new_object_id();
         let page = d.add_object(dictionary! {
             "Type" => "Page", "Parent" => pages_id, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()], "Contents" => content,
@@ -1885,19 +2038,7 @@ mod tests {
         d.trailer.set("Root", cat);
         let mut buf = Vec::new();
         d.save_to(&mut buf).unwrap();
-        let e = parse(&buf, &Limits::default()).unwrap_err();
-        assert_eq!(e.code, Code::Limit, "{}", e.msg);
-        // El total por documento también tiene tope.
-        let mut b = Inflate {
-            total: MAX_DOC_INFLATE - 10,
-        };
-        let small = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-        let mut small = small;
-        small.write_all(&[0u8; 100]).unwrap();
-        assert_eq!(
-            b.measure(&small.finish().unwrap()).unwrap_err().code,
-            Code::Limit
-        );
+        buf
     }
 
     #[test]

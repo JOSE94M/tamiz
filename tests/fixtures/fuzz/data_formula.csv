@@ -1,0 +1,4 @@
+name,value
+normal,1
+=HYPERLINK("https://example.invalid","click"),+cmd|
+"unterminated,cell

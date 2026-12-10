@@ -3,11 +3,15 @@
 use crate::doc::{Block, Doc, Node};
 use crate::error::{Res, TzError};
 use serde_json::{Map, Value};
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::Read;
+use std::rc::Rc;
 
 /// Límites de tabla JSON: por encima se devuelve el JSON compacto como código (evita matrices enormes).
 const MAX_TABLE_COLS: usize = 2_000;
 const MAX_TABLE_CELLS: usize = 2_000_000;
+const MAX_SCHEMA_STRING_BYTES: usize = 16 * 1024;
 
 /// CSV o TSV (`delim`). Sin tratamiento de cabecera: la primera fila va como cualquier otra.
 pub fn csv(text: &str, delim: u8) -> Res<Doc> {
@@ -88,6 +92,159 @@ pub fn json(text: &str) -> Res<Doc> {
     Ok(doc)
 }
 
+/// JSON de esquema: consume el flujo entero, pero solo conserva `sample`
+/// elementos por forma de array. La profundidad está limitada antes de
+/// descender, evitando recursión hostil.
+pub fn json_schema<R: Read>(reader: R, sample: usize) -> Res<(Doc, crate::risk::Risk)> {
+    let input = std::io::BufReader::with_capacity(64 * 1024, reader);
+    let mut de = serde_json::Deserializer::from_reader(input);
+    de.disable_recursion_limit();
+    let scanner = Rc::new(RefCell::new(crate::risk::StreamScanner::new()));
+    let value = SchemaSeed {
+        depth: 0,
+        sample: sample.max(1),
+        scanner: scanner.clone(),
+    }
+    .deserialize(&mut de)
+    .map_err(|e| {
+        if e.to_string().contains("TAMIZ_DEPTH_LIMIT") {
+            TzError::limit("JSON nesting exceeds the schema depth limit (128)")
+        } else if e.is_eof() && e.line() == 1 && e.column() == 0 {
+            TzError::new(
+                crate::error::Code::Empty,
+                "JSON input is empty",
+                "pass a non-empty JSON document",
+            )
+        } else {
+            TzError::parse(format!("json: {e}"))
+        }
+    })?;
+    de.end().map_err(|e| TzError::parse(format!("json: {e}")))?;
+    let mut doc = Doc::new("json", "application/json");
+    doc.nodes.push(Node::new(code_block(&value)));
+    let risk = Rc::try_unwrap(scanner)
+        .ok()
+        .expect("schema scanner is no longer borrowed")
+        .into_inner()
+        .finish();
+    Ok((doc, risk))
+}
+
+use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
+use std::fmt;
+
+struct SchemaSeed {
+    depth: usize,
+    sample: usize,
+    scanner: Rc<RefCell<crate::risk::StreamScanner>>,
+}
+
+impl<'de> DeserializeSeed<'de> for SchemaSeed {
+    type Value = Value;
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        if self.depth > 128 {
+            return Err(serde::de::Error::custom("TAMIZ_DEPTH_LIMIT"));
+        }
+        deserializer.deserialize_any(SchemaVisitor(self))
+    }
+}
+
+struct SchemaVisitor(SchemaSeed);
+impl<'de> Visitor<'de> for SchemaVisitor {
+    type Value = Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Value, E> {
+        Ok(Value::Bool(v))
+    }
+    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Value, E> {
+        Ok(Value::from(v))
+    }
+    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Value, E> {
+        Ok(Value::from(v))
+    }
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Value, E> {
+        Ok(Value::from(v))
+    }
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Value, E> {
+        self.0.scanner.borrow_mut().push(v);
+        Ok(Value::String(schema_sample_string(v)))
+    }
+    fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Value, E> {
+        self.0.scanner.borrow_mut().push(&v);
+        Ok(Value::String(schema_sample_string(&v)))
+    }
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_none<E: serde::de::Error>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut kept = Vec::new();
+        let mut omitted = 0usize;
+        while let Some(value) = seq.next_element_seed(SchemaSeed {
+            depth: self.0.depth + 1,
+            sample: self.0.sample,
+            scanner: self.0.scanner.clone(),
+        })? {
+            let retain = kept.len() < self.0.sample
+                || kept.len() < self.0.sample.saturating_add(32)
+                    && !kept.iter().any(|item| same_shape(item, &value));
+            if retain {
+                kept.push(value);
+            } else {
+                omitted = omitted.saturating_add(1);
+            }
+        }
+        if omitted > 0 {
+            kept.push(Value::String(format!("... (+{omitted} items omitted)")));
+        }
+        Ok(Value::Array(kept))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut out = Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            self.0.scanner.borrow_mut().push(&key);
+            let value = map.next_value_seed(SchemaSeed {
+                depth: self.0.depth + 1,
+                sample: self.0.sample,
+                scanner: self.0.scanner.clone(),
+            })?;
+            out.insert(key, value);
+        }
+        Ok(Value::Object(out))
+    }
+}
+
+fn schema_sample_string(value: &str) -> String {
+    if value.len() <= MAX_SCHEMA_STRING_BYTES {
+        return value.to_owned();
+    }
+    let mut end = MAX_SCHEMA_STRING_BYTES;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}… <{} bytes omitted>", &value[..end], value.len() - end)
+}
+
+fn same_shape(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len() && a.keys().all(|k| b.contains_key(k))
+        }
+        (Value::Array(_), Value::Array(_))
+        | (Value::String(_), Value::String(_))
+        | (Value::Bool(_), Value::Bool(_))
+        | (Value::Null, Value::Null) => true,
+        (Value::Number(a), Value::Number(b)) => {
+            (a.is_i64() || a.is_u64()) == (b.is_i64() || b.is_u64())
+        }
+        _ => false,
+    }
+}
+
 fn code_block(v: &Value) -> Block {
     Block::Code {
         lang: Some("json".into()),
@@ -149,6 +306,14 @@ mod tests {
 
     fn blocks(d: &Doc) -> Vec<Block> {
         d.nodes.iter().map(|n| n.block.clone()).collect()
+    }
+
+    #[test]
+    fn schema_samples_cap_long_string_values() {
+        let value = "x".repeat(MAX_SCHEMA_STRING_BYTES + 1024);
+        let sample = schema_sample_string(&value);
+        assert!(sample.len() < MAX_SCHEMA_STRING_BYTES + 64);
+        assert!(sample.contains("bytes omitted"));
     }
 
     #[test]

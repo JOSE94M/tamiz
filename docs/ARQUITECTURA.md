@@ -1,0 +1,105 @@
+# Arquitectura de tamiz
+
+Mapa para orientarse antes de tocar código. Es la fuente de verdad del *porqué*
+y del *dónde*; el *qué hace cada función* está en el propio código.
+Regenerar el grafo de módulos si cambia:
+
+```bash
+for f in src/*.rs src/formats/*.rs; do echo "$f: $(grep -oE 'crate::[a-z_]+' "$f" | sort -u | tr '\n' ' ')"; done
+```
+
+## Pipeline de `extract` (orden invariante)
+
+```mermaid
+flowchart LR
+  A[main::expand<br/>rutas y globs] --> B[main::load<br/>tope tamaño · StdoutMute]
+  B --> C[formats::parse<br/>detección por bytes/extensión]
+  C --> D[parser de formato<br/>límites zip/inflate · texto oculto fuera]
+  D --> E[Doc::finalize<br/>Unicode invisible · ids de sección]
+  E --> F[risk::assess<br/>firmas de inyección]
+  F -->|block + riesgo ≥ medio| X[[exit 16]]
+  F --> G[select::apply<br/>--section --pages --table --sheet]
+  G --> S[search::apply<br/>--query BM25]
+  S --> H[risk::redact<br/>si --on-injection redact]
+  H --> I[render::choose_auto<br/>coste por nodo]
+  I --> J[select::fit<br/>--max-tokens · on-overflow]
+  J --> K[main::envelope<br/>untrusted_document · id = hash]
+```
+
+`probe` y `outline` comparten B→F y terminan en `probe::probe` / `probe::outline`
+(JSON). Un único punto de salida de errores: `main::emit_err` (JSON en stderr,
+código de `error::Code`). `main` envuelve todo en `catch_unwind`: un pánico es
+código 1, no un aborto.
+
+Excepción controlada para `extract --schema-only`: `main::load_json_schema`
+aplica el límite de bytes y abre archivo/stdin como flujo; `data::json_schema`
+usa `BufReader` y un `serde::de::Visitor` que compacta arrays mientras los lee.
+Un escáner de riesgo acotado procesa también claves y valores omitidos; el
+resultado compacto vuelve a `Doc::finalize` y al resto del pipeline común.
+
+## Módulos y dependencias
+
+```mermaid
+flowchart TD
+  main --> formats & risk & select & render & probe & safety & error & doc
+  formats --> doc & error & safety
+  select --> doc & error & render & tokens
+  render --> doc & error & tokens
+  probe --> doc & render
+  risk --> doc
+  safety --> error
+```
+
+| Módulo | Responsabilidad | Notas para tocarlo |
+|---|---|---|
+| `main.rs` | CLI (clap), lotes, sobre, avisos | Todo stdout se emite al final; `normalize_args` convierte `tamiz FILE` en `extract`; `-` lee una única entrada stdin bajo los límites habituales. |
+| `error.rs` | `Code` (exit) y `TzError` con `suggested_action` | Código nuevo → README, `schema.json` y skill. |
+| `safety.rs` | `Limits`, zip seguro, contador del asignador global, `RLIMIT_AS`, watchdog, `StdoutMute` | El guard de heap emite error 13 con `write`/`_exit` sin asignar; Linux descuenta del presupuesto el espacio virtual ya ocupado para que se adelante a `RLIMIT_AS`. El watchdog hace `process::exit(14)`: no apto para un servidor en el mismo proceso (ver R-11). |
+| `doc.rs` | AST común (`Block`, `Node`, `Doc`) y saneado de texto | Todo formato produce esto; lo nuevo (correo, código) también. |
+| `lib.rs` (`fuzzing`) | Wrapper oculto para dirigir bytes a `formats::parse` en cargo-fuzz | La feature está apagada por defecto; no cambia el CLI ni expone la API de los parsers. |
+| `formats/*` | Un parser por formato | `text::compact_log` limpia ANSI y agrupa duplicados consecutivos antes de parsear stdin con `--input-format log`. `pdf.rs` es el más grande (~1800 líneas): `parse` → reescritura de páginas → `Collector` → `build`. `pdf_inflate.rs` mide con tope todo flujo que lopdf 0.42 pueda decodificar, imitándolo filtro a filtro (Flate con reintento raw, LZW, ASCII85); si se sube lopdf, revisar que siga imitándolo (`decoders_match_lopdf`). Lo que lopdf descomprime al cargar (`/ObjStm`, xref) se mide antes sobre los bytes crudos con un analizador léxico propio, nunca buscando texto. |
+| `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | Las regex se compilan bajo demanda y los literales obligatorios evitan evaluar firmas irrelevantes; las cargas ofuscadas sin literal seguro siempre se comprueban. El id es hash del contenido. |
+| `select.rs` | Selección y ajuste a presupuesto | `fit_nodes`: estimación por nodo + ajuste exacto; se renderiza varias veces. |
+| `search.rs` | Tokenización y ranking BM25 de fragmentos | Índice invertido ordenado por término; empate estable por posición; selectores estructurales los conserva `main`. |
+| `render.rs` | md/csv/json/yaml/xml y escape | `choose_auto` necesita el coste en tokens de cada nodo. |
+| `tokens.rs` | Conteo o200k propio, idéntico a tiktoken | Vocabulario precompilado por `build.rs` (desde `assets/o200k_base.tiktoken`) en tablas embebidas; hash compartido en `bpe_hash.rs` (incluido con `include!` a ambos lados). tiktoken-rs solo queda como dev-dependency para el test dorado `counts_match_tiktoken`. |
+| `probe.rs` | Perfil y outline en JSON | `next` guía al agente: `extract`/`outline`/`ocr`. |
+
+## Dónde cae cada historia del roadmap
+
+| Historia | Zona |
+|---|---|
+| R-01 banco | `scripts/bench.py`, `scripts/bench_corpus.py`, `docs/bench-base.json` |
+| R-02 fuzzing | `fuzz/` (nightly), wrapper opt-in en `lib.rs`, `tests/fixtures/fuzz/` |
+| R-03 tokenizador | `tokens.rs`, `bpe_hash.rs`, `build.rs`, `assets/` |
+| R-04 descompresión PDF | `formats/pdf_inflate.rs`; bucle de flujos de `pdf::parse` |
+| R-05 OOM | `safety.rs` (asignador global), `main.rs` |
+| R-06 stdin | `main::expand`/`load`, `formats::parse` (olfateo), modo log en `formats/text.rs` |
+| R-07 BM25 | `search.rs` entre `select::apply` y `select::fit`; evalúa el documento ya puntuado por riesgo |
+| R-08 esquemas | `formats/data.rs` (`serde::de::Visitor`, arrays muestreados, ventana de riesgo acotada) |
+| R-09 correo | nuevo `formats/mail.rs`; reutiliza `formats/html.rs` |
+| R-10 tablas PDF | `formats/pdf.rs`: `Collector`/`Line` (conservar *spans*) y `build` |
+| R-11 MCP | nuevo `mcp.rs`; se invoca a sí mismo como proceso hijo |
+| R-12 código | nuevo `formats/code.rs` (tree-sitter → AST común) |
+| R-13 OCR | rama de investigación; `docs/research/ocr.md` |
+
+## Frontera para los dominios futuros
+
+La dirección doc → web → SQLite, los controles de seguridad requeridos y los
+criterios de delegación viven en [DIRECCION.md](DIRECCION.md). No hay todavía
+módulos web, SQLite o diff: cada dominio necesitará historia propia antes de
+crear puntos de extensión.
+
+| Dominio futuro | Punto de integración previsto | Condición arquitectónica |
+|---|---|---|
+| `tamiz doc` | `main::expand/load`, `formats::*`, `Doc`, `risk`, `select`, `render` | R-06…R-08 ya implementadas; reutilizar el pipeline y no repetir R-04/R-05. |
+| `tamiz web` | nuevo cargador HTTP separado del parser y reutilización de `formats::parse` | Red solo explícita; validación SSRF antes y después de redirects/conexión; bytes y tiempo acotados. |
+| `tamiz db` | nuevo lector SQLite que produzca resultado acotado hacia `Doc` | Read-only real, authorizer y límites de consulta, filas, tiempo y memoria. |
+| `tamiz diff` | capa de comparación sobre documentos normalizados | Definir semántica, procedencia, evaluación de riesgo de ambas fuentes y presupuesto antes de diseñar módulo. |
+| `tamiz repo` | sin punto asignado | Aplazado; no introducir tree-sitter ni dependencia de git hasta validar necesidad. |
+
+## Pruebas
+
+- Unitarias en cada módulo; contrato e integración en `tests/cli.rs` sobre todos
+  los fixtures (`tests/fixtures/`, regenerables con `pdf_fixtures.py` y `pptx_fixtures.py`).
+- CI (`.github/workflows/`): `cargo fmt --check`, `clippy -D warnings`, `cargo test --locked`.

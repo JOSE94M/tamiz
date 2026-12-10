@@ -4,9 +4,12 @@
 Uso: python3 -I tests/fixtures/pdf_fixtures.py
 Los cifrados se hacen con Ghostscript (gs) a partir de un PDF base.
 """
+import base64
 import os
 import subprocess
+import sys
 import tempfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -20,7 +23,7 @@ def text(x, y, size, s, font="F1"):
     return b"BT /%s %g Tf %g %g Td (" % (font.encode(), size, x, y) + esc(s) + b") Tj ET\n"
 
 
-def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b"", media=b"0 0 612 792"):
+def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b"", media=b"0 0 612 792", stream_dict=b"", compress=False):
     """pages: lista de contenidos (bytes). extra_objs: {num: bytes} ya numerados desde 100."""
     objs = {}
     font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
@@ -30,7 +33,12 @@ def write_pdf(path, pages, extra_objs=None, catalog_extra=b"", resources=b"", me
     for content in pages:
         page_id, content_id = n, n + 1
         n += 2
-        objs[content_id] = b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream"
+        if compress:
+            content = zlib.compress(content, 6)
+        sd = (b" " + stream_dict) if stream_dict else b""
+        if compress:
+            sd += b" /Filter /FlateDecode"
+        objs[content_id] = b"<< /Length %d%s >>\nstream\n" % (len(content), sd) + content + b"\nendstream"
         objs[page_id] = (
             b"<< /Type /Page /Parent 2 0 R /MediaBox [%s] /Contents %d 0 R "
             b"/Resources << /Font << /F1 3 0 R >> %s >> >>" % (media, content_id, resources)
@@ -193,9 +201,176 @@ def structure():
     write_pdf(os.path.join(HERE, "pdf_structure.pdf"), [p1, p2, p3, p4, p5, p6], media=b"0 0 595 842")
 
 
+# --- Bombas de descompresión (R-04): flujos de contenido de página que se
+# expanden a > 64 MiB (el tope por flujo) y ocupan < 200 KB en disco. ---
+BOMB_LEN = 84_000_000  # ~80 MiB
+BOMB_TEXT = b"BT ET\n" * (BOMB_LEN // 6)
+BOMB_ZEROS = b"\x00" * BOMB_LEN
+BOMB_NOTE = b"BT /F1 12 Tf 72 700 Td (visible) Tj ET\n"
+
+
+def a85(data):
+    return base64.a85encode(data) + b"~>"
+
+
+def lzw_zeros(total):
+    """LZW (MSB, 9-12 bits, EarlyChange 1) de `total` ceros, sin tabla explícita:
+    sobre una tirada de un solo byte el codificador emite códigos de longitud
+    1, 2, 3, ... (código 0 y luego 258, 259, ...). Reinicia con Clear antes de llenar la tabla."""
+    bits = [(256, 9)]  # (valor, ancho); Clear inicial
+    covered = 0
+    while covered < total:
+        for k in range(1, 3801):
+            code = 0 if k == 1 else 256 + k
+            bits.append((code, width_for(max(k - 2, 0) + 258)))
+            covered += k
+            if covered >= total:
+                break
+        else:
+            bits.append((256, 12))  # tabla casi llena: Clear con 12 bits
+    bits.append((257, 12 if covered < total else width_for(max(k - 1, 0) + 258)))
+    acc = nb = 0
+    out = bytearray()
+    for v, w in bits:
+        acc = (acc << w) | v
+        nb += w
+        while nb >= 8:
+            nb -= 8
+            out.append((acc >> nb) & 0xFF)
+        acc &= (1 << nb) - 1
+    if nb:
+        out.append((acc << (8 - nb)) & 0xFF)
+    return bytes(out)
+
+
+def width_for(next_code):
+    """Ancho que usa el decodificador al leer, con EarlyChange 1."""
+    if next_code >= 2047:
+        return 12
+    if next_code >= 1023:
+        return 11
+    if next_code >= 511:
+        return 10
+    return 9
+
+
+def bomb_pdf(name, data, filters, stream_dict_extra=b""):
+    write_pdf(
+        os.path.join(HERE, name),
+        [data],
+        stream_dict=b"/Filter " + filters + stream_dict_extra,
+    )
+
+
+def bomb_a85_flate():
+    bomb_pdf("pdf_bomb_a85_flate.pdf", a85(zlib.compress(BOMB_TEXT, 9)), b"[/ASCII85Decode /FlateDecode]")
+
+
+def bomb_flate_flate():
+    inner = zlib.compress(BOMB_TEXT, 9)
+    bomb_pdf("pdf_bomb_flate_flate.pdf", zlib.compress(inner, 9), b"[/FlateDecode /FlateDecode]")
+
+
+def bomb_lzw():
+    bomb_pdf("pdf_bomb_lzw.pdf", lzw_zeros(BOMB_LEN), b"/LZWDecode")
+
+
+def raw_deflate(data):
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return c.compress(data) + c.flush()
+
+
+def bomb_badzlib():
+    bomb_pdf("pdf_bomb_badzlib.pdf", b"\x00\x00" + raw_deflate(BOMB_TEXT), b"/FlateDecode")
+
+
+def bomb_runlength():
+    # RunLength: 2 bytes -> 128 copias. Envuelto en Flate para caber en disco.
+    rl = b"\x81\x00" * (BOMB_LEN // 128)
+    bomb_pdf("pdf_bomb_runlength.pdf", zlib.compress(rl, 9), b"[/FlateDecode /RunLengthDecode]")
+
+
+def objstm_pdf(name, payload, filters):
+    """PDF con xref stream: el objeto 3 (fuente) vive en un /ObjStm cuyo flujo
+    se descomprime a > 64 MiB (relleno de espacios tras el objeto)."""
+    font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+    head = b"3 0 "
+    plain = head + font + b" " * (BOMB_LEN - len(head) - len(font))
+    objs = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [10 0 R] /Count 1 >>",
+        10: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 11 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+        11: b"<< /Length %d >>\nstream\n" % len(BOMB_NOTE) + BOMB_NOTE + b"\nendstream",
+    }
+    data = payload(plain)
+    objs[20] = (b"<< /Type /ObjStm /N 1 /First %d /Filter %s /Length %d >>\nstream\n" % (len(head), filters, len(data))
+                + data + b"\nendstream")
+    out = bytearray(b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
+    offs = {}
+    for num in sorted(objs):
+        offs[num] = len(out)
+        out += b"%d 0 obj\n" % num + objs[num] + b"\nendobj\n"
+    offs[21] = len(out)
+    rows = b""
+    for i in range(22):
+        if i == 3:
+            rows += b"\x02" + (20).to_bytes(4, "big") + (0).to_bytes(2, "big")
+        elif i in offs:
+            rows += b"\x01" + offs[i].to_bytes(4, "big") + (0).to_bytes(2, "big")
+        else:
+            rows += b"\x00" + (0).to_bytes(4, "big") + (65535 if i == 0 else 0).to_bytes(2, "big")
+    out += (b"21 0 obj\n<< /Type /XRef /Size 22 /W [1 4 2] /Root 1 0 R /Length %d >>\nstream\n" % len(rows)
+            + rows + b"\nendstream\nendobj\n")
+    out += b"startxref\n%d\n%%%%EOF\n" % offs[21]
+    with open(os.path.join(HERE, name), "wb") as f:
+        f.write(out)
+
+
+def bomb_objstm_a85():
+    objstm_pdf("pdf_bomb_objstm_a85.pdf", lambda p: a85(zlib.compress(p, 9)), b"[/ASCII85Decode /FlateDecode]")
+
+
+def bomb_objstm_badzlib():
+    objstm_pdf("pdf_bomb_objstm_badzlib.pdf", lambda p: b"\x00\x00" + raw_deflate(p), b"/FlateDecode")
+
+
+def memory_pressure():
+    pages = []
+    for i in range(1, 3001):
+        content = text(50, 760, 16, "%d. Memory test page %d" % (i, i))
+        for line in range(40):
+            content += text(50, 730 - line * 16, 10, "Unique page %d paragraph %d tests the memory limit" % (i, line))
+        pages.append(content)
+    write_pdf(os.path.join(HERE, "pdf_memory_pressure.pdf"), pages, compress=True)
+
+
+def bomb_comments_over_8mib():
+    # Un solo stream pequeño en disco; al inflarlo contiene solo comentario PDF.
+    data = b"%" + b" " * (9 * 1024 * 1024 - 2) + b"\n"
+    bomb_pdf("pdf_bomb_comments_over_8mib.pdf", zlib.compress(data, 9), b"/FlateDecode")
+
+
+BOMBS = {f.__name__: f for f in (
+    bomb_a85_flate, bomb_flate_flate, bomb_lzw, bomb_badzlib, bomb_runlength,
+    bomb_objstm_a85, bomb_objstm_badzlib)}
+
+
 if __name__ == "__main__":
-    structure()
-    multipage()
-    hidden()
-    scanned()
-    encrypted()
+    args = sys.argv[1:]
+    if args == ["bomb_comments_over_8mib"]:
+        bomb_comments_over_8mib()
+        raise SystemExit(0)
+    if args == ["memory_pressure"]:
+        memory_pressure()
+        raise SystemExit(0)
+    if args:  # p. ej. `bombs` o nombres concretos: no toca los demás fixtures
+        for n in (BOMBS if args == ["bombs"] else args):
+            BOMBS[n]()
+    else:
+        structure()
+        multipage()
+        hidden()
+        scanned()
+        encrypted()
+        for f in BOMBS.values():
+            f()

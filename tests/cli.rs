@@ -1,6 +1,7 @@
 //! Contrato M2M sobre todos los fixtures: determinismo byte a byte,
 //! stderr solo JSON, stdout vacío en error y códigos coherentes.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -12,12 +13,133 @@ fn run(args: &[&str]) -> Output {
     bin().args(args).output().expect("run tamiz")
 }
 
+fn run_with_stdin(args: &[&str], input: &[u8]) -> Output {
+    let mut child = bin()
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn tamiz");
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn stdin_text_has_stdin_source_and_file_equivalent_id() {
+    let input = b"Texto de stdin para comparar.\n";
+    let path = std::env::temp_dir().join(format!("tamiz-stdin-{}.txt", std::process::id()));
+    std::fs::write(&path, input).unwrap();
+    let file = run(&["extract", path.to_str().unwrap(), "--sandbox"]);
+    let pipe = run_with_stdin(&["extract", "-"], input);
+    let file = String::from_utf8(file.stdout).unwrap();
+    let pipe = String::from_utf8(pipe.stdout).unwrap();
+    let file_id = file
+        .split("id=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let pipe_id = pipe
+        .split("id=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(pipe_id, file_id);
+    assert!(pipe.contains("source=\"stdin\""), "{pipe}");
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
+fn stdin_empty_reports_empty_input() {
+    let o = run_with_stdin(&["extract", "-"], b"");
+    assert_eq!(
+        o.status.code(),
+        Some(10),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn stdin_obeys_max_file_limit() {
+    let o = run_with_stdin(&["extract", "-", "--max-file-mb", "0"], b"x");
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+}
+
+#[test]
+fn log_strips_ansi_and_groups_consecutive_lines() {
+    let input = b"\x1b[31merror\x1b[0m\nerror\nnext\n";
+    let o = run_with_stdin(&["extract", "-", "--input-format", "log"], input);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(out.contains("[x2] error"), "{out}");
+    assert!(!out.contains("\x1b["), "{out}");
+}
+
+#[test]
+fn stdin_binary_is_detected_by_content() {
+    let bytes = std::fs::read("tests/fixtures/pdf_multipage.pdf").unwrap();
+    let o = run_with_stdin(&["extract", "-"], &bytes);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(String::from_utf8_lossy(&o.stdout).contains("source=\"stdin\""));
+}
+
+#[test]
+fn stdin_timeout_covers_a_producer_that_stays_open() {
+    let mut child = bin()
+        .args(["extract", "-", "--timeout-ms", "100"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _open_stdin = child.stdin.take().unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(14));
+            break;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn stdin_cannot_be_combined_with_file_paths() {
+    let o = run_with_stdin(&["extract", "-", "tests/fixtures/text_notes.md"], b"x");
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty());
+}
+
 fn fixtures() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir("tests/fixtures")
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.is_file())
+        // This fixture intentionally exhausts the memory budget; it has its own test below.
+        .filter(|p| p.file_name().is_none_or(|n| n != "pdf_memory_pressure.pdf"))
         .collect();
     v.sort();
     v
@@ -75,6 +197,24 @@ fn schema_is_json() {
     assert!(o.status.success());
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert!(v["exit_codes"]["16"].is_string());
+    assert_eq!(
+        v["commands"]["extract"]["flags"]["--input-format"]["enum"][1],
+        "log"
+    );
+    assert!(
+        v["commands"]["extract"]["flags"]["--query"]["desc"]
+            .as_str()
+            .unwrap()
+            .contains("BM25")
+    );
+    assert_eq!(
+        v["commands"]["extract"]["flags"]["--schema-only"]["type"],
+        "bool"
+    );
+    assert_eq!(
+        v["commands"]["extract"]["flags"]["--schema-sample"]["default"],
+        2
+    );
 }
 
 #[test]
@@ -119,10 +259,768 @@ fn batch_envelope_and_escaping() {
 }
 
 #[test]
+fn r14_unicode_case_folding_survives_signature_prefiltering() {
+    for (name, expected_risk) in [
+        ("r14_unicode_long_s.txt", "medium"),
+        ("r14_unicode_kelvin.txt", "medium"),
+        ("r14_unicode_ascii_uppercase.txt", "medium"),
+    ] {
+        let path = format!("tests/fixtures/{name}");
+        let tagged = run(&[&path, "--on-injection", "tag"]);
+        assert_eq!(
+            tagged.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&tagged.stderr)
+        );
+        let output = String::from_utf8_lossy(&tagged.stdout);
+        assert!(
+            output.contains(&format!("risk=\"{expected_risk}\"")),
+            "{name}: {output}"
+        );
+
+        let blocked = run(&[&path, "--on-injection", "block"]);
+        assert_eq!(
+            blocked.status.code(),
+            Some(16),
+            "{name}: {}",
+            String::from_utf8_lossy(&blocked.stderr)
+        );
+        assert!(
+            blocked.stdout.is_empty(),
+            "{name}: {}",
+            String::from_utf8_lossy(&blocked.stdout)
+        );
+    }
+
+    let benign = run(&[
+        "tests/fixtures/r14_unicode_benign.txt",
+        "--on-injection",
+        "tag",
+    ]);
+    assert_eq!(
+        benign.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&benign.stderr)
+    );
+    let benign_output = String::from_utf8_lossy(&benign.stdout);
+    assert!(
+        !benign_output.contains("<untrusted_document"),
+        "{benign_output}"
+    );
+    assert!(
+        benign_output.contains("A long ſ appears")
+            && benign_output.contains("K is a temperature unit")
+    );
+}
+
+#[test]
 fn page_marks_only_on_paginated() {
     let o = run(&["tests/fixtures/pdf_multipage.pdf", "--page-marks"]);
     let s = String::from_utf8(o.stdout).unwrap();
     assert!(s.starts_with("[p.1]\n") && s.contains("\n[p.2]\n"), "{s}");
     let o = run(&["tests/fixtures/text_notes.md", "--page-marks"]);
     assert!(!String::from_utf8_lossy(&o.stdout).contains("[p."));
+}
+
+// --- R-07: contratos de búsqueda léxica ---
+
+fn run_query(path: &str, query: &str, extra: &[&str]) -> Output {
+    let mut args = vec!["extract", path, "--query", query];
+    args.extend_from_slice(extra);
+    run(&args)
+}
+
+#[test]
+fn r07_query_ranks_generic_sections_and_keeps_document_order_on_tie() {
+    let o = run_query("tests/fixtures/r07_sections.md", "cuásares radiación", &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.find("Sección alfa").unwrap() < out.find("Sección beta").unwrap(),
+        "{out}"
+    );
+    assert!(!out.contains("jardín"), "{out}");
+}
+
+#[test]
+fn r07_section_filter_is_applied_before_ranking() {
+    let o = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--section", "gamma"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("NO_MATCH"));
+}
+
+#[test]
+fn r07_pages_filter_is_applied_before_ranking() {
+    let o = run_query(
+        "tests/fixtures/pdf_multipage.pdf",
+        "renegociación",
+        &["--pages", "1", "--page-marks"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("renegociación"), "{out}");
+    assert!(out.contains("[p.1]"), "{out}");
+    assert!(!out.contains("Resultados"), "{out}");
+
+    let excluded = run_query(
+        "tests/fixtures/pdf_multipage.pdf",
+        "renegociación",
+        &["--pages", "2"],
+    );
+    assert_eq!(excluded.status.code(), Some(0));
+    assert!(excluded.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&excluded.stderr).contains("NO_MATCH"));
+}
+
+#[test]
+fn r07_query_obeys_max_tokens() {
+    let o = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--max-tokens", "12"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    let tokens = out
+        .split("tokens=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert!(tokens <= 12, "{out}");
+}
+
+#[test]
+fn r07_query_is_byte_deterministic_for_100_runs() {
+    let first = run_query("tests/fixtures/r07_sections.md", "cuásares radiación", &[]);
+    assert_eq!(first.status.code(), Some(0));
+    for _ in 0..99 {
+        let next = run_query("tests/fixtures/r07_sections.md", "cuásares radiación", &[]);
+        assert_eq!(next.stdout, first.stdout);
+        assert_eq!(next.stderr, first.stderr);
+        assert_eq!(next.status.code(), first.status.code());
+    }
+}
+
+#[test]
+fn r07_rejects_empty_and_conflicting_queries() {
+    for args in [
+        vec![
+            "extract",
+            "tests/fixtures/r07_sections.md",
+            "--query",
+            "el y de",
+        ],
+        vec![
+            "extract",
+            "tests/fixtures/r07_sections.md",
+            "--query",
+            "cuásares",
+            "--table",
+            "0",
+        ],
+        vec![
+            "extract",
+            "tests/fixtures/r07_sections.md",
+            "--query",
+            "cuásares",
+            "--sheet",
+            "Ventas",
+        ],
+    ] {
+        let o = run(&args);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "args={args:?}, stderr={}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(o.stdout.is_empty());
+    }
+}
+
+// --- R-08: compactación de esquemas JSON ---
+
+fn run_schema(path: &str, extra: &[&str]) -> Output {
+    let mut args = vec!["extract", path, "--schema-only"];
+    args.extend_from_slice(extra);
+    run(&args)
+}
+
+#[test]
+fn r08_homogeneous_arrays_keep_two_examples_and_omission_marker() {
+    let o = run_schema("tests/fixtures/r08_homogeneous.json", &["--format", "json"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("item-0") && out.contains("item-1"), "{out}");
+    assert!(!out.contains("item-2"), "{out}");
+    assert!(out.contains("(+4 items omitted)"), "{out}");
+}
+
+#[test]
+fn r08_recursive_schema_keeps_keys_and_types_without_all_records() {
+    let o = run_schema("tests/fixtures/r08_recursive.json", &["--format", "json"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    for key in [
+        "catalog",
+        "groups",
+        "name",
+        "items",
+        "sku",
+        "price",
+        "available",
+    ] {
+        assert!(out.contains(key), "missing {key}: {out}");
+    }
+    assert!(out.contains("S0") && out.contains("S1"), "{out}");
+    assert!(!out.contains("S49"), "all records were printed: {out}");
+}
+
+#[test]
+fn r08_polymorphic_arrays_keep_one_example_per_shape() {
+    let o = run_schema("tests/fixtures/r08_polymorphic.json", &["--format", "json"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("second shape") && out.contains("enabled") && out.contains("label"),
+        "{out}"
+    );
+    assert!(!out.contains("later"), "duplicate shape retained: {out}");
+}
+
+#[test]
+fn r08_sample_and_token_budgets_are_honoured() {
+    let sample = run_schema(
+        "tests/fixtures/r08_homogeneous.json",
+        &["--schema-sample", "1", "--format", "json"],
+    );
+    assert_eq!(
+        sample.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&sample.stderr)
+    );
+    let sample_out = String::from_utf8_lossy(&sample.stdout);
+    assert!(sample_out.contains("item-0"), "{sample_out}");
+    assert!(!sample_out.contains("item-1"), "{sample_out}");
+
+    let budget = run_schema(
+        "tests/fixtures/r08_recursive.json",
+        &["--max-tokens", "400", "--format", "json", "--sandbox"],
+    );
+    assert_eq!(
+        budget.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&budget.stderr)
+    );
+    let out = String::from_utf8_lossy(&budget.stdout);
+    let tokens = out
+        .split("tokens=\"")
+        .nth(1)
+        .unwrap()
+        .split('\"')
+        .next()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert!(tokens <= 400, "{out}");
+
+    let too_small = run_schema("tests/fixtures/r08_recursive.json", &["--max-tokens", "1"]);
+    assert_eq!(
+        too_small.status.code(),
+        Some(12),
+        "{}",
+        String::from_utf8_lossy(&too_small.stderr)
+    );
+    assert!(too_small.stdout.is_empty());
+}
+
+#[test]
+fn r08_deep_nesting_is_limit_error_13() {
+    let path = std::env::temp_dir().join(format!("tamiz-r08-deep-{}.json", std::process::id()));
+    std::fs::write(&path, format!("{}0{}", "[".repeat(130), "]".repeat(130))).unwrap();
+    let o = run_schema(path.to_str().unwrap(), &[]);
+    std::fs::remove_file(path).ok();
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn r08_injection_in_omitted_values_still_marks_the_output() {
+    let o = run_schema(
+        "tests/fixtures/r08_injection.json",
+        &["--schema-sample", "1"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("risk=\"medium\""),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+}
+
+#[test]
+fn r08_schema_only_reads_bounded_stdin() {
+    let output = run_with_stdin(
+        &["extract", "-", "--schema-only", "--format", "json"],
+        br#"[{"kind":"a"},{"kind":"b"},{"kind":"c"}]"#,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("a") && text.contains("b") && text.contains("(+1 items omitted)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn r08_schema_only_oversized_stdin_is_limit_error_13() {
+    // Poco más de 1 MiB: lo que sobra cabe en la tubería aunque nadie lo lea.
+    let input = format!("[{}1]", "1,".repeat((1 << 19) + 100));
+    let o = run_with_stdin(
+        &["extract", "-", "--schema-only", "--max-file-mb", "1"],
+        input.as_bytes(),
+    );
+    assert_eq!(o.status.code(), Some(13));
+    assert!(o.stdout.is_empty());
+    stderr_is_json(&o);
+}
+
+#[test]
+fn r08_schema_only_accepts_utf8_bom_like_extract() {
+    let run = |json: &[u8]| run_with_stdin(&["extract", "-", "--schema-only"], json);
+    let (plain, bom) = (run(b"{\"a\":1}"), run(b"\xef\xbb\xbf{\"a\":1}"));
+    assert_eq!(bom.status.code(), Some(0));
+    assert_eq!(bom.stdout, plain.stdout);
+}
+
+#[test]
+fn r08_schema_only_preserves_hidden_text_defense_and_empty_code() {
+    let path = std::env::temp_dir().join(format!("tamiz-r08-clean-{}.json", std::process::id()));
+    std::fs::write(&path, "[{\"value\":\"a\u{202e}b\"},{\"value\":\"c\"}]").unwrap();
+    let o = run_schema(path.to_str().unwrap(), &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!out.contains('\u{202e}'), "hidden unicode survived: {out}");
+    assert!(out.contains("risk=\"medium\""), "{out}");
+    std::fs::write(&path, "").unwrap();
+    let empty = run_schema(path.to_str().unwrap(), &[]);
+    std::fs::remove_file(path).ok();
+    assert_eq!(
+        empty.status.code(),
+        Some(10),
+        "{}",
+        String::from_utf8_lossy(&empty.stderr)
+    );
+}
+
+#[test]
+fn r08_large_json_is_compacted_from_temporary_file() {
+    let path = std::env::temp_dir().join(format!("tamiz-r08-large-{}.json", std::process::id()));
+    let mut file = std::fs::File::create(&path).unwrap();
+    write!(file, "[").unwrap();
+    for i in 0..50_000 {
+        if i != 0 {
+            write!(file, ",").unwrap();
+        }
+        write!(file, "{{\"id\":{i},\"value\":\"record-{i}\"}}").unwrap();
+    }
+    write!(file, "]").unwrap();
+    drop(file);
+    let original_size = std::fs::metadata(&path).unwrap().len();
+    let o = run_schema(path.to_str().unwrap(), &["--format", "json"]);
+    std::fs::remove_file(path).ok();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("id") && out.contains("value"), "{out}");
+    assert!(
+        (out.len() as u64) < original_size / 100,
+        "output {} >= 1% of input {original_size}",
+        out.len()
+    );
+    assert!(!out.contains("record-49999"), "{out}");
+}
+
+#[test]
+fn r08_existing_query_and_json_format_behaviour_remains_available() {
+    let o = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--format", "json"],
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let output = String::from_utf8_lossy(&o.stdout);
+    let json = output
+        .split_once('\n')
+        .unwrap()
+        .1
+        .rsplit_once("\n</untrusted_document>")
+        .unwrap()
+        .0;
+    assert!(
+        serde_json::from_str::<serde_json::Value>(json).is_ok(),
+        "{output}"
+    );
+}
+
+#[test]
+fn r07_no_match_is_empty_stdout_json_warning_and_success() {
+    let o = run_query("tests/fixtures/r07_sections.md", "xylophone", &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+    stderr_is_json(&o);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("NO_MATCH"));
+}
+
+#[test]
+fn r07_hidden_prompt_text_is_not_indexed() {
+    let o = run_query(
+        "tests/fixtures/r07_sections.md",
+        "PhantomKeywordForIndexing",
+        &[],
+    );
+    assert_eq!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("NO_MATCH"));
+}
+
+#[test]
+fn r07_table_search_returns_only_matching_rows_with_header() {
+    let path = std::env::temp_dir().join(format!("tamiz-r07-table-{}.md", std::process::id()));
+    std::fs::write(
+        &path,
+        "| id | tema |\n|---|---|\n| 1 | nebulosa azul |\n| 2 | jardín verde |\n",
+    )
+    .unwrap();
+    let o = run_query(path.to_str().unwrap(), "nebulosa", &[]);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(out.contains("nebulosa azul"), "{out}");
+    assert!(!out.contains("jardín verde"), "{out}");
+    std::fs::remove_file(path).ok();
+}
+
+#[test]
+fn r07_injection_outside_selected_fragment_still_affects_risk_policy() {
+    let tag = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--on-injection", "tag"],
+    );
+    assert_eq!(
+        tag.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&tag.stderr)
+    );
+    assert!(String::from_utf8_lossy(&tag.stdout).contains("risk=\"high\""));
+    let block = run_query(
+        "tests/fixtures/r07_sections.md",
+        "cuásares",
+        &["--on-injection", "block"],
+    );
+    assert_eq!(
+        block.status.code(),
+        Some(16),
+        "{}",
+        String::from_utf8_lossy(&block.stderr)
+    );
+    assert!(block.stdout.is_empty());
+}
+
+#[test]
+fn memory_limit_is_reported_as_resource_limit() {
+    let path = "tests/fixtures/pdf_memory_pressure.pdf";
+    // La extracción por página reduce el pico; 32 MiB aún ejercitan el guard.
+    let o = run(&[
+        "extract",
+        path,
+        "--max-mem-mb",
+        "32",
+        "--timeout-ms",
+        "20000",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+    stderr_is_json(&o);
+    let err: serde_json::Value = serde_json::from_slice(&o.stderr).unwrap();
+    assert_eq!(err["error"]["code"], "RESOURCE_LIMIT");
+    assert_eq!(err["error"]["exit"], 13);
+}
+
+// --- R-04: bombas de descompresión en PDF (flujo de contenido > 64 MiB) ---
+
+/// Ejecuta `extract` con tope de memoria y de tiempo para que un fallo no
+/// cuelgue la máquina. Devuelve la salida y lo que tardó.
+fn run_bomb(name: &str) -> (Output, std::time::Duration) {
+    let path = format!("tests/fixtures/{name}");
+    let t = std::time::Instant::now();
+    let o = run(&[
+        "extract",
+        &path,
+        "--max-mem-mb",
+        "1024",
+        "--timeout-ms",
+        "20000",
+    ]);
+    (o, t.elapsed())
+}
+
+fn assert_resource_limit(name: &str) {
+    let (o, _) = run_bomb(name);
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "{name}: expected exit 13, got {:?}; stderr: {}",
+        o.status,
+        String::from_utf8_lossy(&o.stderr)
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
+    assert!(o.stdout.is_empty(), "{name}: stdout must be empty");
+    stderr_is_json(&o);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.lines()
+            .any(|l| l.contains("\"code\":\"RESOURCE_LIMIT\"")),
+        "{name}: no RESOURCE_LIMIT line in stderr: {err}"
+    );
+}
+
+#[test]
+fn pdf_bomb_ascii85_then_flate_is_refused() {
+    assert_resource_limit("pdf_bomb_a85_flate.pdf");
+}
+
+#[test]
+fn pdf_bomb_double_flate_is_refused() {
+    assert_resource_limit("pdf_bomb_flate_flate.pdf");
+}
+
+#[test]
+fn pdf_bomb_lzw_is_refused() {
+    assert_resource_limit("pdf_bomb_lzw.pdf");
+}
+
+#[test]
+fn pdf_bomb_bad_zlib_header_is_refused() {
+    assert_resource_limit("pdf_bomb_badzlib.pdf");
+}
+
+#[test]
+fn pdf_single_compressed_comment_stream_over_8mib_is_refused() {
+    let (o, _) = run_bomb("pdf_bomb_comments_over_8mib.pdf");
+    assert_eq!(
+        o.status.code(),
+        Some(13),
+        "expected exit 13; stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+    stderr_is_json(&o);
+    let err: serde_json::Value = serde_json::from_slice(&o.stderr).unwrap();
+    assert_eq!(err["error"]["code"], "RESOURCE_LIMIT");
+}
+
+#[test]
+fn pdf_bomb_objstm_ascii85_flate_is_refused() {
+    assert_resource_limit("pdf_bomb_objstm_a85.pdf");
+}
+
+#[test]
+fn pdf_bomb_objstm_bad_zlib_header_is_refused() {
+    assert_resource_limit("pdf_bomb_objstm_badzlib.pdf");
+}
+
+/// lopdf no implementa RunLengthDecode: hoy falla y la página queda vacía
+/// (EMPTY_OR_SCANNED, 10). Fija solo lo mínimo: termina rápido, sin señal ni
+/// error interno (1) y sin pasar de 64 MiB; 13 también sería válido.
+#[test]
+fn pdf_bomb_runlength_terminates_without_internal_error() {
+    let (o, dt) = run_bomb("pdf_bomb_runlength.pdf");
+    let code = o.status.code().expect("killed by signal");
+    assert!(matches!(code, 0 | 10 | 13), "unexpected exit {code}");
+    assert!(dt.as_secs() < 10, "took {dt:?}");
+    stderr_is_json(&o);
+}
+
+#[test]
+fn pdf_unknown_font_encoding_does_not_abort() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/fuzz/pdf_unsupported_encoding.pdf");
+    let o = bin()
+        .args(["extract", path.to_str().unwrap(), "--max-mem-mb", "128"])
+        .output()
+        .unwrap();
+    assert!(o.status.code().is_some(), "Tamiz terminated by signal");
+    assert_ne!(
+        o.status.code(),
+        Some(1),
+        "unexpected internal panic: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    stderr_is_json(&o);
+}
+
+#[test]
+fn pdf_type0_font_without_descendants_does_not_abort() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/fuzz/pdf_type0_missing_descendants.pdf");
+    let o = bin()
+        .args(["extract", path.to_str().unwrap(), "--max-mem-mb", "128"])
+        .output()
+        .unwrap();
+    assert!(o.status.code().is_some(), "Tamiz terminated by signal");
+    assert_ne!(
+        o.status.code(),
+        Some(1),
+        "unexpected internal panic: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    stderr_is_json(&o);
+}
+
+#[test]
+fn r10_pdf_geometry() {
+    for (name, count) in [("invoice", 1), ("numbers", 1), ("prose", 0)] {
+        let path = format!("tests/fixtures/r10_{name}.pdf");
+        let o = run(&["probe", &path]);
+        let value: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(value["tables"], count, "{name}");
+    }
+    let o = run(&[
+        "extract",
+        "tests/fixtures/r10_invoice.pdf",
+        "--format",
+        "csv",
+    ]);
+    assert!(o.status.success());
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap().trim_end(),
+        "Item,Units,Price,Total\nPen,2,3,6\nBook,1,12,12\nPaper,4,2,8\nClip,6,1,6"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn terminal_stdin_rejected_before_read() {
+    use std::{fs::File, os::fd::FromRawFd};
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: both outputs are writable and the optional PTY settings are null.
+    let rc = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: openpty returned two distinct owned file descriptors on success.
+    let (_master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+    for args in [vec!["extract", "-"], vec!["extract", "-", "--schema-only"]] {
+        let o = bin()
+            .args(args)
+            .args(["--timeout-ms", "2000"])
+            .stdin(slave.try_clone().unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2));
+        assert!(o.stdout.is_empty());
+        let error: serde_json::Value = serde_json::from_slice(&o.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "INVALID_ARGS");
+    }
 }

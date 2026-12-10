@@ -1,7 +1,7 @@
 # tamiz
 
 > **EN:** Deterministic, token-efficient document extractor for LLM agents.
-> PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
+> PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
 > `probe` → `outline` → `extract --section/--pages/--table/--sheet` under a hard
 > token budget. Hidden-text removal, prompt-injection scoring and an escaped
 > `<untrusted_document>` envelope. Offline, no telemetry. Machine contract:
@@ -11,7 +11,10 @@ Convierte documentos en contexto denso y determinista para agentes de IA
 (máquina a máquina). Sin colores, sin barras de progreso, sin preguntas:
 `stdout` lleva solo los datos y `stderr` solo JSON.
 
-Formatos: PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, HTML, Markdown, texto, CSV/TSV, JSON.
+Formatos: PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, texto, CSV/TSV, JSON.
+
+En correo `.eml`, `tamiz extract mensaje.eml` prefiere texto plano y, si falta, sanea el HTML. Analiza las cabeceras visibles y el historial antes de colapsar las citas de texto plano. Usa `--keep-quotes` para conservarlas. `tamiz probe mensaje.eml` lista adjuntos como `[nombre, MIME, bytes del cuerpo MIME codificado]`, sin extraerlos. Un correo sin cuerpo legible devuelve 10, MIME malformado devuelve 15 y superar los límites de partes (1000), profundidad (16) o decodificación devuelve 13.
+
 Funciona 100 % sin conexión y sin telemetría.
 
 ## Instalar
@@ -39,10 +42,56 @@ tamiz datos.xlsx --sheet Ventas    # una hoja; sale como CSV si es una tabla
 tamiz manual.pdf --pages 10-15 --max-tokens 2000 --on-overflow sample
 tamiz tema.pdf --page-marks         # inserta [p.N] para citar la página exacta
 tamiz 'entrada/*.docx'             # lote: cada documento en su sobre <untrusted_document>
+cargo test 2>&1 | tamiz - --input-format log --max-tokens 1500
+cat informe.pdf | tamiz -           # stdin detecta PDF por su contenido
+tamiz contrato.pdf --query "plazo de renovación" --max-tokens 1500
+tamiz api-dump.json --schema-only --schema-sample 2 --format json
 ```
+
+`-` lee una única entrada de stdin (no se combina con rutas ni lotes). La
+entrada conserva los límites de tamaño, memoria y tiempo; stdin vacío devuelve
+10 y stdin conectado a una terminal devuelve 2. `--input-format log` quita
+secuencias ANSI y agrupa líneas idénticas consecutivas como `[xN] mensaje`.
+El resultado de stdin siempre lleva sobre con `source="stdin"`; el id depende
+del contenido renderizado, igual que para el mismo contenido leído de un archivo.
+
+`--query` usa BM25 local para elegir párrafos, elementos de lista o filas de
+tabla relevantes y los devuelve en su orden original. `--section` y `--pages`
+reducen antes el conjunto buscado. Sin `--max-tokens`, la búsqueda usa 2000;
+si no hay coincidencias, stdout queda vacío y stderr recibe un aviso JSON
+`NO_MATCH` con código 0. El análisis de inyección sigue cubriendo el documento
+completo antes de buscar.
+
+`--schema-only` recorre JSON en streaming, conserva dos ejemplos por array por
+defecto y marca cuántos omitió. Con arrays polimórficos retiene además hasta 32
+formas distintas; `--schema-sample 1..32` cambia el número de ejemplos iniciales.
+Cada valor de texto se analiza por riesgo aunque quede fuera de la muestra; los
+ejemplos de texto de más de 16 KiB se recortan. La profundidad máxima es 128
+(exceso → código 13). Solo admite entradas JSON y respeta `--format` y
+`--max-tokens`.
 
 Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
 anidadas); en otro caso, Markdown con las tablas como bloques csv.
+
+## MCP: leer documentos sin shell
+
+Si el cliente admite servidores MCP por `stdio`, configúralo para lanzar `tamiz mcp`.
+Ejemplo para clientes con configuración `mcpServers` (sustituye ambas rutas por rutas absolutas existentes):
+
+```json
+{
+  "mcpServers": {
+    "tamiz": {
+      "command": "/home/usuario/.cargo/bin/tamiz",
+      "args": ["mcp", "--root-dir", "/home/usuario/documentos-para-el-agente"]
+    }
+  }
+}
+```
+
+Elige una carpeta dedicada: las rutas deben quedar dentro de `--root-dir` incluso después de resolver enlaces simbólicos. Sin esa opción se usa el directorio de trabajo del servidor. No abre un puerto de red. La apertura segura de archivos requiere Unix. Cada petición ocupa como máximo 1 MiB y cada canal de salida del hijo, 16 MiB. El cliente puede reducir los límites de tiempo, archivo y memoria, pero no desactivarlos ni elevarlos.
+
+Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un documento largo, usa `tamiz_outline` y después `tamiz_extract` sobre la parte necesaria. `tools/list` anuncia los argumentos de cada herramienta. Si el extractor falla, la llamada devuelve `isError: true` con el diagnóstico JSON, sin cerrar la sesión. El texto extraído sigue siendo contenido no confiable.
 
 ## Códigos de salida
 
@@ -55,7 +104,7 @@ anidadas); en otro caso, Markdown con las tablas como bloques csv.
 | 10 | vacío o escaneado (necesita OCR) |
 | 11 | cifrado / con contraseña |
 | 12 | presupuesto excedido con `--strict-budget` |
-| 13 | límite de recursos (bomba zip, tamaño, descompresión) |
+| 13 | límite de recursos (memoria, bomba zip, tamaño, descompresión) |
 | 14 | tiempo agotado |
 | 15 | archivo corrupto |
 | 16 | bloqueado por riesgo de inyección (`--on-injection block`) |
@@ -84,6 +133,7 @@ detectar de forma determinista: el sobre es la defensa de fondo.
 ```bash
 cargo test                      # unitarios + contrato sobre todos los fixtures
 cargo clippy --all-targets -- -D warnings
+python3 -I scripts/bench.py --compare   # rendimiento contra docs/bench-base.json
 ```
 
 Los fixtures de `tests/fixtures/` incluyen ataques (texto oculto, bomba zip,
@@ -92,6 +142,6 @@ cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
 ## Límites conocidos
 
 - El conteo de tokens usa o200k (aproximación; el tokenizador de Claude no es público).
-- PDF: sin tablas; columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima; filtros LZW/RunLength sin tope de descompresión.
+- PDF: detecta tablas sencillas por alineación en una página (mínimo tres filas). `tamiz factura.pdf --table 0 --format csv` extrae la primera. No une tablas entre páginas y las columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima.
 - DOCX: listas anidadas aplanadas; no lee cabeceras, pies ni notas.
 - Sin OCR integrado: con código 10, pasar antes `ocrmypdf`.

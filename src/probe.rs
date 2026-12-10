@@ -147,6 +147,9 @@ pub fn probe(path: &str, bytes: u64, doc: &Doc) -> Value {
         v["sheets"] = json!(doc.sheets);
     }
     let top = sections(doc, &tok, 2, 40);
+    if doc.format == "eml" {
+        v["attachments"] = json!(doc.attachments);
+    }
     if !top.is_empty() {
         v["outline"] = Value::Array(top);
     }

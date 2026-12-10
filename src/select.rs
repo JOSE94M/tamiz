@@ -11,6 +11,8 @@ pub struct Sel {
     pub sheet: Option<String>,
     pub section: Option<String>,
     pub table: Option<usize>,
+    /// Keep headings outside a page range as context for BM25 fragments.
+    pub keep_heading_context: bool,
 }
 
 fn args_err(msg: impl Into<String>, action: impl Into<String>) -> TzError {
@@ -71,7 +73,16 @@ pub fn apply(doc: &Doc, sel: &Sel) -> Res<Vec<Node>> {
             ));
         }
         let (a, b) = parse_pages(p, doc.pages)?;
-        nodes.retain(|n| n.page >= a && n.page <= b);
+        nodes.retain_mut(|n| {
+            if n.page >= a && n.page <= b {
+                true
+            } else if sel.keep_heading_context && matches!(n.block, Block::Heading { .. }) {
+                n.page = 0;
+                true
+            } else {
+                false
+            }
+        });
     }
 
     if let Some(s) = &sel.sheet {

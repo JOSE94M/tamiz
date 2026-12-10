@@ -59,6 +59,8 @@ pub struct Doc {
     pub pages: u32,
     /// Hojas de cálculo en orden; cada hoja es Heading(1) + Table{name: Some(hoja)}.
     pub sheets: Vec<String>,
+    /// EML: nombre, tipo MIME y longitud del cuerpo codificado (no se decodifica).
+    pub attachments: Vec<(String, String, usize)>,
     /// El parser vio páginas con imágenes y sin capa de texto.
     pub needs_ocr: bool,
     /// Fragmentos ocultos que el parser descartó (capa 1 antiinyección):
@@ -82,6 +84,12 @@ impl Doc {
     /// Sanea todo el texto, descarta nodos vacíos y numera las secciones.
     pub fn finalize(&mut self) {
         let mut sus = 0u32;
+        for (name, mime, _) in &mut self.attachments {
+            for value in [name, mime] {
+                sus += value.chars().filter(|&c| is_suspicious(c)).count() as u32;
+                *value = clean_inline(value);
+            }
+        }
         for n in &self.nodes {
             for t in texts(&n.block) {
                 sus += t.chars().filter(|&c| is_suspicious(c)).count() as u32;
