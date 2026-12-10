@@ -3,7 +3,8 @@
 use crate::error::{Code, Res, TzError};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{Cursor, Read, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct LimitedAllocator;
 
@@ -244,9 +245,15 @@ pub fn limit_memory(mb: u64) {
 
 /// Hilo vigilante: si el trabajo no acaba a tiempo, emite error JSON y sale
 /// con código 14. stdout no se ha escrito aún (todo se emite al final).
-pub fn watchdog(ms: u64) {
+/// Poner a `true` lo devuelto lo desactiva.
+pub fn watchdog(ms: u64) -> Arc<AtomicBool> {
+    let done = Arc::new(AtomicBool::new(false));
+    let off = done.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(ms));
+        if off.load(Ordering::Acquire) {
+            return;
+        }
         let e = TzError::new(
             Code::Timeout,
             format!("processing exceeded {ms} ms"),
@@ -259,6 +266,7 @@ pub fn watchdog(ms: u64) {
         );
         std::process::exit(Code::Timeout.exit());
     });
+    done
 }
 
 /// Redirige el fd 1 a /dev/null mientras vive: ninguna librería de parseo

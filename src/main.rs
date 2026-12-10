@@ -342,6 +342,10 @@ fn run() -> i32 {
         max_file_bytes: common.max_file_mb.saturating_mul(1 << 20),
         ..Limits::default()
     };
+    safety::limit_allocations(common.max_mem_mb);
+    safety::limit_memory(common.max_mem_mb);
+    // Un patrón puede recorrer todo el disco: su búsqueda tiene un plazo propio.
+    let expanding = safety::watchdog(common.timeout_ms);
     let expanded = if mcp_file_stdin() {
         match common.paths.as_slice() {
             [path] => Ok(vec![path.clone()]),
@@ -358,8 +362,7 @@ fn run() -> i32 {
         Ok(p) => p,
         Err(e) => return emit_err(&e, None),
     };
-    safety::limit_allocations(common.max_mem_mb);
-    safety::limit_memory(common.max_mem_mb);
+    expanding.store(true, std::sync::atomic::Ordering::Release);
     safety::watchdog(common.timeout_ms.saturating_mul(paths.len() as u64));
 
     match &cmd {
