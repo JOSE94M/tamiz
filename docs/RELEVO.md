@@ -19,11 +19,12 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 El mantenedor la reactivó el 2026-12-10. Es el primer paso de `doc → web → db`: las
 piezas comunes se extraen cuando un segundo dominio las necesite, no antes. R-02 sigue última.
 
-- **Hecho:** incremento 1, la política de `src/web.rs` con dobles y sin red. No llega al
-  binario: el módulo es `cfg(test)` y `url` es una dependencia de desarrollo.
-- **Siguiente:** incremento 2, el transporte. Lee `docs/WEB.md` (contrato, decisiones e
-  incrementos) y la política web de `docs/DIRECCION.md`. Exige probar la IP efectiva y
-  TLS reales en un entorno aislado; los dobles no lo acreditan.
+- **Hecho:** incrementos 1 (política) y 2 (transporte). No llegan al binario: el módulo es
+  `cfg(test)` y sus dependencias son de desarrollo.
+- **Siguiente:** incremento 3, el subcomando. Lee `docs/WEB.md` (contrato, decisiones e
+  incrementos). Al activarlo, quita `cfg(test)` y pasa `url`, `httparse`, `rustls` y
+  `webpki-roots` a dependencias normales.
+- `scripts/test_web_net.sh` prueba la red de verdad sin salir a Internet.
 - Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
 
 ## Qué no repetir

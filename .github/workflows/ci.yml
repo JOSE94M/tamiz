@@ -17,3 +17,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --all-targets --locked --features fuzzing -- -D warnings
       - run: cargo test --locked --lib --features fuzzing
+      # Ubuntu 24.04 restringe los espacios de usuario sin privilegios.
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          scripts/test_web_net.sh
