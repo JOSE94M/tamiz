@@ -1,11 +1,34 @@
-# Relevo para Claude · 2026-12-09
+# Relevo para Claude · 2026-12-10
 
-**Empieza por `r-15-contrato-web`, no por `master`.** Esta rama acumula los
-entregables anteriores. En el checkout compartido, ejecuta `git status -sb`
-y `git log -5 --oneline` antes de editar. En un clon nuevo, usa
-`git switch --track origin/r-15-contrato-web`. No hace falta fusionar las
-ramas intermedias. No tocar `.codex/` ni `docs/research/mcp.md`: eran archivos
-locales sin seguimiento, no parte del relevo. No hacer push a `master`.
+**Estado.** `r-15-contrato-web` (`15969b1`) es la cabeza de la PR #1 y acumula todos
+los entregables anteriores. `revision-pr1` es su rama hija con las correcciones de la
+revisión. Ejecuta `git status -sb` y `git log -5 --oneline` antes de editar. No tocar
+`.codex/` ni `docs/research/mcp.md`: son archivos locales ajenos a la entrega. No
+hacer push a `master`.
+
+| Paso | Estado |
+|---|---|
+| Implementación y pruebas automáticas | Hechas, salvo el fuzzing de R-02 |
+| Revisión del diff completo de la PR #1 | Hecha el 2026-12-10: tres defectos corregidos (`f34a8eb`, `ba578b0`, `321b82f`) |
+| Publicación en rama | `r-15-contrato-web` y `revision-pr1` en GitHub |
+| Correcciones dentro de la PR #1 | **Pendiente**: `revision-pr1` no está en la rama de la PR; lo decide el mantenedor |
+| Aceptación manual de R-11 | **Pendiente**: requiere la sesión del usuario en Desktop |
+| Fusión en `master` | **Pendiente**: requiere autorización expresa |
+
+## Cerrar R-11 (lo hace el usuario, o con su permiso expreso)
+
+Cambia la configuración de su Claude Desktop y la llamada gasta uso de su cuenta.
+
+1. El `tamiz` de `~/.cargo/bin` es del 2026-12-05 y **no tiene `mcp`**. Compila la
+   rama con `cargo build --release --locked` y usa la ruta de `target/release/tamiz`.
+2. Crea una carpeta dedicada y copia en ella `tests/fixtures/r10_invoice.pdf`.
+3. En Desktop, añade el servidor a `claude_desktop_config.json` como indica el README
+   («MCP: leer documentos sin shell»), con esas dos rutas absolutas. Conserva las
+   demás claves del archivo y reinicia Desktop.
+4. Comprueba que `tamiz` aparece conectado con tres herramientas (`initialize` y
+   `tools/list`) y pide en un chat: «usa tamiz_extract con path `r10_invoice.pdf`,
+   table 0 y format csv». Debe devolver la factura de 5×4 (`tools/call`).
+5. Anota en el roadmap cliente, versión, commit y resultado. Solo entonces, cierra R-11.
 
 ## Integración en GitHub: PR #1 en borrador
 
@@ -30,7 +53,8 @@ Para el agente que reciba el encargo de integrar:
 
 ## Prioridad actual: consolidar el extractor documental
 
-Revisar la PR #1 y completar, cuando sea posible, la aceptación manual de R-11.
+La PR #1 está revisada. Queda integrar `revision-pr1` en ella, cuando el mantenedor
+lo decida, y la aceptación manual de R-11.
 No empezar R-15 por defecto: pertenece al rumbo futuro `doc → web → db`.
 El diseño se conserva para cuando se decida iniciar esa etapa. R-02 sigue última.
 

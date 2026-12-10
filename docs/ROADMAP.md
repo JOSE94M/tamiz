@@ -574,7 +574,7 @@ Objetivos que hay que medir con R-01, no promesas:
 
 ## Estado
 
-Corte: **2026-12-08**, sobre `r-09-correo-eml` en `99fff29`. «Cerrada» describe la historia en esta línea de trabajo, no una publicación ni una fusión en `master`. Los commits y resultados son evidencia histórica, no pruebas reejecutadas en esta revisión.
+Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `15969b1`). «Cerrada» describe la historia en esta línea de trabajo, no una publicación ni una fusión en `master`. Los commits y resultados son evidencia histórica, no pruebas reejecutadas en esta revisión.
 
 **Prioridad del usuario (2026-12-08): R-10 primero y R-02 última en la cola.** El seguimiento de fuzzing queda aplazado, con sus fallos abiertos; no bloquea el trabajo en tablas PDF.
 
@@ -583,14 +583,14 @@ Corte: **2026-12-08**, sobre `r-09-correo-eml` en `99fff29`. «Cerrada» describ
 | R-01 · Banco | Cerrada, 2026-12-06. Banco reproducible y línea base en `e5d8c7a`. | Mantener la comparación por historia. No actualizar la base para ocultar regresiones. |
 | R-02 · Fuzzing | **Aplazada, última en la cola.** Ocho objetivos preparados (`2e42f8e`), correcciones PDF hasta `9a15939`. El CLI devuelve 13 en el caso de RSS, pero eso no valida el harness instrumentado. | Clasificar el pico de RSS según `fuzz/README.md`, registrar el resultado, completar el smoke y 30 min por cada uno de los ocho objetivos. Guardar revisión, duración y resultado por objetivo. |
 | R-03 · Tokenizador | Cerrada, 2026-12-06. o200k precompilado en `4e00db0`. | Vigilar coste de arranque y estabilidad del conteo en el banco. |
-| R-04 · Descompresión PDF | Cerrada, 2026-12-06. Tope para cadenas de filtros en `5106890`. | Mantener regresiones de límites. El seguimiento del RSS instrumentado pertenece a R-02. |
+| R-04 · Descompresión PDF | Cerrada, 2026-12-06. Tope para cadenas de filtros en `5106890`. | Hueco hallado en la revisión de la PR #1 y corregido en `321b82f` (véase abajo). Mantener regresiones de límites. El seguimiento del RSS instrumentado pertenece a R-02. |
 | R-05 · Memoria | Cerrada, 2026-12-07. Código 13 en vez de aborto (`00ee143`), coste medido en PDF grande: +3,1 %. | Conservar la prueba de agotamiento bajo el guard del CLI. |
-| R-06 · Stdin y log | Cerrada, 2026-12-07 (`c5c3156`). Verificación y límites detallados abajo. | Deuda de cobertura cerrada el 2026-12-09: `terminal_stdin_rejected_before_read` valida con PTY Linux las rutas normal y `--schema-only`: código 2, stdout vacío y stderr `INVALID_ARGS`. |
+| R-06 · Stdin y log | Cerrada, 2026-12-07 (`c5c3156`). Verificación y límites detallados abajo. | Deuda de cobertura cerrada el 2026-12-09: `terminal_stdin_rejected_before_read` valida con PTY Linux las rutas normal y `--schema-only`: código 2, stdout vacío y stderr `INVALID_ARGS`. Pánico del modo `log` con ESC ante un carácter multibyte, corregido en `f34a8eb`. |
 | R-07 · Búsqueda BM25 | Cerrada, 2026-12-07 (`9512d64`). Diez pruebas específicas y 100 invocaciones para determinismo. | Mantener ranking y orden documental al modificar selectores. |
-| R-08 · Esquema JSON | Cerrada, 2026-12-07 (`c669b09`). Caso de 50 000 objetos: 17,7 MB RSS y 389 bytes de salida. | Mantener el caso en el banco. Esta medida no garantiza el mismo pico para un único objeto gigante. |
+| R-08 · Esquema JSON | Cerrada, 2026-12-07 (`c669b09`). Caso de 50 000 objetos: 17,7 MB RSS y 389 bytes de salida. | Corregido en `ba578b0`: stdin por encima del tope daba 15 en vez de 13 y se rechazaba el BOM UTF-8. Mantener el caso en el banco. Esta medida no garantiza el mismo pico para un único objeto gigante. |
 | R-09 · Correo EML | Cerrada, 2026-12-08 (`99fff29`). Siete pruebas EML, suite completa, fmt, Clippy y banco de 14 casos pasaron. | Conservar extracción sin decodificar adjuntos y evaluación de riesgo antes de colapsar las citas. |
 | R-10 · Tablas PDF | Implementada y verificada el 2026-12-08 en `r-10-tablas-pdf`. `r10_pdf_geometry`: factura 5×4 con CSV exacto, tabla sin bordes alineada a la derecha y prosa en dos columnas sin falso positivo. | Compatibilidad: 18 comparaciones de stdout, stderr y código de salida idénticas en seis PDFs anteriores. Pasaron fmt, Clippy, suite completa y banco release (14 casos, 0 regresiones). Alcance: una página, 2 a 30 columnas; no une tablas entre páginas. |
-| R-11 · MCP | Implementada el 2026-12-08 (`e01faa2`). Tres pruebas stdio y banco de 14 casos sin regresiones. **Validación manual pendiente.** | En Claude Desktop, comprobar descubrimiento e invocación de las herramientas sobre un documento de la raíz permitida. Anotar cliente, versión, commit y resultado antes de cerrar. |
+| R-11 · MCP | Implementada el 2026-12-08 (`e01faa2`). Cuatro pruebas stdio y banco de 14 casos sin regresiones. **Aceptación manual pendiente: requiere la sesión del usuario en Desktop.** | Seguir los pasos de [RELEVO.md](RELEVO.md), «Cerrar R-11». Anotar cliente, versión, commit y resultado antes de cerrar. |
 | R-12 · AST de código | Aplazada. Hay propuesta para `outline`, `--symbol` y `--skeleton`, no un compromiso de implementación. | Retomar solo con demanda demostrada y una evaluación del coste de incorporar gramáticas. |
 | R-13 · OCR embebido | Investigación aplazada. No hay decisión de incorporar OCR. | Si se prioriza, registrar en `docs/research/ocr.md` determinismo en dos CPU, calidad en cinco escaneados, tiempo, RSS, peso y licencia. Cierra con decisión sí/no, no con una promesa de soporte. |
 | R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
@@ -607,6 +607,30 @@ ventana de 25 s no se obtuvo evidencia de `initialize`, `tools/list` ni
 `tools/call` en ese perfil. El intento no acredita aceptación manual ni implica
 un fallo del servidor. Pendiente: observar las tres operaciones desde Desktop;
 no se usó la cuenta personal ni se solicitó inferencia de pago.
+
+**Revisión de la PR #1, 2026-12-10** (rama `revision-pr1`, diff completo frente a
+`master` salvo el vocabulario y los fixtures generados). Tres defectos, cada uno
+con prueba que fallaba antes del arreglo:
+
+- `321b82f`, R-04: el preescaneo de `/ObjStm` buscaba texto en los bytes y se esquivaba
+  con nombres `#xx`, diccionarios de más de 4 KiB, `obj` o `/Filter` dentro de una
+  cadena, o un `endstream` incrustado en los datos. Un PDF de 2 MB llegaba a 2 GB de
+  RSS antes de que el límite de memoria devolviera 13; ahora da 13 con 9 MB. Queda a
+  cargo de ese límite general lo que no se ve en los bytes crudos: `/ObjStm` de PDF
+  cifrados con contraseña vacía y un xref stream sin `/Type` declarado imagen.
+- `ba578b0`, R-08, y `f34a8eb`, R-06: véase la tabla.
+
+Pruebas automáticas: fmt, Clippy (con y sin `fuzzing`), suite completa (99 unitarias,
+59 de integración) y banco de 14 casos con 0 regresiones. Salida idéntica a la del
+binario anterior en 112 ejecuciones sobre fixtures y 13 PDF del sistema.
+
+Para R-02, cuando se retome: el parser EML (R-09) es posterior a los ocho objetivos
+y no tiene ninguno.
+
+**R-11, 2026-12-10:** Claude Desktop Linux 18.57950.2 incluye `2025-11-25` entre las
+versiones MCP que acepta (lectura de su código, no una conexión). No se repitió el
+perfil sin credenciales: `tools/call` necesita una conversación autenticada, así que
+no podía cerrar la historia. No se tocó la configuración del usuario.
 
 **Para la siguiente revisión:** actualizar la fila afectada con fecha, commit o artefacto, comprobación efectivamente realizada y punto exacto que falta. Distinguir siempre prueba automatizada, validación manual, integración y publicación.
 
