@@ -203,10 +203,14 @@ fn exchange(mut stream: impl Read + Write, url: &Url) -> Res<Response> {
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e) => return Err(read_failed(e)),
         }
-        // Sin una línea nueva no puede haber terminado: evita reanalizar en vano.
-        if head[start..].contains(&b'\n')
-            && let Some(parsed) = parse_head(&head)?
-        {
+        if head[0] != b'H' {
+            return Err(malformed());
+        }
+        // Solo se analiza al llegar la línea vacía final: a cuentagotas no se repite.
+        let tail = &head[start.saturating_sub(2)..];
+        let ended =
+            tail.windows(2).any(|w| w == b"\n\n") || tail.windows(3).any(|w| w == b"\n\r\n");
+        if ended && let Some(parsed) = parse_head(&head)? {
             break parsed;
         }
     };
@@ -301,12 +305,12 @@ fn read_body(mut r: impl BufRead, framing: Framing) -> Res<Vec<u8>> {
                 if size > MAX_BODY - body.len() {
                     return Err(too_big("response body", MAX_BODY));
                 }
+                if size == 0 {
+                    break;
+                }
                 received += line.len() + size;
                 if received > MAX_CHUNKED {
                     return Err(too_big("chunked response", MAX_CHUNKED));
-                }
-                if size == 0 {
-                    break;
                 }
                 read_exactly(&mut r, size, &mut body)?;
                 if !read_line(&mut r)?.is_empty() {
@@ -501,6 +505,9 @@ mod tests {
         ] {
             assert_eq!(code(chunked(bad)), Some(Code::Io), "{bad:?}");
         }
+        // El cuerpo máximo cabe aunque venga en trozos de un byte.
+        let tiny = "1\r\nx\r\n".repeat(MAX_BODY) + "0\r\n\r\n";
+        assert_eq!(body(chunked(&tiny)).len(), MAX_BODY);
         assert_eq!(code(chunked("ffffffffffffffffffff\r\n")), Some(Code::Limit));
         let trailers = "X: 0123456789\r\n".repeat(MAX_HEADERS / 15 + 1);
         assert_eq!(
@@ -533,6 +540,7 @@ mod tests {
             "",
             "HTTP/1.1 200 OK\r\n",
             "SSH-2.0-x\r\n\r\n",
+            "\r\n\r\nHTTP/1.1 200 OK\r\n\r\n",
             "HTTP/2 200\r\n\r\n",
         ] {
             assert_eq!(code(reply(raw)), Some(Code::Io), "{raw:?}");
@@ -588,16 +596,9 @@ mod tests {
         ] {
             let start = Instant::now();
             let result = get(&mut Net::new(), addr, url, Duration::from_millis(200));
-            // "H" repetida no es HTTP: puede fallar antes, nunca después.
-            assert!(
-                matches!(code(result), Some(Code::Timeout | Code::Io)),
-                "{url}"
-            );
+            assert_eq!(code(result), Some(Code::Timeout), "{url}");
             assert!(start.elapsed() < Duration::from_secs(2), "{url}");
         }
-        let (addr, url) = drip("HTTP/1.1 200 OK\r\n\r\n", b"x");
-        let result = get(&mut Net::new(), addr, url, Duration::from_millis(200));
-        assert_eq!(code(result), Some(Code::Timeout));
     }
 
     #[test]
