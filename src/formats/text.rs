@@ -41,8 +41,9 @@ pub fn compact_log(input: &str) -> String {
                         i += 1;
                     }
                 }
-                Some(_) => i += 1,
-                None => {}
+                // Secuencia de dos bytes; un carácter multibyte no forma parte.
+                Some(b) if b.is_ascii() => i += 1,
+                _ => {}
             }
         }
     }
@@ -458,6 +459,12 @@ mod tests {
     #[test]
     fn compact_log_removes_osc_sequences() {
         assert_eq!(compact_log("a\x1b]0;title\x07b\n"), "ab\n");
+    }
+
+    /// ESC ante un carácter multibyte: no se puede quitar solo su primer byte.
+    #[test]
+    fn compact_log_keeps_multibyte_after_escape() {
+        assert_eq!(compact_log("a\x1bé\x1b(b\x1b"), "aéb");
     }
 
     fn md(s: &str) -> Doc {
