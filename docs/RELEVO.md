@@ -43,7 +43,7 @@ El diseño se conserva para cuando se decida iniciar esa etapa. R-02 sigue últi
 | R-09 / correo | Cerrada en `99fff29`. Incluida en esta rama. |
 | R-10 / tablas PDF | `68463d6`, CI verde. Factura 5×4, números alineados a la derecha y prosa sin falso positivo. 18 comparaciones de compatibilidad y banco de 14 casos sin regresiones. |
 | R-06 / terminal | `7cce90f`, CI verde. Ya existe la prueba PTY de ambas rutas stdin. |
-| R-11 / MCP | Cerrada el 2026-12-10. Cuatro pruebas stdio y aceptación manual en Claude Desktop. El `tamiz` de `~/.cargo/bin` (2026-12-05) no tiene `mcp`: usar `target/release/tamiz`. |
+| R-11 / MCP | Cerrada el 2026-12-10. Cuatro pruebas stdio y aceptación manual en Claude Desktop. `~/.cargo/bin/tamiz` ya incluye `mcp` desde el 2026-12-10. |
 | R-12 / AST y R-13 / OCR | Aplazadas. Las condiciones para retomarlas están en el roadmap. SQLite y diff son rumbo futuro, no trabajo iniciado. |
 | R-02 / fuzzing | **Última en la cola por decisión expresa del usuario.** No relanzar campañas ni bloquear R-15. Ocho campañas terminaron sin aprobar; resultados y límites de la evidencia en `docs/ROADMAP.md`. |
 
