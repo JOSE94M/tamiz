@@ -32,7 +32,13 @@ impl Resolver for SystemDns {
                 let found = (host.as_str(), 0).to_socket_addrs();
                 let _ = tx.send(found.map(|addrs| addrs.map(|a| a.ip()).collect()));
             })
-            .map_err(|_| remote("cannot start DNS resolution"))?;
+            .map_err(|_| {
+                TzError::new(
+                    Code::Limit,
+                    "not enough memory to start DNS resolution",
+                    "raise --max-mem-mb",
+                )
+            })?;
         match rx.recv_timeout(left(deadline).map_err(|_| expired())?) {
             Ok(found) => found.map_err(|_| remote("DNS resolution failed")),
             Err(_) => Err(expired()),
@@ -216,6 +222,8 @@ fn exchange(mut stream: impl Read + Write, url: &Url) -> Res<Response> {
     };
     // El cuerpo de una redirección o de un error no se lee.
     if response.status == 200 {
+        // Antes de leer: un PDF grande no es «demasiado grande», sino no admitido.
+        super::kind_of(response.content_type.as_deref())?;
         let rest = Cursor::new(head.split_off(end)).chain(stream);
         response.body = read_body(BufReader::new(rest), framing)?;
     }
@@ -397,7 +405,12 @@ mod tests {
 
     /// Respuesta a unos bytes fijos por HTTP.
     fn reply(bytes: impl Into<Vec<u8>>) -> Res<Response> {
-        let bytes = bytes.into();
+        let mut bytes = bytes.into();
+        // Un 200 sin tipo lleva HTML: aquí se prueba el transporte, no el tipo.
+        let line = b"HTTP/1.1 200 OK\r\n";
+        if bytes.starts_with(line) && !bytes.windows(13).any(|w| w == b"Content-Type:") {
+            bytes.splice(line.len()..line.len(), *b"Content-Type: text/html\r\n");
+        }
         let (addr, server) = serve(move |sock| {
             let _ = sock.write_all(&bytes);
         });
@@ -471,7 +484,10 @@ mod tests {
     #[test]
     fn header_limit_is_exact() {
         let sized = |n: usize| {
-            let (start, end) = ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX: ", "\r\n\r\n");
+            let (start, end) = (
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nX: ",
+                "\r\n\r\n",
+            );
             let pad = "x".repeat(n - start.len() - end.len());
             format!("{start}{pad}{end}ok")
         };
@@ -585,9 +601,9 @@ mod tests {
         for (addr, url) in [
             drip("", b"H"),
             drip("HTTP/1.1 200 OK\r\n", b"a: b\r\n"),
-            drip("HTTP/1.1 200 OK\r\n\r\n", b"x"),
+            drip("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n", b"x"),
             drip(
-                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n",
                 b"1\r\nx\r\n",
             ),
             // Acepta la conexión y no contesta: ni a HTTP ni al saludo TLS.
@@ -680,7 +696,7 @@ mod tests {
 
     #[test]
     fn tls_is_verified_before_sending_the_request() {
-        let answer = "HTTP/1.1 200 OK\r\n\r\nhola";
+        let answer = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nhola";
         let (good, good_config) = identity(&["a.test"], false);
         let (other, other_config) = identity(&["b.test"], false);
         let (old, old_config) = identity(&["a.test"], true);
@@ -701,7 +717,7 @@ mod tests {
     #[test]
     fn truncated_tls_body_is_not_a_document() {
         let (cert, config) = identity(&["a.test"], false);
-        let answer = "HTTP/1.1 200 OK\r\n\r\nhola";
+        let answer = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nhola";
         let (result, _) = get_tls(&mut trusting(&cert), &config, answer, false);
         assert_eq!(code(result), Some(Code::Io));
     }
@@ -732,10 +748,10 @@ mod tests {
         let second = serve_tls(
             bind(B, 443),
             config.clone(),
-            "HTTP/1.1 200 OK\r\n\r\nhola",
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nhola",
             true,
         );
-        let (url, body) = fetch("http://a.test/", &mut net, PLENTY).unwrap();
+        let (url, _, body) = fetch("http://a.test/", &mut net, PLENTY).unwrap();
         assert_eq!(
             (url.as_str(), &body[..]),
             ("https://b.test/fin", &b"hola"[..])

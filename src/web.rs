@@ -1,7 +1,6 @@
-//! Política de `tamiz web` (R-15): qué destinos se permiten y cómo se siguen las
-//! redirecciones. Resolver y conector son inyectables; los reales están en
-//! `transport`. Aún no hay subcomando: el
-//! módulo solo se compila en las pruebas. Contrato en `docs/WEB.md`.
+//! `tamiz web` (R-15): lee una URL pública. Aquí está la política: qué destinos se
+//! permiten, cómo se siguen las redirecciones y qué tipos se admiten. DNS, TCP, TLS y
+//! HTTP están en `transport`. Contrato en `docs/WEB.md`.
 //!
 //! Los errores de los traits salen tal cual: quien los implemente no debe citar en
 //! ellos la URL ni datos del servidor.
@@ -10,9 +9,11 @@ mod transport;
 
 use crate::error::{Code, Res, TzError};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use url::{Host, Url};
 
+/// Plazo de toda la lectura, desde antes de DNS hasta el último byte.
+const NETWORK_MS: u64 = 10_000;
 /// Redirecciones que se siguen como máximo.
 const MAX_REDIRECTS: usize = 3;
 
@@ -43,14 +44,93 @@ pub struct Response {
     pub body: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Html,
+    Json,
+}
+
+/// Documento recibido, listo para el parser de su tipo.
+pub struct Page {
+    /// Esquema y host finales: la procedencia, sin ruta ni consulta.
+    pub origin: String,
+    pub kind: Kind,
+    pub text: String,
+}
+
+/// Lee una URL con la red real. `timeout_ms` solo puede acortar el plazo de red.
+pub fn read(url: &str, timeout_ms: u64) -> Res<Page> {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.min(NETWORK_MS));
+    let (url, kind, body) = fetch(
+        url,
+        &mut transport::SystemDns,
+        &mut transport::Net::new(),
+        deadline,
+    )?;
+    if body.is_empty() {
+        return Err(TzError::new(
+            Code::Empty,
+            "web response has no content",
+            "check the URL or ask the user for a local copy",
+        ));
+    }
+    let text = String::from_utf8(body).map_err(|_| unsupported())?;
+    // Igual que en local: con nulos no es texto.
+    if text.contains('\0') {
+        return Err(unsupported());
+    }
+    Ok(Page {
+        origin: url.origin().ascii_serialization(),
+        kind,
+        text: match text.strip_prefix('\u{feff}') {
+            Some(rest) => rest.to_string(),
+            None => text,
+        },
+    })
+}
+
+/// Tipo según `Content-Type`, nunca según los bytes ni la ruta: el servidor no puede
+/// llevar el contenido a otro parser.
+fn kind_of(content_type: Option<&str>) -> Res<Kind> {
+    let mut parts = content_type.unwrap_or_default().split(';').map(str::trim);
+    let kind = match parts
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "text/html" => Kind::Html,
+        "application/json" => Kind::Json,
+        _ => return Err(unsupported()),
+    };
+    let utf8 = parts
+        .filter_map(|p| p.split_once('='))
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case("charset"))
+        .all(|(_, value)| {
+            let value = value.trim().trim_matches('"');
+            ["utf-8", "utf8", "us-ascii"]
+                .iter()
+                .any(|ok| value.eq_ignore_ascii_case(ok))
+        });
+    if utf8 { Ok(kind) } else { Err(unsupported()) }
+}
+
+fn unsupported() -> TzError {
+    TzError::new(
+        Code::Unsupported,
+        "web response is not UTF-8 HTML or JSON",
+        "ask the user to download the file and run `tamiz FILE`",
+    )
+}
+
 /// Lee `url` siguiendo redirecciones. Valida cada salto antes de conectar y
-/// devuelve la URL final con el cuerpo. Los errores no citan la URL ni al servidor.
+/// devuelve la URL final, el tipo y el cuerpo. Los errores no citan la URL ni al servidor.
 pub fn fetch<R: Resolver, C: Connector>(
     url: &str,
     resolver: &mut R,
     connector: &mut C,
     deadline: Instant,
-) -> Res<(Url, Vec<u8>)> {
+) -> Res<(Url, Kind, Vec<u8>)> {
     let mut url = Url::parse(url).map_err(|_| denied("URL is not valid"))?;
     let mut redirects = 0;
     loop {
@@ -61,7 +141,10 @@ pub fn fetch<R: Resolver, C: Connector>(
         }
         let response = in_time(conn.get(&url, deadline), deadline)?;
         match response.status {
-            200 => return Ok((url, response.body)),
+            200 => {
+                let kind = kind_of(response.content_type.as_deref())?;
+                return Ok((url, kind, response.body));
+            }
             301 | 302 | 303 | 307 | 308 => {}
             status => return Err(remote(format!("server answered HTTP status {status}"))),
         }
@@ -283,7 +366,7 @@ mod tests {
         }
         fn fetch(&mut self, url: &str) -> Res<(Url, Vec<u8>)> {
             let deadline = Instant::now() + self.budget;
-            fetch(url, &mut self.dns, &mut self.net, deadline)
+            fetch(url, &mut self.dns, &mut self.net, deadline).map(|(url, _, body)| (url, body))
         }
         fn connected(&self) -> Vec<String> {
             let log = self.log.borrow();
@@ -294,7 +377,7 @@ mod tests {
         Response {
             status: 200,
             location: None,
-            content_type: None,
+            content_type: Some("text/html".into()),
             body: b"hola".to_vec(),
         }
     }
@@ -488,6 +571,31 @@ mod tests {
             let text = format!("{} {}", e.msg, e.action).to_lowercase();
             assert!(!text.contains("secreto"), "{text}");
         }
+    }
+
+    #[test]
+    fn only_utf8_html_and_json_are_read() {
+        for (header, kind) in [
+            ("text/html", Kind::Html),
+            (" TEXT/HTML ; Charset = \"UTF-8\" ; x", Kind::Html),
+            ("application/json;charset=us-ascii", Kind::Json),
+        ] {
+            assert_eq!(kind_of(Some(header)).unwrap(), kind, "{header}");
+        }
+        for header in [
+            "",
+            "text/plain",
+            "text/html5",
+            "application/pdf; text/html",
+            "text/html, application/json",
+            "text/html; charset=latin1",
+            "text/html; charset=utf-8; charset=utf-16",
+            "text/html; charset=",
+        ] {
+            let e = kind_of(Some(header)).unwrap_err();
+            assert_eq!(e.code, Code::Unsupported, "{header}");
+        }
+        assert!(kind_of(None).is_err());
     }
 
     #[test]

@@ -19,16 +19,20 @@ csv = "1.4.0"
 fancy-regex = "0.19.2"
 flate2 = "1.1.11"
 glob = "0.3.4"
+httparse = "1.10.1"
 infer = "0.22.0"
 libc = "0.2.191"
 mail-parser = { version = "=1.0.4", default-features = false }
 pdf-extract = "0.12.1"
 quick-xml = "0.42.0"
 regex = "1.13.2"
+rustls = { version = "0.23.48", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 scraper = "0.29.0"
 serde = "1.0.230"
 serde_json = { version = "1.0.157", features = ["preserve_order", "unbounded_depth"] }
 unicode-normalization = "0.1.26"
+url = "2.5.9"
+webpki-roots = "1.0.12"
 weezl = "0.1.12"
 zip = "9.9.0"
 
@@ -36,10 +40,6 @@ zip = "9.9.0"
 base64 = "0.22.1"
 
 [dev-dependencies]
-httparse = "1.10.1"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
-rustls = { version = "0.23.48", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 serde_json = "1"
 tiktoken-rs = "0.12.1"
-url = "2.5.9"
-webpki-roots = "1.0.12"

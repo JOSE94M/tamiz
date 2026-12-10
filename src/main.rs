@@ -14,7 +14,6 @@ mod safety;
 mod search;
 mod select;
 mod tokens;
-#[cfg(test)]
 mod web;
 
 use clap::{Args, Parser, Subcommand};
@@ -56,6 +55,8 @@ enum Cmd {
     Outline(Common),
     /// Extract content (default command).
     Extract(ExtractArgs),
+    /// Read one public HTML or JSON URL. The only command that uses the network.
+    Web(WebArgs),
 }
 
 #[derive(Args)]
@@ -116,6 +117,64 @@ struct ExtractArgs {
     page_marks: bool,
 }
 
+#[derive(Args)]
+struct WebArgs {
+    /// Public http(s) URL on the standard port.
+    url: String,
+    #[arg(long, value_enum, default_value_t = Fmt::Auto)]
+    format: Fmt,
+    #[arg(long)]
+    section: Option<String>,
+    /// Return the most relevant fragments using local BM25 search.
+    #[arg(long)]
+    query: Option<String>,
+    #[arg(long)]
+    table: Option<usize>,
+    #[arg(long)]
+    max_tokens: Option<usize>,
+    #[arg(long, value_enum, default_value_t = Overflow::Head)]
+    on_overflow: Overflow,
+    #[arg(long)]
+    strict_budget: bool,
+    #[arg(long, value_enum, default_value_t = risk::Policy::Tag)]
+    on_injection: risk::Policy,
+    #[arg(long, default_value_t = 30_000)]
+    timeout_ms: u64,
+    #[arg(long, default_value_t = 4096)]
+    max_mem_mb: u64,
+}
+
+impl WebArgs {
+    /// Opciones de extracción equivalentes: a partir de aquí el camino es el mismo.
+    fn into_extract(self) -> (String, ExtractArgs) {
+        let x = ExtractArgs {
+            c: Common {
+                paths: Vec::new(),
+                max_file_mb: 0,
+                timeout_ms: self.timeout_ms,
+                max_mem_mb: self.max_mem_mb,
+            },
+            format: self.format,
+            input_format: InputFormat::Auto,
+            keep_quotes: false,
+            section: self.section,
+            query: self.query,
+            table: self.table,
+            pages: None,
+            sheet: None,
+            max_tokens: self.max_tokens,
+            on_overflow: self.on_overflow,
+            strict_budget: self.strict_budget,
+            schema_only: false,
+            schema_sample: 2,
+            sandbox: true,
+            on_injection: self.on_injection,
+            page_marks: false,
+        };
+        (self.url, x)
+    }
+}
+
 fn parse_schema_sample(value: &str) -> Result<usize, String> {
     let n: usize = value
         .parse()
@@ -149,20 +208,21 @@ fn main() {
 }
 
 /// `tamiz file.pdf ...` equivale a `tamiz extract file.pdf ...`.
-fn normalize_args() -> Vec<String> {
-    let mut a: Vec<String> = std::env::args().collect();
+fn normalize_args() -> Vec<std::ffi::OsString> {
+    let mut a: Vec<_> = std::env::args_os().collect();
     const KNOWN: &[&str] = &[
         "schema",
         "mcp",
         "probe",
         "outline",
         "extract",
+        "web",
         "-h",
         "--help",
         "-V",
         "--version",
     ];
-    if a.len() > 1 && !KNOWN.contains(&a[1].as_str()) {
+    if a.len() > 1 && !KNOWN.iter().any(|k| a[1] == *k) {
         a.insert(1, "extract".into());
     }
     a
@@ -202,6 +262,14 @@ fn run() -> i32 {
                 .map(|l| l.trim().trim_start_matches("error: "))
                 .collect::<Vec<_>>()
                 .join("; ");
+            // clap repite el argumento que sobra: en `web` puede ser una URL.
+            let first = if std::env::args_os().nth(1).is_some_and(|c| c == "web")
+                && first.contains("://")
+            {
+                "invalid arguments for `web`: expected exactly one URL".into()
+            } else {
+                first
+            };
             return emit_err(
                 &TzError::new(
                     Code::Args,
@@ -213,7 +281,14 @@ fn run() -> i32 {
         }
     };
 
-    let common = match &cli.cmd {
+    let cmd = match cli.cmd {
+        Cmd::Web(w) => {
+            let (url, x) = w.into_extract();
+            return web_cmd(&url, &x);
+        }
+        cmd => cmd,
+    };
+    let common = match &cmd {
         Cmd::Mcp { root_dir } => {
             return match root_dir.canonicalize() {
                 Ok(root) if root.is_dir() => mcp::serve(&root),
@@ -234,6 +309,7 @@ fn run() -> i32 {
         }
         Cmd::Probe(c) | Cmd::Outline(c) => c,
         Cmd::Extract(x) => &x.c,
+        Cmd::Web(_) => unreachable!(),
     };
 
     let lim = Limits {
@@ -260,11 +336,11 @@ fn run() -> i32 {
     safety::limit_memory(common.max_mem_mb);
     safety::watchdog(common.timeout_ms.saturating_mul(paths.len() as u64));
 
-    match &cli.cmd {
+    match &cmd {
         Cmd::Probe(_) => json_cmd(&paths, &lim, true),
         Cmd::Outline(_) => json_cmd(&paths, &lim, false),
         Cmd::Extract(x) => extract(&paths, &lim, x),
-        Cmd::Schema | Cmd::Mcp { .. } => unreachable!(),
+        Cmd::Schema | Cmd::Mcp { .. } | Cmd::Web(_) => unreachable!(),
     }
 }
 
@@ -318,7 +394,7 @@ fn mcp_file_stdin() -> bool {
     std::env::var_os("TAMIZ_MCP_FILE_STDIN").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
 
-/// Lee y parsea un archivo con stdout silenciado y pánicos contenidos.
+/// Lee y parsea un archivo.
 fn load(path: &str, lim: &Limits, input_format: InputFormat) -> Res<(Doc, u64)> {
     let io = |e: std::io::Error| {
         TzError::new(
@@ -383,20 +459,63 @@ fn load(path: &str, lim: &Limits, input_format: InputFormat) -> Res<(Doc, u64)> 
         bytes = formats::text::compact_log(text).into_bytes();
     }
     lim.read_total.set(0);
+    let doc = parse_guarded(path, || {
+        if is_log {
+            formats::text::parse(std::str::from_utf8(&bytes).expect("validated UTF-8"), false)
+        } else {
+            formats::parse(Path::new(path), &bytes, lim)
+        }
+    })?;
+    Ok((doc, len))
+}
+
+/// Ejecuta un parser con stdout silenciado y pánicos contenidos.
+fn parse_guarded(label: &str, parse: impl FnOnce() -> Res<Doc>) -> Res<Doc> {
     let parsed = {
         let _mute = safety::StdoutMute::new();
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            if is_log {
-                formats::text::parse(std::str::from_utf8(&bytes).expect("validated UTF-8"), false)
-            } else {
-                formats::parse(Path::new(path), &bytes, lim)
-            }
-        }))
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(parse))
     };
     let mut doc = parsed
-        .map_err(|_| TzError::parse(format!("{path}: parser crashed on malformed input")))??;
+        .map_err(|_| TzError::parse(format!("{label}: parser crashed on malformed input")))??;
     doc.finalize();
-    Ok((doc, len))
+    Ok(doc)
+}
+
+/// Una URL, siempre en sobre. Ni los errores ni los avisos citan la URL.
+fn web_cmd(url: &str, x: &ExtractArgs) -> i32 {
+    safety::limit_allocations(x.c.max_mem_mb);
+    safety::limit_memory(x.c.max_mem_mb);
+    // Con margen: si vence la red, informa ella y el vigilante no repite el error.
+    safety::watchdog(x.c.timeout_ms.saturating_add(500));
+    let budget = x.max_tokens.or_else(|| x.query.as_ref().map(|_| 2000));
+    let read = || -> Res<(String, Extracted)> {
+        check_selectors(x)?;
+        let page = web::read(url, x.c.timeout_ms)?;
+        let doc = parse_guarded("web", || match page.kind {
+            web::Kind::Html => formats::html::parse(&page.text),
+            web::Kind::Json => formats::data::json(&page.text),
+        })?;
+        Ok((page.origin, process("web", doc, None, x, budget)?))
+    };
+    match read() {
+        Ok((origin, Extracted::Match(piece))) => {
+            warn("web", &piece, true, MORE_WEB);
+            out(&envelope(&origin, &piece));
+            0
+        }
+        Ok((_, Extracted::NoMatch(risk))) => {
+            warn_risk("web", &risk, false);
+            warn_no_match("web", x.query.as_deref().unwrap_or_default());
+            0
+        }
+        Err(mut e) => {
+            // `tamiz outline` y `--pages` no sirven para una URL.
+            if e.action.contains("outline") {
+                e.action = MORE_WEB.into();
+            }
+            emit_err(&e, None)
+        }
+    }
 }
 
 fn json_cmd(paths: &[String], lim: &Limits, is_probe: bool) -> i32 {
@@ -461,7 +580,7 @@ enum Extracted {
     NoMatch(risk::Risk),
 }
 
-fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>) -> Res<Extracted> {
+fn check_selectors(x: &ExtractArgs) -> Res<()> {
     if x.query.is_some() && (x.table.is_some() || x.sheet.is_some()) {
         return Err(TzError::new(
             Code::Args,
@@ -469,7 +588,12 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
             "remove one of these selectors and run the extraction again",
         ));
     }
-    let (mut doc, streaming_risk) = if x.schema_only {
+    Ok(())
+}
+
+fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>) -> Res<Extracted> {
+    check_selectors(x)?;
+    let (doc, streaming_risk) = if x.schema_only {
         if x.input_format != InputFormat::Auto {
             return Err(TzError::new(
                 Code::Args,
@@ -482,6 +606,17 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
     } else {
         (load(path, lim, x.input_format)?.0, None)
     };
+    process(path, doc, streaming_risk, x, budget)
+}
+
+/// Riesgo, selección y presupuesto de un documento ya saneado.
+fn process(
+    path: &str,
+    mut doc: Doc,
+    streaming_risk: Option<risk::Risk>,
+    x: &ExtractArgs,
+    budget: Option<usize>,
+) -> Res<Extracted> {
     if !doc.has_content() {
         let action = if doc.needs_ocr {
             "scanned document without text layer: run OCR first (e.g. `ocrmypdf in.pdf out.pdf`) and retry"
@@ -643,11 +778,14 @@ fn with_page_marks(nodes: Vec<doc::Node>) -> Vec<doc::Node> {
     out
 }
 
-fn warn(path: &str, p: &Piece, wrapped: bool) {
+const MORE_LOCAL: &str = "request the rest with --section/--pages/--table (see `tamiz outline`)";
+const MORE_WEB: &str = "narrow with --section/--table/--query; list section ids with --max-tokens 300 --on-overflow outline";
+
+fn warn(path: &str, p: &Piece, wrapped: bool, more: &str) {
     let mut e = std::io::stderr().lock();
     if let Some((total, pol)) = p.fitted.truncated {
         let w = json!({"warning": {"code": "TRUNCATED", "path": path, "policy": pol.name(), "shown_tokens": p.fitted.tokens, "total_tokens": total,
-            "suggested_action": "request the rest with --section/--pages/--table (see `tamiz outline`)"}});
+            "suggested_action": more}});
         let _ = writeln!(e, "{w}");
     }
     drop(e);
@@ -724,7 +862,7 @@ fn extract(paths: &[String], lim: &Limits, x: &ExtractArgs) -> i32 {
                 ok += 1;
                 // Sobre si hay lote, --sandbox o riesgo medio/alto.
                 let wrap = batch || x.sandbox || p == "-" || piece.risk.at_least_medium();
-                warn(p, &piece, wrap);
+                warn(p, &piece, wrap, MORE_LOCAL);
                 if wrap {
                     s.push_str(&envelope(p, &piece))
                 } else {
