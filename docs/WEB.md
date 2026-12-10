@@ -1,7 +1,7 @@
 # R-15: contrato propuesto para la primera lectura web
 
-Estado: en curso desde el 2026-12-10. Existe la política (`src/web.rs`), compilada
-solo en las pruebas. No existe aún `tamiz web`. Esta historia no
+Estado: en curso desde el 2026-12-10. Existen la política y el transporte
+(`src/web.rs`, `src/web/`), compilados solo en las pruebas. No existe aún `tamiz web`. Esta historia no
 habilita red en los comandos documentales, MCP, pruebas ni instaladores.
 
 ## Una operación
@@ -62,9 +62,18 @@ del servidor. No convertir una lectura parcial en una extracción válida.
    Decisiones: se conecta a la primera dirección validada, sin probar las demás; se
    rechazan 6to4 y Teredo enteros; en IPv4 mapeada y NAT64 cuenta la dirección IPv4
    interior. Un prefijo NAT64 propio de una red no se puede distinguir de una IP pública.
-2. **Transporte (pendiente).** DNS real con plazo, TCP, TLS, topes de cabeceras y cuerpo.
-   `Conn::get` debe recibir los topes y `Response` llevar el tipo y la codificación.
+2. **Transporte (2026-12-10).** `src/web/transport.rs`: DNS del sistema en un hilo con
+   plazo, TCP a la dirección validada, TLS con `rustls` y HTTP/1.1 propio sobre `httparse`.
+   Decisiones:
+   - Código propio y no un cliente HTTP: cada salto, conexión y tope los gobierna la política.
+   - `aws-lc-rs` y no `ring`: `rustls` desaconseja `ring` por no tener criptografía
+     poscuántica. Reserva memoria en C: la limita `RLIMIT_AS`, no el contador del heap.
+   - Raíces de Mozilla incluidas (`webpki-roots`), no las del sistema: mismo resultado en
+     cualquier equipo. Se actualizan con `cargo update`; una autoridad privada no se acepta.
+   - Solo se lee el cuerpo de un 200. Cabeceras ambiguas o repetidas, tamaño contradictorio y
+     cuerpo más corto que lo declarado son error, no documento. En HTTP sin tamaño declarado
+     un corte no se puede distinguir del final. Una respuesta provisional (1xx) también es error.
+   Pruebas con servidores en loopback dentro de `cargo test`, y `scripts/test_web_net.sh`
+   de extremo a extremo en un espacio de red propio con IP públicas, también en CI.
 3. **Subcomando (pendiente).** MIME, parsers, riesgo, sobre y contrato público.
-
-La historia solo podrá cerrarse tras probar también el transporte real en un entorno de red aislado:
-un doble no valida la IP efectiva ni la verificación TLS de una biblioteca.
+   Incluye medir CPU y RSS y probar la memoria bajo `--max-mem-mb`.
