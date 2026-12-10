@@ -1,6 +1,9 @@
 //! Política de `tamiz web` (R-15): qué destinos se permiten y cómo se siguen las
 //! redirecciones. Aún no hay transporte: resolver y conector son inyectables y el
 //! módulo solo se compila en las pruebas. Contrato en `docs/WEB.md`.
+//!
+//! Los errores de los traits salen tal cual: quien los implemente no debe citar en
+//! ellos la URL ni datos del servidor.
 
 use crate::error::{Code, Res, TzError};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -47,9 +50,9 @@ pub fn fetch<R: Resolver, C: Connector>(
     let mut url = Url::parse(url).map_err(|_| denied("URL is not valid"))?;
     let mut redirects = 0;
     loop {
-        let addr = allowed_addr(&url, resolver, deadline)?;
+        let addr = in_time(allowed_addr(&url, resolver, deadline), deadline)?;
         let conn = in_time(connector.connect(addr, deadline), deadline)?;
-        if conn.peer()? != addr {
+        if in_time(conn.peer(), deadline)? != addr {
             return Err(remote("connected peer is not the validated address"));
         }
         let response = in_time(conn.get(&url, deadline), deadline)?;
@@ -93,7 +96,7 @@ fn allowed_addr(url: &Url, resolver: &mut impl Resolver, deadline: Instant) -> R
         return Err(denied("URLs with credentials are not allowed"));
     }
     let ips = match url.host() {
-        Some(Host::Domain(name)) => in_time(resolver.resolve(name, deadline), deadline)?,
+        Some(Host::Domain(name)) => resolver.resolve(name, deadline)?,
         Some(Host::Ipv4(ip)) => vec![IpAddr::V4(ip)],
         Some(Host::Ipv6(ip)) => vec![IpAddr::V6(ip)],
         None => return Err(denied("URL has no host")),
@@ -191,6 +194,7 @@ mod tests {
     }
     struct Dns {
         names: HashMap<&'static str, Vec<IpAddr>>,
+        next: VecDeque<Vec<IpAddr>>,
         delay: Duration,
         log: Rc<RefCell<Log>>,
     }
@@ -198,6 +202,9 @@ mod tests {
         fn resolve(&mut self, host: &str, _: Instant) -> Res<Vec<IpAddr>> {
             self.log.borrow_mut().resolved.push(host.into());
             std::thread::sleep(self.delay);
+            if let Some(ips) = self.next.pop_front() {
+                return Ok(ips);
+            }
             Ok(self.names.get(host).cloned().unwrap_or_default())
         }
     }
@@ -252,6 +259,7 @@ mod tests {
             World {
                 dns: Dns {
                     names,
+                    next: VecDeque::new(),
                     delay: Duration::ZERO,
                     log: log.clone(),
                 },
@@ -318,6 +326,12 @@ mod tests {
             "http://0x7f.1/",
             "http://2130706433/",
             "http://0177.0.0.1/",
+            "http://127.1./",
+            "http:/10.0.0.1/",
+            "http:\\\\10.0.0.1/",
+            "http://1\t0.0.0.1/",
+            "http://%31%30.0.0.1/",
+            "http://①②⑦。0.0.1/",
             "http://[::ffff:169.254.169.254]/",
             "http://[::1]/",
             "http://a.test:8080/",
@@ -365,6 +379,11 @@ mod tests {
         let (url, _) = w.fetch("http://a.test/a").unwrap();
         assert_eq!(url.path(), "/b");
         assert_eq!(w.log.borrow().resolved, ["a.test", "a.test"]);
+        // El nombre ya validado pasa a apuntar a la red interna.
+        let mut w = World::new(&[], vec![redirect("/b"), ok()]);
+        w.dns.next = [A, "10.0.0.1"].map(|ip| vec![ip.parse().unwrap()]).into();
+        assert_eq!(code(w.fetch("http://a.test/a")), Some(Code::Args));
+        assert_eq!(w.connected(), [format!("{A}:80")]);
     }
 
     #[test]
@@ -404,6 +423,12 @@ mod tests {
         (dns.dns.delay, dns.budget) = (slow, slow / 2);
         assert_eq!(code(dns.fetch("http://a.test/")), Some(Code::Timeout));
         assert!(dns.connected().is_empty());
+        // Con una IP literal no hay DNS, pero el plazo vencido también impide conectar.
+        let mut literal = World::new(&[], vec![ok()]);
+        literal.budget = Duration::ZERO;
+        let result = literal.fetch(&format!("http://{A}/"));
+        assert_eq!(code(result), Some(Code::Timeout));
+        assert!(literal.connected().is_empty());
         // Cada salto cabe por separado en el plazo; la suma no.
         let hops = vec![redirect("/1"), redirect("/2"), redirect("/3"), ok()];
         let mut sum = World::new(&[("a.test", &[A])], hops);
@@ -423,12 +448,16 @@ mod tests {
             status(404, None),
             status(500, None),
             status(204, None),
+            status(300, Some("/x")),
             status(304, Some("/x")),
+            status(305, Some("/x")),
             status(302, None),
             status(302, Some("http://[::1")),
         ] {
             let mut w = World::new(&[("a.test", &[A])], vec![reply]);
-            assert_eq!(code(w.fetch("http://a.test/")), Some(Code::Io));
+            let e = w.fetch("http://a.test/").unwrap_err();
+            assert_eq!(e.code, Code::Io);
+            assert!(!format!("{e:?}").contains("secreto"));
         }
         let mut empty = World::new(&[], vec![]);
         assert_eq!(code(empty.fetch("http://nadie.test/")), Some(Code::Io));
