@@ -1,6 +1,7 @@
 # R-15: contrato propuesto para la primera lectura web
 
-Estado: diseño, 2026-12-09. No existe aún `tamiz web`. Esta historia no
+Estado: en curso desde el 2026-12-10. Existe la política (`src/web.rs`), compilada
+solo en las pruebas. No existe aún `tamiz web`. Esta historia no
 habilita red en los comandos documentales, MCP, pruebas ni instaladores.
 
 ## Una operación
@@ -53,7 +54,17 @@ del servidor. No convertir una lectura parcial en una extracción válida.
 | HTML con contenido oculto; JSON válido; bytes no admitidos | Comparar saneado y riesgo con extracción local, exigir sobre y diagnóstico sin secretos. |
 | Dos respuestas idénticas con las mismas opciones y origen final | stdout idéntico byte a byte; medir CPU/RSS sin incluir latencia de Internet. |
 
-**Siguiente incremento:** definir resolver y conector inyectables y comprobar
-la política con dobles locales sin abrir sockets. La historia solo podrá
-cerrarse tras probar también el transporte real en un entorno de red aislado:
+## Incrementos
+
+1. **Política sin red (2026-12-10).** `web::fetch` recibe un `Resolver` y un
+   `Connector` inyectables. Probado con dobles que no abren sockets: destinos, saltos,
+   degradación a HTTP, tope de redirecciones, par conectado y plazo único.
+   Decisiones: se conecta a la primera dirección validada, sin probar las demás; se
+   rechazan 6to4 y Teredo enteros; en IPv4 mapeada y NAT64 cuenta la dirección IPv4
+   interior. Un prefijo NAT64 propio de una red no se puede distinguir de una IP pública.
+2. **Transporte (pendiente).** DNS real con plazo, TCP, TLS, topes de cabeceras y cuerpo.
+   `Conn::get` debe recibir los topes y `Response` llevar el tipo y la codificación.
+3. **Subcomando (pendiente).** MIME, parsers, riesgo, sobre y contrato público.
+
+La historia solo podrá cerrarse tras probar también el transporte real en un entorno de red aislado:
 un doble no valida la IP efectiva ni la verificación TLS de una biblioteca.

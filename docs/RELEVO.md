@@ -14,27 +14,17 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 | Aceptación manual de R-11 | Hecha el 2026-12-10 en Claude Desktop 18.57950.2; evidencia en el [roadmap](ROADMAP.md) |
 | Fusión en `master` | Hecha el 2026-12-10 (`adf550a`), autorizada por el mantenedor y con CI verde en la rama |
 
-## Prioridad actual: consolidar el extractor documental
+## Prioridad actual: R-15, lectura web
 
-No queda trabajo en la cola activa: lo siguiente lo decide el mantenedor.
-No empezar R-15 por defecto: pertenece al rumbo futuro `doc → web → db`.
-El diseño se conserva para cuando se decida iniciar esa etapa. R-02 sigue última.
+El mantenedor la reactivó el 2026-12-10. Es el primer paso de `doc → web → db`: las
+piezas comunes se extraen cuando un segundo dominio las necesite, no antes. R-02 sigue última.
 
-## Solo si se reactiva R-15: primer incremento sin red
-
-1. Lee `docs/ARQUITECTURA.md`, `docs/WEB.md` (diseño `3878e14`) y la política
-   web de `docs/DIRECCION.md`. El subcomando aún no existe y no se anunció en
-   `schema.json` ni en el README. No añadas un cliente HTTP en este incremento.
-2. Escribe primero una prueba de política con un resolvedor simulado y un
-   conector que solo registre llamadas. Una respuesta DNS con una dirección
-   no permitida entre varias debe rechazarse **antes** de llamar al conector.
-   Contrasta con un caso permitido: solo puede llegar al conector una dirección
-   ya validada. Haz lo mismo para una redirección. Ninguna prueba abre sockets.
-3. Implementa el mínimo, verifica los casos y registra qué queda sin probar.
-   El transporte real, la comprobación del par y TLS siguen pendientes; no
-   cierres R-15 por tener pruebas simuladas. El protocolo y los comandos de
-   verificación están en `docs/ROADMAP.md`, sección «Protocolo por historia».
-   Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
+- **Hecho:** incremento 1, la política de `src/web.rs` con dobles y sin red. No llega al
+  binario: el módulo es `cfg(test)` y `url` es una dependencia de desarrollo.
+- **Siguiente:** incremento 2, el transporte. Lee `docs/WEB.md` (contrato, decisiones e
+  incrementos) y la política web de `docs/DIRECCION.md`. Exige probar la IP efectiva y
+  TLS reales en un entorno aislado; los dobles no lo acreditan.
+- Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
 
 ## Qué no repetir
 
@@ -50,4 +40,5 @@ El diseño se conserva para cuando se decida iniciar esa etapa. R-02 sigue últi
 **Preferencias del usuario:** avanzar entre tareas, mantener trazabilidad y
 subir commits revisados a ramas de GitHub sin forzar ni fusionar `master`.
 Cuando puedas elegir modelo, nunca uno de frontera. No autorizar pagos ni
-activar proveedores facturados. No necesitas subagentes para el primer paso.
+activar proveedores facturados. Desde el 2026-12-10, usar subagentes con modelos
+económicos para investigar, verificar y revisar cuando aceleren el trabajo.
