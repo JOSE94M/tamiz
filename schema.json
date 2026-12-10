@@ -49,7 +49,8 @@
         "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
         "--max-file-mb": {"type": "int", "default": 256},
         "--timeout-ms": {"type": "int", "default": 30000, "desc": "per file"},
-        "--max-mem-mb": {"type": "int", "default": 4096, "desc": "memory budget; allocation exhaustion exits with RESOURCE_LIMIT"}
+        "--batch-timeout-ms": {"type": "int", "default": 300000, "desc": "total for several files; ignored for one file; the default grows to --timeout-ms if that is larger"},
+        "--max-mem-mb": {"type": "int", "default": 2048, "desc": "memory budget; allocation exhaustion exits with RESOURCE_LIMIT"}
       },
       "selector_order": "pages -> sheet -> section -> table",
       "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` when several files, --sandbox, or risk>=medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
@@ -62,7 +63,7 @@
         "--format": "as extract", "--section": "as extract", "--query": "as extract", "--table": "as extract",
         "--max-tokens": "as extract", "--on-overflow": "as extract", "--strict-budget": "as extract", "--on-injection": "as extract",
         "--timeout-ms": {"type": "int", "default": 30000, "desc": "whole command; the network part is capped at 10000"},
-        "--max-mem-mb": {"type": "int", "default": 4096}
+        "--max-mem-mb": {"type": "int", "default": 2048}
       },
       "reads": "one GET; UTF-8 text/html or application/json chosen by Content-Type; max 8 MiB body, 3 redirects; links, scripts and page resources are never loaded",
       "out": "always in the `<untrusted_document>` envelope (empty stdout if --query finds nothing); source is the final scheme and host. Section ids: --max-tokens N --on-overflow outline. Errors and warnings never quote the URL or the page"
@@ -78,7 +79,7 @@
         "--offset": {"type": "int", "default": 0},
         "--format": "as extract", "--max-tokens": "as extract", "--on-overflow": "as extract", "--strict-budget": "as extract", "--on-injection": "as extract",
         "--timeout-ms": {"type": "int", "default": 30000},
-        "--max-mem-mb": {"type": "int", "default": 4096}
+        "--max-mem-mb": {"type": "int", "default": 2048}
       },
       "reads": "ordinary tables only (views and virtual tables are listed, not read: exit 4); max 8 MiB of text per call",
       "out": "always in the `<untrusted_document>` envelope, one table. Listing columns: name,kind(table|view|virtual table),columns. NULL -> NULL, blob -> [blob N bytes]. risk covers the rows read, not the whole database. MORE_ROWS warning carries next_offset"

@@ -16,6 +16,10 @@ fn properties(command: &str) -> Value {
         .unwrap()
     {
         let key = &flag[2..];
+        // Cada llamada lee un solo archivo.
+        if key == "batch-timeout-ms" {
+            continue;
+        }
         if command != "extract" && !matches!(key, "timeout-ms" | "max-mem-mb" | "max-file-mb") {
             continue;
         }

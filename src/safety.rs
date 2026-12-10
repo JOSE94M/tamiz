@@ -67,7 +67,7 @@ fn reserve(bytes: usize) {
 
 #[cfg(unix)]
 fn memory_error() -> ! {
-    const ERROR: &[u8] = b"{\"error\":{\"code\":\"RESOURCE_LIMIT\",\"exit\":13,\"message\":\"memory limit exceeded\",\"suggested_action\":\"lower --max-mem-mb or process a smaller file\"}}\n";
+    const ERROR: &[u8] = b"{\"error\":{\"code\":\"RESOURCE_LIMIT\",\"exit\":13,\"message\":\"memory limit exceeded\",\"suggested_action\":\"treat the file as hostile or oversized; raise --max-mem-mb only if you trust it\"}}\n";
     unsafe {
         libc::write(2, ERROR.as_ptr().cast(), ERROR.len());
         libc::_exit(Code::Limit.exit());
@@ -257,7 +257,7 @@ pub fn watchdog(ms: u64) -> Arc<AtomicBool> {
         let e = TzError::new(
             Code::Timeout,
             format!("processing exceeded {ms} ms"),
-            "narrow the request (--pages/--section/fewer files) or raise --timeout-ms",
+            "narrow the request (--pages/--section/fewer files) or raise --timeout-ms (several files: --batch-timeout-ms)",
         );
         let _ = writeln!(
             std::io::stderr(),

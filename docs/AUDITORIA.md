@@ -15,10 +15,10 @@ auditoría de seguridad completa**. Antes de repetirla, comprobar con `git diff 
 
 ## Riesgos que quedan
 
-- **Por proceso, no en total.** Cada ejecución puede usar hasta 4 GB (`--max-mem-mb`) y un núcleo. Varias
+- **Por proceso, no en total.** Cada ejecución puede usar hasta 2 GB (`--max-mem-mb`; eran 4 GB al auditar) y un núcleo. Varias
   simultáneas con archivos hostiles suman; nada coordina procesos distintos.
-- **Lotes.** El plazo es 30 s por archivo, sin tope para el lote: 1000 archivos hostiles son hasta 8 horas de un
-  núcleo.
+- **Lotes, resuelto el mismo día.** No había tope total: 1000 archivos hostiles eran hasta 8 horas de un núcleo.
+  Ahora son 5 minutos (`--batch-timeout-ms`). Un solo archivo lento puede gastar el plazo de los demás.
 - **CPU cuadrática** en una etiqueta HTML con millones de atributos y en un CSV con una cabecera de
   100000 columnas y millones de filas cortas. El plazo las corta.
 - El tope de memoria usa `RLIMIT_AS`: efectivo en Linux; no se ha probado en otros sistemas.

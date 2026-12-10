@@ -1053,3 +1053,77 @@ fn glob_expansion_obeys_the_timeout() {
     assert!(out.stdout.is_empty());
     assert_eq!(String::from_utf8(out.stderr).unwrap().lines().count(), 1);
 }
+
+/// Sin opciones, cada proceso queda limitado a 2 GiB y el contrato dice lo mismo.
+#[cfg(target_os = "linux")]
+#[test]
+fn default_memory_is_two_gib() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tamiz"))
+        .args(["extract", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Espera en stdin con los límites ya puestos.
+    let limit = || {
+        std::fs::read_to_string(format!("/proc/{}/limits", child.id()))
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("Max address space"))
+            .unwrap()
+            .split_whitespace()
+            .nth(3)
+            .unwrap()
+            .to_string()
+    };
+    let start = std::time::Instant::now();
+    while limit() != "2147483648" && start.elapsed().as_secs() < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let seen = limit();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(seen, "2147483648");
+    let schema: serde_json::Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+    for command in ["extract", "web", "db"] {
+        assert_eq!(
+            schema["commands"][command]["flags"]["--max-mem-mb"]["default"], 2048,
+            "{command}"
+        );
+    }
+}
+
+/// El lote tiene un plazo total; un archivo solo, únicamente el suyo.
+#[test]
+fn batch_has_a_total_timeout() {
+    let d = std::env::temp_dir().join(format!("tamiz-batch-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    // Coste cuadrático conocido: millones de atributos en una etiqueta.
+    let attrs: String = (0..300_000).map(|i| format!("a{i}=1 ")).collect();
+    let files: Vec<String> = (0..3)
+        .map(|i| {
+            let f = d.join(format!("{i}.html"));
+            std::fs::write(&f, format!("<p {attrs}>x")).unwrap();
+            f.to_str().unwrap().into()
+        })
+        .collect();
+    let start = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_tamiz"))
+        .args(["probe", "--batch-timeout-ms", "300"])
+        .args(&files)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(14));
+    assert!(start.elapsed().as_secs() < 5);
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("--batch-timeout-ms"), "{err}");
+    std::fs::write(&files[0], "<p>x").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tamiz"))
+        .args(["probe", "--batch-timeout-ms", "0", &files[0]])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    std::fs::remove_dir_all(&d).unwrap();
+}

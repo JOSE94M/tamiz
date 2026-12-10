@@ -4,14 +4,14 @@
 > PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
 > `probe` → `outline` → `extract --section/--pages/--table/--sheet` under a hard
 > token budget. Hidden-text removal, prompt-injection scoring and an escaped
-> `<untrusted_document>` envelope. Offline except the explicit `tamiz web URL`; no
+> `<untrusted_document>` envelope. Also reads SQLite tables (`tamiz db`, read-only). Offline except the explicit `tamiz web URL`; no
 > telemetry. Machine contract: `tamiz schema`. Includes a Claude Code skill in `skill/`.
 
 Convierte documentos en contexto denso y determinista para agentes de IA
 (máquina a máquina). Sin colores, sin barras de progreso, sin preguntas:
 `stdout` lleva solo los datos y `stderr` solo JSON.
 
-Formatos: PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, texto, CSV/TSV, JSON.
+Formatos: PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, texto, CSV/TSV, JSON. También páginas web (`tamiz web`) y bases SQLite (`tamiz db`).
 
 En correo `.eml`, `tamiz extract mensaje.eml` prefiere texto plano y, si falta, sanea el HTML. Analiza las cabeceras visibles y el historial antes de colapsar las citas de texto plano. Usa `--keep-quotes` para conservarlas. `tamiz probe mensaje.eml` lista adjuntos como `[nombre, MIME, bytes del cuerpo MIME codificado]`, sin extraerlos. Un correo sin cuerpo legible devuelve 10, MIME malformado devuelve 15 y superar los límites de partes (1000), profundidad (16) o decodificación devuelve 13.
 
@@ -76,6 +76,32 @@ ejemplos de texto de más de 16 KiB se recortan. La profundidad máxima es 128
 
 Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
 anidadas); en otro caso, Markdown con las tablas como bloques csv.
+
+## Cuánto ahorra
+
+Tokens o200k medidos el 2026-12-10; detalle en [docs/AUDITORIA.md](docs/AUDITORIA.md).
+
+| Contenido | Sin tamiz | Con tamiz |
+|---|---|---|
+| Artículo de Wikipedia (`tamiz web`) | 39627 | 2682 |
+| Página de la documentación de Rust (`tamiz web`) | 307930 | 66558 |
+| PDF de 300 páginas, `--query` de una palabra | 149470 | ~1500 |
+| El mismo PDF, entero | 149470 | 149658 |
+
+En un PDF leído entero no hay ahorro frente a `pdftotext`: está en leer solo la parte necesaria.
+
+## Límites de consumo
+
+| Límite | Por defecto | Opción |
+|---|---|---|
+| Memoria de cada proceso | 2 GB | `--max-mem-mb` |
+| Tiempo por archivo | 30 s | `--timeout-ms` |
+| Tiempo total con varios archivos | 5 min | `--batch-timeout-ms` |
+| Tamaño de cada archivo (no aplica a `db`) | 256 MB | `--max-file-mb` |
+
+Al agotar la memoria o el tamaño devuelve 13; al agotar el tiempo, 14. Un lote que agota su tiempo no
+devuelve resultados parciales: divídelo o sube el límite. Cada proceso usa un núcleo, y los límites son por
+proceso: lanzar muchos a la vez suma su consumo. Como referencia, un JSON de 100 MB necesita 1,3 GB. El tope de memoria del sistema solo está probado en Linux.
 
 ## Leer una página web
 
