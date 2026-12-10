@@ -5,7 +5,7 @@ auditoría de seguridad completa**. Antes de repetirla, comprobar con `git diff 
 
 | Comprobación | Resultado |
 |---|---|
-| 26 entradas hostiles (JSON, HTML, CSV, texto, Markdown, EML, DOCX, PDF) con cuatro modos cada una, sin red | 103 de 104 ejecutadas (faltó `zalgo.txt --query`). Sin cierres por señal ni pánicos; un solo error JSON. Máximo 30,2 s y 3,8 GB. |
+| 25 entradas hostiles (JSON, HTML, CSV, texto, Markdown, EML, DOCX, PDF) con cuatro modos cada una, sin red | 99 de 100 ejecutadas (faltó `zalgo.txt --query`). Sin cierres por señal ni pánicos; un solo error JSON. Máximo 30,2 s y 3,8 GB. |
 | Tiempo en la búsqueda de archivos por patrón | **Fallo corregido:** iba antes del plazo y de los límites de memoria. `tamiz probe --timeout-ms 500 '/usr/**/*.nada'` seguía al minuto; ahora da 14 a los 0,5 s. Prueba `glob_expansion_obeys_the_timeout`. |
 | Servidor MCP, 3001 llamadas (válidas, bomba PDF, ausentes y fuera de la carpeta) | 3 descriptores y 1 hilo constantes, 7,9 → 8,0 MB, ningún proceso hijo sobrante. |
 | `strace` de `extract`, `probe` y `db` (cuatro casos) | Ninguna llamada de red, ninguna escritura en disco, ningún proceso lanzado. |
