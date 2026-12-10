@@ -596,12 +596,30 @@ fn load_json_schema(path: &str, lim: &Limits, sample: usize) -> Res<(Doc, risk::
         })?)
     };
     let mut limited = boxed.take(lim.max_file_bytes.saturating_add(1));
-    let (mut doc, risk) = formats::data::json_schema(&mut limited, sample)?;
+    // Igual que `extract`: se admite BOM UTF-8 (serde_json lo rechaza).
+    let mut head = Vec::new();
+    limited
+        .by_ref()
+        .take(3)
+        .read_to_end(&mut head)
+        .map_err(|e| {
+            TzError::new(
+                Code::Io,
+                format!("{path}: {e}"),
+                "check that the path exists and is readable",
+            )
+        })?;
+    if head == b"\xef\xbb\xbf" {
+        head.clear();
+    }
+    let parsed = formats::data::json_schema(head.as_slice().chain(&mut limited), sample);
+    // Antes que el error de sintaxis: un JSON cortado por el tope no es corrupto.
     if limited.limit() == 0 {
         return Err(TzError::limit(format!(
             "{path}: input exceeds --max-file-mb"
         )));
     }
+    let (mut doc, risk) = parsed?;
     doc.finalize();
     Ok((doc, risk))
 }

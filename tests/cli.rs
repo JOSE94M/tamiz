@@ -635,6 +635,27 @@ fn r08_schema_only_reads_bounded_stdin() {
 }
 
 #[test]
+fn r08_schema_only_oversized_stdin_is_limit_error_13() {
+    // Poco más de 1 MiB: lo que sobra cabe en la tubería aunque nadie lo lea.
+    let input = format!("[{}1]", "1,".repeat((1 << 19) + 100));
+    let o = run_with_stdin(
+        &["extract", "-", "--schema-only", "--max-file-mb", "1"],
+        input.as_bytes(),
+    );
+    assert_eq!(o.status.code(), Some(13));
+    assert!(o.stdout.is_empty());
+    stderr_is_json(&o);
+}
+
+#[test]
+fn r08_schema_only_accepts_utf8_bom_like_extract() {
+    let run = |json: &[u8]| run_with_stdin(&["extract", "-", "--schema-only"], json);
+    let (plain, bom) = (run(b"{\"a\":1}"), run(b"\xef\xbb\xbf{\"a\":1}"));
+    assert_eq!(bom.status.code(), Some(0));
+    assert_eq!(bom.stdout, plain.stdout);
+}
+
+#[test]
 fn r08_schema_only_preserves_hidden_text_defense_and_empty_code() {
     let path = std::env::temp_dir().join(format!("tamiz-r08-clean-{}.json", std::process::id()));
     std::fs::write(&path, "[{\"value\":\"a\u{202e}b\"},{\"value\":\"c\"}]").unwrap();
