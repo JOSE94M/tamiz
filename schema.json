@@ -66,11 +66,27 @@
       },
       "reads": "one GET; UTF-8 text/html or application/json chosen by Content-Type; max 8 MiB body, 3 redirects; links, scripts and page resources are never loaded",
       "out": "always in the `<untrusted_document>` envelope (empty stdout if --query finds nothing); source is the final scheme and host. Section ids: --max-tokens N --on-overflow outline. Errors and warnings never quote the URL or the page"
+    },
+    "db": {
+      "args": "FILE (one SQLite 3 file, opened read-only; nothing is written or created)",
+      "flags": {
+        "--table": {"type": "string", "desc": "read rows of this table; without it, list tables with their columns"},
+        "--columns": {"type": "string", "desc": "comma-separated; default all"},
+        "--where": {"type": "string", "desc": "repeatable (all must hold, max 16): `COLUMN OP VALUE` with = != < <= > >= or ~ (contains), or `COLUMN is [not] null`; single quotes around the value are optional, but required if it contains and/or; no SQL"},
+        "--order": {"type": "string", "desc": "column; prefix `-` for descending. Without it row order has no meaning"},
+        "--limit": {"type": "int", "default": 100, "range": "1..10000"},
+        "--offset": {"type": "int", "default": 0},
+        "--format": "as extract", "--max-tokens": "as extract", "--on-overflow": "as extract", "--strict-budget": "as extract", "--on-injection": "as extract",
+        "--timeout-ms": {"type": "int", "default": 30000},
+        "--max-mem-mb": {"type": "int", "default": 4096}
+      },
+      "reads": "ordinary tables only (views and virtual tables are listed, not read: exit 4); max 8 MiB of text per call",
+      "out": "always in the `<untrusted_document>` envelope, one table. Listing columns: name,kind(table|view|virtual table),columns. NULL -> NULL, blob -> [blob N bytes]. risk covers the rows read, not the whole database. MORE_ROWS warning carries next_offset"
     }
   },
   "stderr": {
     "error": "{\"error\":{code,exit,message,suggested_action,path?}}",
-    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|NO_MATCH,...}} (exit stays 0)"
+    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|NO_MATCH|MORE_ROWS,...}} (exit stays 0)"
   },
   "exit_codes": {
     "0": "ok (batch: at least one file ok)", "1": "INTERNAL", "2": "INVALID_ARGS (web: destination not allowed)", "3": "IO (web: DNS, connection, TLS, HTTP status)", "4": "UNSUPPORTED_FORMAT",

@@ -16,10 +16,12 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 
 ## Prioridad actual
 
-R-15 (`tamiz web`) está cerrada; contrato y decisiones en [WEB.md](WEB.md). El rumbo acordado
-el 2026-12-10 es `tamiz db` (SQLite de solo lectura) y, con dos dominios reales, extraer las
-piezas comunes. `tamiz db` aún no tiene historia: hay que escribirla antes de programar, según
-la política de [DIRECCION.md](DIRECCION.md), que exige decidir entre SQL restringido y un DSL.
+R-15 (`tamiz web`) está cerrada y fusionada (PR #6); contrato en [WEB.md](WEB.md). R-16 (`tamiz db`,
+SQLite de solo lectura sin SQL) está implementada y revisada en la rama `r-16-sqlite`, PR #7; su fusión
+requiere autorización. Contrato en [DB.md](DB.md). `web` y `db` ya comparten las opciones de salida
+(`main::OutArgs`) y el camino tras el parser (`main::process`); lo siguiente acordado es revisar,
+con los dos dominios delante, si queda algo más que extraer. Tras fusionar, reinstalar
+`~/.cargo/bin/tamiz` con `cargo install --path . --locked`.
 R-02 sigue última.
 
 Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
@@ -32,7 +34,7 @@ Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
 | R-10 / tablas PDF | `68463d6`, CI verde. Factura 5×4, números alineados a la derecha y prosa sin falso positivo. 18 comparaciones de compatibilidad y banco de 14 casos sin regresiones. |
 | R-06 / terminal | `7cce90f`, CI verde. Ya existe la prueba PTY de ambas rutas stdin. |
 | R-11 / MCP | Cerrada el 2026-12-10. Cuatro pruebas stdio y aceptación manual en Claude Desktop. `~/.cargo/bin/tamiz` ya incluye `mcp` desde el 2026-12-10. |
-| R-12 / AST y R-13 / OCR | Aplazadas. Las condiciones para retomarlas están en el roadmap. SQLite y diff son rumbo futuro, no trabajo iniciado. |
+| R-12 / AST y R-13 / OCR | Aplazadas. Las condiciones para retomarlas están en el roadmap. `tamiz diff` es rumbo futuro, no trabajo iniciado. |
 | R-02 / fuzzing | **Última en la cola por decisión expresa del usuario.** No relanzar campañas ni bloquear R-15. Ocho campañas terminaron sin aprobar; resultados y límites de la evidencia en `docs/ROADMAP.md`. |
 
 **Preferencias del usuario:** avanzar entre tareas, mantener trazabilidad y

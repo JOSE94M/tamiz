@@ -48,6 +48,8 @@ cat informe.pdf | tamiz -           # stdin detecta PDF por su contenido
 tamiz contrato.pdf --query "plazo de renovación" --max-tokens 1500
 tamiz api-dump.json --schema-only --schema-sample 2 --format json
 tamiz web https://example.com --max-tokens 2000   # una página pública (usa la red)
+tamiz db datos.sqlite                             # tablas y columnas de una base SQLite
+tamiz db datos.sqlite --table clientes --where 'ciudad = Sevilla' --limit 20
 ```
 
 `-` lee una única entrada de stdin (no se combina con rutas ni lotes). La
@@ -95,6 +97,28 @@ quita lo oculto, analiza el riesgo y la devuelve siempre en su sobre, con el ori
   `--strict-budget`, `--on-injection`, `--timeout-ms` y `--max-mem-mb`. Para ver las
   secciones: `--max-tokens 300 --on-overflow outline`.
 - Los errores y avisos no citan la URL ni el contenido. El servidor MCP no ofrece este comando.
+
+## Leer una base SQLite
+
+`tamiz db ARCHIVO` lista las tablas con sus columnas. Con `--table T` lee sus filas:
+
+```bash
+tamiz db datos.sqlite --table pedidos --columns id,cliente,total \
+  --where 'total >= 100' --where 'cliente ~ ana' --order -total --limit 20
+```
+
+- `--where` admite una condición: `=`, `!=`, `<`, `<=`, `>`, `>=`, `~` (contiene),
+  `is null` o `is not null`. Se puede repetir y deben cumplirse todas. No acepta SQL.
+- Lee 100 filas por defecto (`--limit`, hasta 10000). Si quedan más, avisa en stderr con
+  `MORE_ROWS` y el `--offset` siguiente. Sin `--order`, el orden no significa nada.
+- Nunca modifica la base ni crea archivos junto a ella. Puede leerla mientras otro programa la
+  usa. Si cambia a mitad de la lectura, o tiene cambios pendientes que no puede leer sin
+  escribir, da error (3) en vez de datos antiguos o mezclados.
+- No lee vistas ni tablas virtuales, porque ejecutarían código guardado en el archivo.
+- La salida va siempre en su sobre; `risk` describe las filas leídas, no la base entera.
+- Límite de 8 MiB de texto por consulta. El servidor MCP no ofrece este comando.
+
+Detalle y límites conocidos: [docs/DB.md](docs/DB.md).
 
 ## MCP: leer documentos sin shell
 

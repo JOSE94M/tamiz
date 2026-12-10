@@ -20,7 +20,7 @@ contrato y el código.
    extracción de HTML/JSON mediante los parsers existentes. Por defecto no
    sigue enlaces ni ejecuta contenido.
 3. **`tamiz db` (después):** inspección y consultas SQLite estrictamente de solo
-   lectura, con resultados acotados.
+   lectura, con resultados acotados. Implementado en R-16.
 4. **`tamiz repo` (opcional y tardío):** reevaluar cuando haya demanda concreta.
    No iniciar ahora tree-sitter ni integrar comandos externos de git.
 
@@ -116,8 +116,9 @@ respuesta HTTP puede cambiar entre solicitudes.
   de celdas como instrucciones ni omitir la evaluación de riesgo por filtrar
   filas.
 
-La historia de implementación debe decidir si acepta consultas SQL restringidas
-o solo un DSL de lectura; no dejar esa elección al agente implementador.
+Decidido con Chema el 2026-12-10 (R-16): filtros sencillos, sin SQL. El contrato y las
+excepciones a esta política (riesgo sobre lo leído y no sobre la base entera, plazo con el
+vigilante en vez de progress handler) están en [DB.md](DB.md).
 
 ## Delegación de tareas, modelos y chats
 

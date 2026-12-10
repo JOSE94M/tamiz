@@ -26,6 +26,7 @@ mail-parser = { version = "=1.0.4", default-features = false }
 pdf-extract = "0.12.1"
 quick-xml = "0.42.0"
 regex = "1.13.2"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks"] }
 rustls = { version = "0.23.48", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 scraper = "0.29.0"
 serde = "1.0.230"
