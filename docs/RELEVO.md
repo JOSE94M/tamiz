@@ -1,8 +1,8 @@
 # Relevo para Claude · 2026-12-10
 
-**Estado.** `r-15-contrato-web` (`15969b1`) es la cabeza de la PR #1 y acumula todos
-los entregables anteriores. `revision-pr1` es su rama hija con las correcciones de la
-revisión. Ejecuta `git status -sb` y `git log -5 --oneline` antes de editar. No tocar
+**Estado.** `r-15-contrato-web` es la cabeza de la PR #1 y acumula todos los
+entregables anteriores, incluidas las correcciones de la revisión (`revision-pr1`,
+incorporada el 2026-12-10 con avance rápido y autorización del mantenedor). Ejecuta `git status -sb` y `git log -5 --oneline` antes de editar. No tocar
 `.codex/` ni `docs/research/mcp.md`: son archivos locales ajenos a la entrega. No
 hacer push a `master`.
 
@@ -11,7 +11,7 @@ hacer push a `master`.
 | Implementación y pruebas automáticas | Hechas, salvo el fuzzing de R-02 |
 | Revisión del diff completo de la PR #1 | Hecha el 2026-12-10: tres defectos corregidos (`f34a8eb`, `ba578b0`, `321b82f`) |
 | Publicación en rama | `r-15-contrato-web` y `revision-pr1` en GitHub |
-| Correcciones dentro de la PR #1 | **Pendiente**: `revision-pr1` no está en la rama de la PR; lo decide el mantenedor |
+| Correcciones dentro de la PR #1 | Hecho el 2026-12-10 |
 | Aceptación manual de R-11 | **Pendiente**: requiere la sesión del usuario en Desktop |
 | Fusión en `master` | **Pendiente**: requiere autorización expresa |
 
@@ -53,8 +53,8 @@ Para el agente que reciba el encargo de integrar:
 
 ## Prioridad actual: consolidar el extractor documental
 
-La PR #1 está revisada. Queda integrar `revision-pr1` en ella, cuando el mantenedor
-lo decida, y la aceptación manual de R-11.
+La PR #1 está revisada y corregida. Quedan la aceptación manual de R-11 y la
+decisión del mantenedor sobre la fusión en `master`.
 No empezar R-15 por defecto: pertenece al rumbo futuro `doc → web → db`.
 El diseño se conserva para cuando se decida iniciar esa etapa. R-02 sigue última.
 
