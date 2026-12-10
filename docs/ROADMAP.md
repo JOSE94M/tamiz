@@ -590,7 +590,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-08 · Esquema JSON | Cerrada, 2026-12-07 (`c669b09`). Caso de 50 000 objetos: 17,7 MB RSS y 389 bytes de salida. | Corregido en `ba578b0`: stdin por encima del tope daba 15 en vez de 13 y se rechazaba el BOM UTF-8. Mantener el caso en el banco. Esta medida no garantiza el mismo pico para un único objeto gigante. |
 | R-09 · Correo EML | Cerrada, 2026-12-08 (`99fff29`). Siete pruebas EML, suite completa, fmt, Clippy y banco de 14 casos pasaron. | Conservar extracción sin decodificar adjuntos y evaluación de riesgo antes de colapsar las citas. |
 | R-10 · Tablas PDF | Implementada y verificada el 2026-12-08 en `r-10-tablas-pdf`. `r10_pdf_geometry`: factura 5×4 con CSV exacto, tabla sin bordes alineada a la derecha y prosa en dos columnas sin falso positivo. | Compatibilidad: 18 comparaciones de stdout, stderr y código de salida idénticas en seis PDFs anteriores. Pasaron fmt, Clippy, suite completa y banco release (14 casos, 0 regresiones). Alcance: una página, 2 a 30 columnas; no une tablas entre páginas. |
-| R-11 · MCP | Implementada el 2026-12-08 (`e01faa2`). Cuatro pruebas stdio y banco de 14 casos sin regresiones. **Aceptación manual pendiente: requiere la sesión del usuario en Desktop.** | Seguir los pasos de [RELEVO.md](RELEVO.md), «Cerrar R-11». Anotar cliente, versión, commit y resultado antes de cerrar. |
+| R-11 · MCP | Cerrada, 2026-12-10. Implementada en `e01faa2`, con cuatro pruebas stdio y banco de 14 casos sin regresiones. Aceptación manual en Claude Desktop Linux 18.57950.2 sobre `0a3f44e` (véase abajo). | Mantener las pruebas stdio. Repetir la aceptación manual solo si cambia el protocolo o `mcp.rs`. |
 | R-12 · AST de código | Aplazada. Hay propuesta para `outline`, `--symbol` y `--skeleton`, no un compromiso de implementación. | Retomar solo con demanda demostrada y una evaluación del coste de incorporar gramáticas. |
 | R-13 · OCR embebido | Investigación aplazada. No hay decisión de incorporar OCR. | Si se prioriza, registrar en `docs/research/ocr.md` determinismo en dos CPU, calidad en cinco escaneados, tiempo, RSS, peso y licencia. Cierra con decisión sí/no, no con una promesa de soporte. |
 | R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
@@ -630,7 +630,21 @@ y no tiene ninguno.
 **R-11, 2026-12-10:** Claude Desktop Linux 18.57950.2 incluye `2025-11-25` entre las
 versiones MCP que acepta (lectura de su código, no una conexión). No se repitió el
 perfil sin credenciales: `tools/call` necesita una conversación autenticada, así que
-no podía cerrar la historia. No se tocó la configuración del usuario.
+no podía cerrar la historia.
+
+**Aceptación manual de R-11, 2026-12-10:** Claude Desktop Linux 18.57950.2, con la
+cuenta y el permiso del usuario; binario release de `0a3f44e`; raíz dedicada con una
+copia de `r10_invoice.pdf`.
+
+- `initialize` y `tools/list`: constan en el registro de la aplicación, con protocolo
+  `2025-11-25` y tres herramientas.
+- `tools/call`: el usuario pidió `tamiz_extract` (tabla 0, CSV) en un chat y entregó el
+  CSV de 5×4 exacto. La aplicación no registró esa llamada por su nombre. La acreditan
+  los contadores de uno de los dos servidores que lanzó: creó un proceso hijo y escribió
+  2131 bytes, lo mismo que un control con esa única llamada (1898 sin ella).
+
+No se probaron en Desktop `tamiz_probe`, `tamiz_outline` ni los casos de error; los
+cubren las pruebas stdio.
 
 **Para la siguiente revisión:** actualizar la fila afectada con fecha, commit o artefacto, comprobación efectivamente realizada y punto exacto que falta. Distinguir siempre prueba automatizada, validación manual, integración y publicación.
 
