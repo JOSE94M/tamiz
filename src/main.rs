@@ -14,6 +14,8 @@ mod safety;
 mod search;
 mod select;
 mod tokens;
+#[cfg(test)]
+mod web;
 
 use clap::{Args, Parser, Subcommand};
 use doc::Doc;
