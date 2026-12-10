@@ -80,14 +80,15 @@ flowchart TD
 | R-09 correo | nuevo `formats/mail.rs`; reutiliza `formats/html.rs` |
 | R-10 tablas PDF | `formats/pdf.rs`: `Collector`/`Line` (conservar *spans*) y `build` |
 | R-11 MCP | nuevo `mcp.rs`; se invoca a sí mismo como proceso hijo |
+| R-15 web | nuevo `web.rs`: política de destinos y saltos, con resolver y conector inyectables; de momento solo `cfg(test)` |
 | R-12 código | nuevo `formats/code.rs` (tree-sitter → AST común) |
 | R-13 OCR | rama de investigación; `docs/research/ocr.md` |
 
 ## Frontera para los dominios futuros
 
 La dirección doc → web → SQLite, los controles de seguridad requeridos y los
-criterios de delegación viven en [DIRECCION.md](DIRECCION.md). No hay todavía
-módulos web, SQLite o diff: cada dominio necesitará historia propia antes de
+criterios de delegación viven en [DIRECCION.md](DIRECCION.md). `web.rs` contiene solo la política de R-15, sin
+transporte ni subcomando. No hay todavía módulos SQLite o diff: cada dominio necesitará historia propia antes de
 crear puntos de extensión.
 
 | Dominio futuro | Punto de integración previsto | Condición arquitectónica |
