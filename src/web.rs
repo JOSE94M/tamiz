@@ -1,9 +1,12 @@
 //! Política de `tamiz web` (R-15): qué destinos se permiten y cómo se siguen las
-//! redirecciones. Aún no hay transporte: resolver y conector son inyectables y el
+//! redirecciones. Resolver y conector son inyectables; los reales están en
+//! `transport`. Aún no hay subcomando: el
 //! módulo solo se compila en las pruebas. Contrato en `docs/WEB.md`.
 //!
 //! Los errores de los traits salen tal cual: quien los implemente no debe citar en
 //! ellos la URL ni datos del servidor.
+
+mod transport;
 
 use crate::error::{Code, Res, TzError};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -36,6 +39,7 @@ pub trait Conn {
 pub struct Response {
     pub status: u16,
     pub location: Option<String>,
+    pub content_type: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -111,13 +115,17 @@ fn allowed_addr(url: &Url, resolver: &mut impl Resolver, deadline: Instant) -> R
 /// Vencido el plazo, el resultado de la etapa no cuenta, ni siquiera si es un error.
 fn in_time<T>(result: Res<T>, deadline: Instant) -> Res<T> {
     if Instant::now() >= deadline {
-        return Err(TzError::new(
-            Code::Timeout,
-            "web request exceeded its time limit",
-            "retry later or ask the user for a local copy",
-        ));
+        return Err(expired());
     }
     result
+}
+
+fn expired() -> TzError {
+    TzError::new(
+        Code::Timeout,
+        "web request exceeded its time limit",
+        "retry later or ask the user for a local copy",
+    )
 }
 
 fn denied(msg: &str) -> TzError {
@@ -286,6 +294,7 @@ mod tests {
         Response {
             status: 200,
             location: None,
+            content_type: None,
             body: b"hola".to_vec(),
         }
     }
@@ -293,6 +302,7 @@ mod tests {
         Response {
             status: 302,
             location: Some(to.into()),
+            content_type: None,
             body: Vec::new(),
         }
     }
@@ -442,6 +452,7 @@ mod tests {
         let status = |status, location: Option<&str>| Response {
             status,
             location: location.map(Into::into),
+            content_type: None,
             body: b"secreto".to_vec(),
         };
         for reply in [
