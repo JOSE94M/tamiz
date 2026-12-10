@@ -16,12 +16,10 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 
 ## Prioridad actual
 
-R-15 (`tamiz web`) está cerrada y fusionada (PR #6); contrato en [WEB.md](WEB.md). R-16 (`tamiz db`,
-SQLite de solo lectura sin SQL) está implementada y revisada en la rama `r-16-sqlite`, PR #7; su fusión
-requiere autorización. Contrato en [DB.md](DB.md). `web` y `db` ya comparten las opciones de salida
-(`main::OutArgs`) y el camino tras el parser (`main::process`); lo siguiente acordado es revisar,
-con los dos dominios delante, si queda algo más que extraer. Tras fusionar, reinstalar
-`~/.cargo/bin/tamiz` con `cargo install --path . --locked`.
+R-15 (`tamiz web`, PR #6) y R-16 (`tamiz db`, SQLite de solo lectura sin SQL, PR #7) están cerradas y
+fusionadas en `master`. Contratos en [WEB.md](WEB.md) y [DB.md](DB.md). `~/.cargo/bin/tamiz` incluye ambos.
+Revisadas las piezas comunes con los dos dominios delante: no hace falta otra capa
+([ARQUITECTURA.md](ARQUITECTURA.md)). No hay otra historia empezada: la siguiente la elige el usuario.
 R-02 sigue última.
 
 Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.

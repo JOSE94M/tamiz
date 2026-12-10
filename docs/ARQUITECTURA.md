@@ -94,6 +94,13 @@ criterios de delegación viven en [DIRECCION.md](DIRECCION.md). `web.rs` y `web/
 transporte de R-15, con su subcomando. `db.rs` contiene R-16. No hay todavía módulo diff: cada dominio necesitará historia propia antes de
 crear puntos de extensión.
 
+**Piezas comunes, revisado el 2026-12-10 con `web` y `db` terminados:** no se añade ninguna capa.
+Comparten opciones (`main::OutArgs`), parser contenido (`parse_guarded`), riesgo, selección y
+presupuesto (`process`), avisos y sobre. Cada dominio solo aporta su lectura y devuelve un `Doc`.
+Lo que queda repetido en `web_cmd` y `db_cmd` son los límites de arranque (tres líneas) y la sugerencia de
+error; lo demás difiere a propósito: plazo con margen de red, origen citado o no, y avisos propios.
+Un trait de dominio ocuparía más que lo que ahorra. Volver a mirarlo si llega un tercer dominio.
+
 | Dominio futuro | Punto de integración previsto | Condición arquitectónica |
 |---|---|---|
 | `tamiz doc` | `main::expand/load`, `formats::*`, `Doc`, `risk`, `select`, `render` | R-06…R-08 ya implementadas; reutilizar el pipeline y no repetir R-04/R-05. |
