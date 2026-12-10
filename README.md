@@ -4,8 +4,8 @@
 > PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
 > `probe` → `outline` → `extract --section/--pages/--table/--sheet` under a hard
 > token budget. Hidden-text removal, prompt-injection scoring and an escaped
-> `<untrusted_document>` envelope. Offline, no telemetry. Machine contract:
-> `tamiz schema`. Includes a Claude Code skill in `skill/`.
+> `<untrusted_document>` envelope. Offline except the explicit `tamiz web URL`; no
+> telemetry. Machine contract: `tamiz schema`. Includes a Claude Code skill in `skill/`.
 
 Convierte documentos en contexto denso y determinista para agentes de IA
 (máquina a máquina). Sin colores, sin barras de progreso, sin preguntas:
@@ -15,7 +15,8 @@ Formatos: PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, texto, CSV/T
 
 En correo `.eml`, `tamiz extract mensaje.eml` prefiere texto plano y, si falta, sanea el HTML. Analiza las cabeceras visibles y el historial antes de colapsar las citas de texto plano. Usa `--keep-quotes` para conservarlas. `tamiz probe mensaje.eml` lista adjuntos como `[nombre, MIME, bytes del cuerpo MIME codificado]`, sin extraerlos. Un correo sin cuerpo legible devuelve 10, MIME malformado devuelve 15 y superar los límites de partes (1000), profundidad (16) o decodificación devuelve 13.
 
-Funciona 100 % sin conexión y sin telemetría.
+Funciona sin conexión y sin telemetría. La única excepción es `tamiz web URL`, que lee
+una página pública cuando se lo pides de forma explícita.
 
 ## Instalar
 
@@ -46,6 +47,7 @@ cargo test 2>&1 | tamiz - --input-format log --max-tokens 1500
 cat informe.pdf | tamiz -           # stdin detecta PDF por su contenido
 tamiz contrato.pdf --query "plazo de renovación" --max-tokens 1500
 tamiz api-dump.json --schema-only --schema-sample 2 --format json
+tamiz web https://example.com --max-tokens 2000   # una página pública (usa la red)
 ```
 
 `-` lee una única entrada de stdin (no se combina con rutas ni lotes). La
@@ -73,6 +75,27 @@ ejemplos de texto de más de 16 KiB se recortan. La profundidad máxima es 128
 Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
 anidadas); en otro caso, Markdown con las tablas como bloques csv.
 
+## Leer una página web
+
+`tamiz web URL` descarga **una** página pública y la procesa como un archivo local:
+quita lo oculto, analiza el riesgo y la devuelve siempre en su sobre, con el origen
+(esquema y dominio) en `source`.
+
+- Admite HTML y JSON en UTF-8, según el `Content-Type`. Para un PDF u otro formato
+  devuelve 4: descárgalo y usa `tamiz ARCHIVO`.
+- No ejecuta JavaScript, no sigue enlaces, no carga recursos y no usa cookies,
+  credenciales ni el proxy del sistema. Una página que se dibuja con JavaScript sale vacía.
+- Rechaza con código 2 las direcciones privadas, locales o reservadas, los puertos no
+  estándar y las URL con credenciales. Lo comprueba de nuevo en cada redirección (tres
+  como máximo) y nunca pasa de HTTPS a HTTP.
+- Verifica el certificado con las autoridades de Mozilla incluidas en el binario, no
+  con las del sistema.
+- Límites fijos: 8 MiB de contenido, 32 KiB de cabeceras y 10 s de red.
+- Admite `--format`, `--section`, `--query`, `--table`, `--max-tokens`, `--on-overflow`,
+  `--strict-budget`, `--on-injection`, `--timeout-ms` y `--max-mem-mb`. Para ver las
+  secciones: `--max-tokens 300 --on-overflow outline`.
+- Los errores y avisos no citan la URL ni el contenido. El servidor MCP no ofrece este comando.
+
 ## MCP: leer documentos sin shell
 
 Si el cliente admite servidores MCP por `stdio`, configúralo para lanzar `tamiz mcp`.
@@ -98,8 +121,8 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
 | Código | Significado |
 |---|---|
 | 0 | bien (en lote: al menos un archivo bien) |
-| 2 | argumentos inválidos |
-| 3 | E/S (no existe, no se puede leer) |
+| 2 | argumentos inválidos; en `web`, destino no permitido |
+| 3 | E/S (no existe, no se puede leer); en `web`, DNS, conexión, TLS o estado HTTP |
 | 4 | formato no soportado |
 | 10 | vacío o escaneado (necesita OCR) |
 | 11 | cifrado / con contraseña |
@@ -134,6 +157,7 @@ detectar de forma determinista: el sobre es la defensa de fondo.
 cargo test                      # unitarios + contrato sobre todos los fixtures
 cargo clippy --all-targets -- -D warnings
 python3 -I scripts/bench.py --compare   # rendimiento contra docs/bench-base.json
+scripts/test_web_net.sh         # `tamiz web` en una red aislada (Linux), sin salir a Internet
 ```
 
 Los fixtures de `tests/fixtures/` incluyen ataques (texto oculto, bomba zip,

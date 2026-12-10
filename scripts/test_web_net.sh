@@ -4,7 +4,7 @@
 # Necesita Linux con espacios de usuario sin privilegios e iproute2.
 set -eu
 cd "$(dirname "$0")/.."
-bin=$(cargo test --locked --bin tamiz --no-run --message-format=json |
+bins=$(cargo test --locked --bin tamiz --test web --no-run --message-format=json |
   python3 -c 'import json,sys
 for line in sys.stdin:
     m = json.loads(line)
@@ -30,6 +30,6 @@ unshare -rnm sh -eu -c '
   for ip in 93.184.215.14 8.8.8.8 10.0.0.1; do ip addr add "$ip/32" dev pub; done
   ip link set pub up
   ip route add default dev pub
-  "$1" --ignored --exact web::transport::tests::isolated_network | tee "$2/out"
-  grep -q "1 passed" "$2/out"
-' sh "$bin" "$dir"
+  for bin in $1; do "$bin" --ignored isolated_; done | tee "$2/out"
+  [ "$(grep -c "ok. 1 passed" "$2/out")" = 2 ]
+' sh "$bins" "$dir"
