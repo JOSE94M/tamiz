@@ -597,6 +597,8 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-15 · Lectura web | Cerrada, 2026-12-10. `tamiz web URL`: política, transporte y subcomando, probados con el binario real en una red aislada y en CI. [Contrato, decisiones y medidas](WEB.md). | Mantener `scripts/test_web_net.sh` en verde. Actualizar `webpki-roots` y `rustls` con `cargo update` periódico y `cargo audit`. |
 | R-16 · SQLite | Cerrada, 2026-12-10. Fusionada en `master` (`1d57785`, PR #7) tras revisión independiente. `tamiz db ARCHIVO`: tablas, columnas y filas con filtros sencillos, sin SQL. [Contrato, decisiones y medidas](DB.md). | Actualizar `rusqlite` (trae SQLite) con `cargo update` y `cargo audit`. SQL, recuentos, vistas y MCP: solo con demanda e historia propia. |
 
+**Auditoría de consumo y fugas, 2026-12-10:** resultados, fallo corregido y riesgos en [AUDITORIA.md](AUDITORIA.md).
+
 **Fuera del recuento:** `tamiz diff` sigue sin ID ni fecha comprometida. Véase [DIRECCION.md](DIRECCION.md). Antes de iniciar otra rama, comprobar qué cambios están integrados: en el corte inicial `master` local estaba en `10444ca`, anterior a los commits de R-11 y R-09.
 
 **R-11, 2026-12-09:** cuatro pruebas de integración MCP pasan. La nueva prueba

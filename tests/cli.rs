@@ -1024,3 +1024,32 @@ fn terminal_stdin_rejected_before_read() {
         assert_eq!(error["error"]["code"], "INVALID_ARGS");
     }
 }
+
+/// Una carpeta con enlaces a sí misma multiplica las rutas de un patrón: 2^30.
+#[cfg(unix)]
+#[test]
+fn glob_expansion_obeys_the_timeout() {
+    let d = std::env::temp_dir().join(format!("tamiz-glob-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    for name in ["a", "b"] {
+        std::os::unix::fs::symlink(".", d.join(name)).unwrap();
+    }
+    let pattern = format!("{}{}/nada", d.display(), "/*".repeat(30));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tamiz"))
+        .args(["probe", "--timeout-ms", "300", &pattern])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() && start.elapsed().as_secs() < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let out = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
+    assert_eq!(out.status.code(), Some(14));
+    assert!(out.stdout.is_empty());
+    assert_eq!(String::from_utf8(out.stderr).unwrap().lines().count(), 1);
+}
