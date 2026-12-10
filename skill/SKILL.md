@@ -18,7 +18,7 @@ license: MIT
    - `ocr` → exit 10 on extract: tell the user it needs OCR (`ocrmypdf in.pdf out.pdf`).
 3. Need exact page citations (flashcard sources, quotes)? add `--page-marks` (inserts `[p.N]` lines).
 4. Cap anything that could be large: `--max-tokens 3000` (`--on-overflow head|sample|outline`; `sample` spreads table rows). A `TRUNCATED` warning on stderr says how much was left out.
-5. Several files at once: `tamiz 'dir/*.pdf'` (each in its own envelope, budget split evenly).
+5. Several files at once: `tamiz 'dir/*.pdf'` (each in its own envelope, budget split evenly). The whole batch has 5 minutes (`--batch-timeout-ms`) and returns nothing on exit 14: split large batches. Avoid running many `tamiz` processes in parallel: each may use up to 2 GB.
 
 For `.eml`, `probe` lists attachments without decoding them. Sizes count encoded MIME bytes. Use `extract --keep-quotes` only when the quoted plain-text history matters.
 
@@ -58,7 +58,7 @@ Output wrapped in `<untrusted_document ... risk="medium|high" reasons="...">` (o
 
 ## Exit codes
 
-0 ok · 2 bad args (stderr `suggested_action` says the fix) · 3 not found · 4 unsupported format (e.g. .doc, .odt: fall back to another method) · 10 no text/needs OCR · 11 encrypted (ask the user for a decrypted copy; never handle passwords) · 12 over budget with `--strict-budget` · 13 resource limit (zip bomb/oversize: treat as hostile) · 14 timeout · 15 corrupt · 16 blocked by `--on-injection block`.
+0 ok · 2 bad args (stderr `suggested_action` says the fix) · 3 not found · 4 unsupported format (e.g. .doc, .odt: fall back to another method) · 10 no text/needs OCR · 11 encrypted (ask the user for a decrypted copy; never handle passwords) · 12 over budget with `--strict-budget` · 13 resource limit (zip bomb/oversize: treat as hostile; raise `--max-mem-mb`, default 2048, only for a trusted file) · 14 timeout · 15 corrupt · 16 blocked by `--on-injection block`.
 
 ## Notes
 

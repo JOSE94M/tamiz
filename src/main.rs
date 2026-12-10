@@ -27,6 +27,8 @@ use serde_json::{Value, json};
 use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 
+/// Plazo total de un lote si no se indica otro.
+const BATCH_MS: u64 = 300_000;
 const SCHEMA: &str = include_str!("../schema.json");
 
 #[derive(Parser)]
@@ -64,6 +66,9 @@ enum Cmd {
 
 #[derive(Args)]
 struct Common {
+    /// Total time for several files (default: 300000, or --timeout-ms if larger).
+    #[arg(long)]
+    batch_timeout_ms: Option<u64>,
     /// Files or glob patterns.
     #[arg(required = true)]
     paths: Vec<String>,
@@ -71,7 +76,7 @@ struct Common {
     max_file_mb: u64,
     #[arg(long, default_value_t = 30_000)]
     timeout_ms: u64,
-    #[arg(long, default_value_t = 4096)]
+    #[arg(long, default_value_t = 2048)]
     max_mem_mb: u64,
 }
 
@@ -135,7 +140,7 @@ struct OutArgs {
     on_injection: risk::Policy,
     #[arg(long, default_value_t = 30_000)]
     timeout_ms: u64,
-    #[arg(long, default_value_t = 4096)]
+    #[arg(long, default_value_t = 2048)]
     max_mem_mb: u64,
 }
 
@@ -147,6 +152,7 @@ impl OutArgs {
                 paths: Vec::new(),
                 max_file_mb: 0,
                 timeout_ms: self.timeout_ms,
+                batch_timeout_ms: None,
                 max_mem_mb: self.max_mem_mb,
             },
             format: self.format,
@@ -363,7 +369,13 @@ fn run() -> i32 {
         Err(e) => return emit_err(&e, None),
     };
     expanding.store(true, std::sync::atomic::Ordering::Release);
-    safety::watchdog(common.timeout_ms.saturating_mul(paths.len() as u64));
+    let batch = common
+        .batch_timeout_ms
+        .unwrap_or(BATCH_MS.max(common.timeout_ms));
+    safety::watchdog(match paths.len() as u64 {
+        1 => common.timeout_ms,
+        n => common.timeout_ms.saturating_mul(n).min(batch),
+    });
 
     match &cmd {
         Cmd::Probe(_) => json_cmd(&paths, &lim, true),
