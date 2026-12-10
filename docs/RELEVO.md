@@ -32,7 +32,7 @@ Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
 | R-10 / tablas PDF | `68463d6`, CI verde. Factura 5×4, números alineados a la derecha y prosa sin falso positivo. 18 comparaciones de compatibilidad y banco de 14 casos sin regresiones. |
 | R-06 / terminal | `7cce90f`, CI verde. Ya existe la prueba PTY de ambas rutas stdin. |
 | R-11 / MCP | Cerrada el 2026-12-10. Cuatro pruebas stdio y aceptación manual en Claude Desktop. `~/.cargo/bin/tamiz` ya incluye `mcp` desde el 2026-12-10. |
-| R-12 / AST y R-13 / OCR | Aplazadas. Las condiciones para retomarlas están en el roadmap. `tamiz diff` es rumbo futuro, no trabajo iniciado. |
+| R-12 / AST y R-13 / OCR | Aplazadas. Las condiciones para retomarlas están en el roadmap. `tamiz diff` (R-17) también: historias y pruebas en [DIFF.md](DIFF.md), sin código. |
 | R-02 / fuzzing | **Última en la cola por decisión expresa del usuario.** No relanzar campañas ni bloquear R-15. Ocho campañas terminaron sin aprobar; resultados y límites de la evidencia en `docs/ROADMAP.md`. |
 
 **Preferencias del usuario:** avanzar entre tareas, mantener trazabilidad y

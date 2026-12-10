@@ -34,7 +34,7 @@ estable ni permitir que una llamada evada `--root-dir` o los límites.
 |---|---|---|
 | `doc`, BM25, stdin y esquemas | Adoptar en el orden de R-06 a R-08 | Ya están previstos; cerrar historias existentes antes de ampliar combinaciones. |
 | `--columns`, `--where` | Valorar después de R-08 | Gramática pequeña y determinista, tipos/errores definidos; sin expresiones ejecutables. Analizar riesgo sobre toda la fuente antes de filtrar. |
-| `tamiz diff` | Aplazar | Definir normalización, orden, procedencia, riesgo de ambas entradas y presupuesto antes de crear historia. |
+| `tamiz diff` | Aplazar | Definir normalización, orden, procedencia, riesgo de ambas entradas y presupuesto antes de programar. Historias en [DIFF.md](DIFF.md) (R-17). |
 | `tamiz web` | Adoptar como nuevo dominio explícito | Es la excepción deliberada al modo local; amenaza SSRF y disponibilidad exige diseño propio abajo. |
 | `tamiz db` | Adoptar después de web y de una historia de seguridad | SQLite local read-only; jamás exponer SQL irrestricto. |
 | `ResourceGovernor` adaptativo, 25% de RAM libre | No adoptar como política de salida | El presupuesto cambia según host y momento. Mantener topes explícitos y reproducibles; cgroups pueden servir como límite superior defensivo si se demuestra y prueba. |
