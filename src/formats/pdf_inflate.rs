@@ -370,77 +370,233 @@ impl<R: Read> Read for A85Read<R> {
     }
 }
 
-/// Mide en los bytes crudos los flujos /ObjStm y /XRef, que lopdf
-/// descomprime durante la carga (antes de que podamos intervenir).
+/// Mide en los bytes crudos los flujos que lopdf descomprime durante la carga
+/// (antes de que podamos intervenir): /ObjStm y el xref stream. Este último se
+/// localiza por posición, así que todo flujo sin /Type se mide también, aunque
+/// solo contra el tope por flujo: al cargar el documento vuelve a contarse.
+///
+/// Quedan fuera los /ObjStm de un PDF cifrado con contraseña vacía (aquí solo
+/// se ve el texto cifrado) y un xref stream sin /Type que se declare imagen:
+/// los para el límite de memoria del proceso.
 pub fn prescan_load_streams(bytes: &[u8], budget: &mut Inflate) -> Res<()> {
+    // En un PDF normal los objetos no se solapan y se lee cada byte una vez.
+    let mut work = bytes.len().saturating_mul(4).saturating_add(1 << 20);
     let mut i = 0;
-    while let Some(off) = find(&bytes[i..], b"stream") {
+    while let Some(off) = find(&bytes[i..], b"obj") {
         let at = i + off;
-        i = at + 6;
-        if at >= 3 && &bytes[at - 3..at] == b"end" {
+        i = at + 3;
+        if bytes[..at].ends_with(b"end") {
             continue;
         }
-        let data = match bytes.get(i..) {
-            Some([b'\r', b'\n', ..]) => i + 2,
-            Some([b'\n', ..]) | Some([b'\r', ..]) => i + 1,
-            _ => continue,
+        let mut lex = Lexer { b: bytes, i };
+        let st = match lex.next() {
+            Some(Tok::Dict) => raw_stream(&mut lex),
+            _ => None,
         };
-        let from = at.saturating_sub(4096);
-        let head = &bytes[from..at];
-        let dict = match rfind(head, b"obj") {
-            Some(p) => &head[p..],
-            None => head,
-        };
-        if find(dict, b"/ObjStm").is_none() && find(dict, b"/XRef").is_none() {
-            continue;
-        }
-        let names = raw_filters(dict);
+        work = work
+            .checked_sub(lex.i - i)
+            .ok_or_else(|| TzError::limit("pdf objects overlap: too much work to scan"))?;
+        let Some(st) = st else { continue };
+        let names: Vec<&[u8]> = st.filters.iter().map(Vec::as_slice).collect();
         if names.is_empty() {
             continue;
         }
-        let end = find(&bytes[data..], b"endstream").map_or(bytes.len(), |e| data + e);
-        let early = find(dict, b"/EarlyChange 0").is_none();
-        budget.measure_chain(&bytes[data..end], &names, early)?;
+        if matches!(st.ty.as_deref(), Some(b"ObjStm" | b"XRef")) {
+            budget.measure_chain(st.data, &names, st.early)?;
+        } else if st.ty.is_none() && !st.image {
+            Inflate::default().measure_chain(st.data, &names, st.early)?;
+        }
     }
     Ok(())
 }
 
-/// Nombres de `/Filter /X` o `/Filter [/X /Y]` en un diccionario sin parsear.
-fn raw_filters(dict: &[u8]) -> Vec<&[u8]> {
-    let Some(p) = find(dict, b"/Filter") else {
-        return Vec::new();
-    };
-    let rest = &dict[p + 7..];
-    let rest = &rest[rest.iter().take_while(|c| c.is_ascii_whitespace()).count()..];
-    let (body, many) = match rest.first() {
-        Some(b'[') => (
-            &rest[1..rest.iter().position(|&c| c == b']').unwrap_or(rest.len())],
-            true,
-        ),
-        Some(b'/') => (rest, false),
-        _ => return Vec::new(),
-    };
-    let delim = |c: &u8| c.is_ascii_whitespace() || b"/[]<>()%".contains(c);
-    let mut out = Vec::new();
-    let mut s = body;
-    while let Some(k) = s.iter().position(|&c| c == b'/') {
-        let name = &s[k + 1..];
-        let len = name.iter().position(delim).unwrap_or(name.len());
-        out.push(&name[..len]);
-        s = &name[len..];
-        if !many {
-            break;
+/// Lo que importa del diccionario de un flujo sin cargar.
+struct RawStream<'a> {
+    ty: Option<Vec<u8>>,
+    image: bool,
+    filters: Vec<Vec<u8>>,
+    early: bool,
+    data: &'a [u8],
+}
+
+enum Tok {
+    Name(Vec<u8>),
+    Dict,
+    Array,
+    Close,
+    Other(Option<usize>),
+}
+
+/// Analizador léxico de objetos PDF con las reglas de lopdf: nombres con
+/// `#xx`, cadenas con paréntesis anidados y comentarios.
+struct Lexer<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl Lexer<'_> {
+    fn skip_while(&mut self, f: impl Fn(u8) -> bool) {
+        while self.b.get(self.i).is_some_and(|&c| f(c)) {
+            self.i += 1;
         }
     }
-    out
+
+    fn space(&mut self) {
+        loop {
+            self.skip_while(is_space);
+            if self.b.get(self.i) != Some(&b'%') {
+                return;
+            }
+            self.skip_while(|c| c != b'\n' && c != b'\r');
+        }
+    }
+
+    fn next(&mut self) -> Option<Tok> {
+        self.space();
+        let c = *self.b.get(self.i)?;
+        let start = self.i;
+        self.i += 1;
+        let twice = self.b.get(self.i) == Some(&c);
+        Some(match c {
+            b'/' => Tok::Name(self.name()),
+            b'(' => {
+                let mut depth = 1;
+                while depth > 0 {
+                    match self.b.get(self.i)? {
+                        b'\\' => self.i += 1,
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    self.i += 1;
+                }
+                Tok::Other(None)
+            }
+            b'<' if twice => {
+                self.i += 1;
+                Tok::Dict
+            }
+            b'>' if twice => {
+                self.i += 1;
+                Tok::Close
+            }
+            b'<' => {
+                self.skip_while(|c| c != b'>');
+                self.i += 1;
+                Tok::Other(None)
+            }
+            b'[' => Tok::Array,
+            b']' => Tok::Close,
+            _ => {
+                self.skip_while(is_regular);
+                let word = std::str::from_utf8(&self.b[start..self.i]).ok();
+                Tok::Other(word.and_then(|w| w.parse().ok()))
+            }
+        })
+    }
+
+    fn name(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
+        while let Some(&c) = self.b.get(self.i).filter(|&&c| is_regular(c)) {
+            self.i += 1;
+            let hex = |k: usize| (*self.b.get(self.i + k)? as char).to_digit(16);
+            if c == b'#'
+                && let (Some(h), Some(l)) = (hex(0), hex(1))
+            {
+                out.push((h * 16 + l) as u8);
+                self.i += 2;
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
 }
 
-pub fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+fn is_space(c: u8) -> bool {
+    b" \t\n\r\0\x0C".contains(&c)
+}
+
+fn is_regular(c: u8) -> bool {
+    !is_space(c) && !b"()<>[]{}/%".contains(&c)
+}
+
+/// Lee un diccionario ya abierto (`<<`) y, si le sigue un flujo, lo devuelve.
+/// Como en lopdf, si una clave se repite vale la última.
+fn raw_stream<'a>(lex: &mut Lexer<'a>) -> Option<RawStream<'a>> {
+    let b = lex.b;
+    let (mut ty, mut image, mut filters, mut early) = (None, false, Vec::new(), true);
+    let mut length = None;
+    // Claves pendientes de valor en el primer nivel y en /DecodeParms.
+    let (mut key, mut parm): (Option<Vec<u8>>, bool) = (None, false);
+    // Clave cuyo valor compuesto se está leyendo.
+    let mut open: Vec<u8> = Vec::new();
+    let mut depth = 1;
+    while depth > 0 {
+        let tok = lex.next()?;
+        if depth == 1 && !matches!(tok, Tok::Close) {
+            let Some(k) = key.take() else {
+                match tok {
+                    Tok::Name(n) => key = Some(n),
+                    // `5 0 R`: no es un entero directo.
+                    _ if open == b"Length" => length = None,
+                    _ => {}
+                }
+                continue;
+            };
+            let name = match &tok {
+                Tok::Name(n) => Some(n.clone()),
+                _ => None,
+            };
+            match k.as_slice() {
+                b"Type" => ty = name,
+                b"Subtype" => image = name.as_deref() == Some(b"Image"),
+                b"Filter" => filters = name.into_iter().collect(),
+                b"DecodeParms" => early = true,
+                b"Length" => {
+                    length = match tok {
+                        Tok::Other(n) => n,
+                        _ => None,
+                    }
+                }
+                _ => {}
+            }
+            open = k;
+        } else if depth == 2 {
+            match &tok {
+                Tok::Name(n) if open == b"Filter" => filters.push(n.clone()),
+                Tok::Name(n) => parm = open == b"DecodeParms" && n == b"EarlyChange",
+                Tok::Other(n) if std::mem::take(&mut parm) => early = *n != Some(0),
+                _ => {}
+            }
+        }
+        match tok {
+            Tok::Dict | Tok::Array => depth += 1,
+            Tok::Close => depth -= 1,
+            _ => {}
+        }
+    }
+    lex.space();
+    let rest = b[lex.i..].strip_prefix(b"stream")?;
+    let pad = rest.iter().take_while(|c| b" \t".contains(c)).count();
+    let data = match &rest[pad..] {
+        [b'\r', b'\n', d @ ..] | [b'\n' | b'\r', d @ ..] => d,
+        _ => return None,
+    };
+    // Sin /Length directo no se busca `endstream` (los datos pueden contener
+    // la palabra): cada decodificador se detiene en su propia marca de fin.
+    let end = length.map_or(data.len(), |n| n.min(data.len()));
+    Some(RawStream {
+        ty,
+        image,
+        filters,
+        early,
+        data: &data[..end],
+    })
+}
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
-}
-
-fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
-    h.windows(n.len()).rposition(|w| w == n)
 }
 
 #[cfg(test)]
@@ -559,16 +715,65 @@ mod tests {
             .unwrap();
     }
 
+    fn prescan(dict: &str, data: &[u8]) -> Res<()> {
+        let mut pdf = format!("%PDF-1.5\n20 0 obj\n<< {dict} >>\nstream\n").into_bytes();
+        pdf.extend_from_slice(data);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        prescan_load_streams(&pdf, &mut Inflate::default())
+    }
+
+    /// lopdf lee el diccionario de verdad: ninguna forma legal de escribirlo
+    /// puede esconder el flujo al preescaneo.
     #[test]
-    fn raw_filter_names() {
-        assert_eq!(
-            raw_filters(b"<< /Type /ObjStm /Filter /FlateDecode /N 3 >>"),
-            vec![b"FlateDecode".as_slice()]
-        );
-        assert_eq!(
-            raw_filters(b"<</Filter[/ASCII85Decode/FlateDecode]/Type/XRef>>"),
-            vec![b"ASCII85Decode".as_slice(), b"FlateDecode"]
-        );
-        assert!(raw_filters(b"<< /Type /XRef >>").is_empty());
+    fn prescan_reads_dictionaries_like_lopdf() {
+        let bomb = zlib(&vec![b' '; (MAX_STREAM_BYTES + 1) as usize]);
+        let pad = "x".repeat(5000);
+        for dict in [
+            "/Type /ObjStm /Filter /FlateDecode".into(),
+            "/Type/ObjStm/Filter[/FlateDecode]".into(),
+            "/Type /Obj#53tm /Filter /Fl#61teDecode".into(),
+            "/Type /ObjStm /Fi#6cter /FlateDecode".into(),
+            "/Type /ObjStm /Filter /FlateDecode /Pad (obj) % >> obj\n".into(),
+            format!("/Type /ObjStm /Filter /FlateDecode /Pad ({pad})"),
+            r"/Pad (\) /Filter /X >>) /Type /ObjStm /Filter /FlateDecode".into(),
+            "/Pad /Filter /Type /ObjStm /Filter /FlateDecode".into(),
+            "/Filter /X /Type /ObjStm /Filter /FlateDecode".into(),
+            "/Pad << /Filter /X >> /Type /ObjStm /Filter /FlateDecode".into(),
+            "/Type /XRef /Subtype /Image /Filter /FlateDecode".into(),
+            // El xref stream se localiza por posición: /Type puede faltar.
+            "/W [1 2 1] /Filter /FlateDecode".into(),
+        ] {
+            let e = prescan(&dict, &bomb).expect_err(&dict[..dict.len().min(80)]);
+            assert_eq!(e.code, Code::Limit, "{dict}");
+        }
+        // Una imagen grande es legítima y nunca se decodifica.
+        prescan("/Subtype /Image /Filter /FlateDecode", &bomb).unwrap();
+        prescan("/Type /ObjStm", &bomb).unwrap();
+    }
+
+    /// Un `endstream` dentro de los datos no corta la medida: manda /Length.
+    #[test]
+    fn prescan_is_not_cut_by_embedded_endstream() {
+        let word = b"endstream";
+        // Bloque deflate sin comprimir con la palabra, seguido de la bomba.
+        let mut data = vec![0x78, 0x01, 0x00, 9, 0, !9, 0xff];
+        data.extend_from_slice(word);
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&vec![0u8; (MAX_STREAM_BYTES + (1 << 20)) as usize])
+            .unwrap();
+        data.extend_from_slice(&z.finish().unwrap());
+        for length in [data.len().to_string(), "5 0 R".into()] {
+            let dict = format!("/Type /ObjStm /Filter /FlateDecode /Length {length}");
+            let e = prescan(&dict, &data).expect_err(&dict);
+            assert_eq!(e.code, Code::Limit);
+        }
+    }
+
+    /// Diccionarios sin cerrar que se releerían enteros: coste acotado.
+    #[test]
+    fn prescan_work_is_linear() {
+        let e = prescan_load_streams(&b"1 0 obj<<(".repeat(200_000), &mut Inflate::default())
+            .unwrap_err();
+        assert_eq!(e.code, Code::Limit);
     }
 }
