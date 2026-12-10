@@ -23,6 +23,8 @@ pub enum SheetKind {
     Ods,
 }
 
+pub const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
+
 pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
     let ext = path
         .extension()
@@ -91,6 +93,14 @@ pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
             return sheet::parse(bytes, SheetKind::Xls, lim);
         }
         return Err(unsupported("legacy OLE document (.doc/.ppt)"));
+    }
+
+    if bytes.starts_with(SQLITE_MAGIC) {
+        return Err(TzError::new(
+            Code::Unsupported,
+            "unsupported format: SQLite database",
+            "use `tamiz db FILE` to list its tables",
+        ));
     }
 
     if ext == "eml" {

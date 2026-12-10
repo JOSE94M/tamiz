@@ -1,4 +1,4 @@
-# Roadmap de tamiz (R-01…R-14)
+# Roadmap de tamiz (R-01…R-16)
 
 Plan de evolución acordado el 2026-12-06 a partir de la propuesta "Tamiz como
 preprocesador universal", contrastada con el código. Los ids son `R-NN` para no
@@ -67,7 +67,7 @@ HTML son los siguientes candidatos: perfilar antes de abrir una historia.
 | 2. Capacidades documentales | R-06 stdin · R-07 `--query` BM25 · R-08 `--schema-only` | Cerrar primero la base reutilizable para la dirección de producto. |
 | 3. Integración y formatos | R-11 MCP · R-09 correo · R-10 tablas PDF | Reordenables según uso real; conservar el pipeline y medir. |
 | 4. Investigación / aplazadas | R-13 OCR embebido · R-12 AST de código | No bloquean doc/web/db; revisar demanda y coste antes de iniciar. |
-| Siguiente rumbo | R-15 lectura web → SQLite de solo lectura → `tamiz diff` | Contrato web propuesto en [WEB.md](WEB.md); SQLite y diff sin ID. |
+| Siguiente rumbo | R-15 lectura web → R-16 SQLite de solo lectura → `tamiz diff` | Contratos en [WEB.md](WEB.md) y [DB.md](DB.md); diff sin ID. |
 
 Descartado (y por qué): OCR mediante `ocrmypdf`/`tesseract` externos (rompe
 "sin procesos externos" y el determinismo); poda de *stack traces* por lenguaje
@@ -595,8 +595,9 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-13 · OCR embebido | Investigación aplazada. No hay decisión de incorporar OCR. | Si se prioriza, registrar en `docs/research/ocr.md` determinismo en dos CPU, calidad en cinco escaneados, tiempo, RSS, peso y licencia. Cierra con decisión sí/no, no con una promesa de soporte. |
 | R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
 | R-15 · Lectura web | Cerrada, 2026-12-10. `tamiz web URL`: política, transporte y subcomando, probados con el binario real en una red aislada y en CI. [Contrato, decisiones y medidas](WEB.md). | Mantener `scripts/test_web_net.sh` en verde. Actualizar `webpki-roots` y `rustls` con `cargo update` periódico y `cargo audit`. |
+| R-16 · SQLite | Implementada, 2026-12-10, en la rama `r-16-sqlite`. `tamiz db ARCHIVO`: tablas, columnas y filas con filtros sencillos, sin SQL. [Contrato, decisiones y medidas](DB.md). | Fusión en `master` pendiente de autorización. SQL, recuentos, vistas y MCP: solo con demanda e historia propia. |
 
-**Fuera del recuento:** SQLite de solo lectura y `tamiz diff` siguen sin ID ni fecha comprometida. Véase [DIRECCION.md](DIRECCION.md). Antes de iniciar otra rama, comprobar qué cambios están integrados: en el corte inicial `master` local estaba en `10444ca`, anterior a los commits de R-11 y R-09.
+**Fuera del recuento:** `tamiz diff` sigue sin ID ni fecha comprometida. Véase [DIRECCION.md](DIRECCION.md). Antes de iniciar otra rama, comprobar qué cambios están integrados: en el corte inicial `master` local estaba en `10444ca`, anterior a los commits de R-11 y R-09.
 
 **R-11, 2026-12-09:** cuatro pruebas de integración MCP pasan. La nueva prueba
 `pdf_table_selection_over_stdio_matches_expected_csv` descubre el índice de la

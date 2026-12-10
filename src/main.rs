@@ -2,6 +2,7 @@
 //! Contrato: stdout = solo datos; stderr = solo JSON; códigos de salida
 //! semánticos (ver `tamiz schema`).
 
+mod db;
 mod doc;
 mod error;
 mod formats;
@@ -57,6 +58,8 @@ enum Cmd {
     Extract(ExtractArgs),
     /// Read one public HTML or JSON URL. The only command that uses the network.
     Web(WebArgs),
+    /// List the tables of a SQLite file or read rows from one. Read-only, no SQL.
+    Db(DbArgs),
 }
 
 #[derive(Args)]
@@ -117,19 +120,11 @@ struct ExtractArgs {
     page_marks: bool,
 }
 
+/// Opciones de salida y límites comunes a `web` y `db`.
 #[derive(Args)]
-struct WebArgs {
-    /// Public http(s) URL on the standard port.
-    url: String,
+struct OutArgs {
     #[arg(long, value_enum, default_value_t = Fmt::Auto)]
     format: Fmt,
-    #[arg(long)]
-    section: Option<String>,
-    /// Return the most relevant fragments using local BM25 search.
-    #[arg(long)]
-    query: Option<String>,
-    #[arg(long)]
-    table: Option<usize>,
     #[arg(long)]
     max_tokens: Option<usize>,
     #[arg(long, value_enum, default_value_t = Overflow::Head)]
@@ -144,10 +139,10 @@ struct WebArgs {
     max_mem_mb: u64,
 }
 
-impl WebArgs {
+impl OutArgs {
     /// Opciones de extracción equivalentes: a partir de aquí el camino es el mismo.
-    fn into_extract(self) -> (String, ExtractArgs) {
-        let x = ExtractArgs {
+    fn into_extract(self) -> ExtractArgs {
+        ExtractArgs {
             c: Common {
                 paths: Vec::new(),
                 max_file_mb: 0,
@@ -157,9 +152,9 @@ impl WebArgs {
             format: self.format,
             input_format: InputFormat::Auto,
             keep_quotes: false,
-            section: self.section,
-            query: self.query,
-            table: self.table,
+            section: None,
+            query: None,
+            table: None,
             pages: None,
             sheet: None,
             max_tokens: self.max_tokens,
@@ -170,9 +165,33 @@ impl WebArgs {
             sandbox: true,
             on_injection: self.on_injection,
             page_marks: false,
-        };
-        (self.url, x)
+        }
     }
+}
+
+#[derive(Args)]
+struct WebArgs {
+    /// Public http(s) URL on the standard port.
+    url: String,
+    #[arg(long)]
+    section: Option<String>,
+    /// Return the most relevant fragments using local BM25 search.
+    #[arg(long)]
+    query: Option<String>,
+    #[arg(long)]
+    table: Option<usize>,
+    #[command(flatten)]
+    out: OutArgs,
+}
+
+#[derive(Args)]
+struct DbArgs {
+    /// SQLite file.
+    path: String,
+    #[command(flatten)]
+    q: db::Query,
+    #[command(flatten)]
+    out: OutArgs,
 }
 
 fn parse_schema_sample(value: &str) -> Result<usize, String> {
@@ -217,6 +236,7 @@ fn normalize_args() -> Vec<std::ffi::OsString> {
         "outline",
         "extract",
         "web",
+        "db",
         "-h",
         "--help",
         "-V",
@@ -283,9 +303,15 @@ fn run() -> i32 {
 
     let cmd = match cli.cmd {
         Cmd::Web(w) => {
-            let (url, x) = w.into_extract();
-            return web_cmd(&url, &x);
+            let x = ExtractArgs {
+                section: w.section,
+                query: w.query,
+                table: w.table,
+                ..w.out.into_extract()
+            };
+            return web_cmd(&w.url, &x);
         }
+        Cmd::Db(d) => return db_cmd(&d.path, &d.q, &d.out.into_extract()),
         cmd => cmd,
     };
     let common = match &cmd {
@@ -309,7 +335,7 @@ fn run() -> i32 {
         }
         Cmd::Probe(c) | Cmd::Outline(c) => c,
         Cmd::Extract(x) => &x.c,
-        Cmd::Web(_) => unreachable!(),
+        Cmd::Web(_) | Cmd::Db(_) => unreachable!(),
     };
 
     let lim = Limits {
@@ -340,7 +366,7 @@ fn run() -> i32 {
         Cmd::Probe(_) => json_cmd(&paths, &lim, true),
         Cmd::Outline(_) => json_cmd(&paths, &lim, false),
         Cmd::Extract(x) => extract(&paths, &lim, x),
-        Cmd::Schema | Cmd::Mcp { .. } | Cmd::Web(_) => unreachable!(),
+        Cmd::Schema | Cmd::Mcp { .. } | Cmd::Web(_) | Cmd::Db(_) => unreachable!(),
     }
 }
 
@@ -514,6 +540,39 @@ fn web_cmd(url: &str, x: &ExtractArgs) -> i32 {
                 e.action = MORE_WEB.into();
             }
             emit_err(&e, None)
+        }
+    }
+}
+
+/// Tablas o filas de una base SQLite, siempre en sobre.
+fn db_cmd(path: &str, q: &db::Query, x: &ExtractArgs) -> i32 {
+    safety::limit_allocations(x.c.max_mem_mb);
+    safety::limit_memory(x.c.max_mem_mb);
+    safety::watchdog(x.c.timeout_ms);
+    let mut next = None;
+    let read = parse_guarded("db", || {
+        let (doc, more) = db::read(path, q)?;
+        next = more;
+        Ok(doc)
+    });
+    match read.and_then(|doc| process(path, doc, None, x, x.max_tokens)) {
+        Ok(Extracted::Match(piece)) => {
+            warn(path, &piece, true, MORE_DB);
+            // Recortado, el siguiente `--offset` saltaría filas que no se han mostrado.
+            if let Some(offset) = next.filter(|_| piece.fitted.truncated.is_none()) {
+                let w = json!({"warning": {"code": "MORE_ROWS", "path": path, "next_offset": offset,
+                    "suggested_action": "narrow with --where, or continue with --offset"}});
+                let _ = writeln!(std::io::stderr(), "{w}");
+            }
+            out(&envelope(path, &piece));
+            0
+        }
+        Ok(Extracted::NoMatch(_)) => unreachable!("db has no --query"),
+        Err(mut e) => {
+            if e.action.contains("outline") {
+                e.action = MORE_DB.into();
+            }
+            emit_err(&e, Some(path))
         }
     }
 }
@@ -780,6 +839,8 @@ fn with_page_marks(nodes: Vec<doc::Node>) -> Vec<doc::Node> {
 
 const MORE_LOCAL: &str = "request the rest with --section/--pages/--table (see `tamiz outline`)";
 const MORE_WEB: &str = "narrow with --section/--table/--query; list section ids with --max-tokens 300 --on-overflow outline";
+
+const MORE_DB: &str = "narrow with --table/--columns/--where/--limit";
 
 fn warn(path: &str, p: &Piece, wrapped: bool, more: &str) {
     let mut e = std::io::stderr().lock();
