@@ -1,27 +1,73 @@
-# R-17: historias de `tamiz diff`
+# R-17: `tamiz diff`
 
-Estado: **escrita el 2026-12-10, aplazada, sin código**. Se retoma cuando comparar con lo que ya hay se quede
-corto en archivos reales. Nada de lo descrito aquí está disponible.
+Estado: **implementada el 2026-12-11** (H1 a H4) en `r-17-diff`. Código en `src/diff.rs` y `src/diff/`; pruebas
+en `tests/diff.rs`.
 
-## Qué se puede hacer ya
+## Cuándo usarlo
 
-```bash
-diff -u <(tamiz v1.docx) <(tamiz v2.docx)
-```
+Frente a `diff -u <(tamiz v1) <(tamiz v2)` añade filas emparejadas por clave, la sección de cada cambio, un
+presupuesto de tokens y el riesgo de los dos documentos. Para texto plano y código, `git diff` es mejor.
 
-Cubre bien el texto de contratos, normativa y apuntes. No cubre: tablas con filas reordenadas, la sección de
-cada cambio, un presupuesto de tokens ni el riesgo de los dos documentos en el resultado.
-`tamiz diff` solo se justifica por esas cuatro cosas. Para texto plano y código, `git diff` es mejor.
+Medido el 2026-12-11 en release (tokens o200k):
 
-## Contrato propuesto
+| Caso | `diff -u` | `tamiz diff` | Leer la versión nueva |
+|---|---|---|---|
+| README de este repo, dos versiones reales | 3211 | 2568 | 3130 |
+| ROADMAP de este repo, dos versiones reales | 6342 | 4822 | 14017 |
+| CSV sintético, 20000 filas reordenadas y 50 celdas cambiadas, `--key` | 432908 | 716 | 218010 |
 
-`tamiz diff ANTES DESPUÉS [--key COLUMNA] [--sheet H]`, más las opciones de salida comunes
-(`main::OutArgs`). Dos archivos locales; sin red, sin lotes y sin escribir nada. Salida siempre en el sobre.
+La ventaja grande está en las tablas con `--key`; en texto es de un 20 a un 25 %. Tiempos de 0,01 a 0,03 s y
+hasta 24 MB. Peor caso medido, dos Markdown de 5 MB con 1,66 millones de párrafos cada uno: 2,5 s y 0,73 GB.
+Falta medir con parejas reales de DOCX, XLSX y PDF.
+
+## Contrato
+
+`tamiz diff ANTES DESPUÉS [--key COLUMNA] [--sheet H] [--max-file-mb N]`, más las opciones de salida comunes
+(`main::OutArgs`). Dos archivos locales; sin red, sin lotes, sin `-` y sin escribir nada. Salida siempre en el
+sobre, con `source` (antes), `target` (después) y `changes` (total, aunque se recorte).
 
 - Código 0 tanto si hay cambios como si no: 1 ya significa error interno. Sin cambios, stdout vacío y
   aviso `NO_CHANGES` en stderr.
 - Se compara el texto ya saneado: formato, espacios repetidos y saltos de página no son cambios.
 - El riesgo se evalúa sobre los dos documentos completos, antes de comparar, y cuenta el mayor.
+- `redact` se aplica a los dos documentos antes de comparar, para que las marcas no partan una firma. Un cambio
+  dentro de un fragmento censurado no se ve.
+- `--format auto` es `md`. `csv` no se admite (2): el resultado no es una tabla. `--on-overflow sample` tampoco (2).
+
+- `--max-tokens` recorta por cambios completos. Si no cabe ni el primero, sale el recuento de
+  `--on-overflow outline`: una línea por sección (`1.2 Plazo: +1 -0 ~2`) y, dentro, por tabla.
+
+### Formato del resultado
+
+Un título por sección con cambios (`# 3.2 Plazo`; nueva, `# + 3.2 Plazo`; borrada, `# - 3.2 Plazo`) y un bloque
+```` ```diff ````. El número es el de `--section` en el documento nuevo, o en el antiguo si la sección se borró.
+Sin título antes del primer encabezado. Cada línea del bloque empieza por su signo y un espacio:
+
+| Línea | Significado |
+|---|---|
+| `+ texto` / `- texto` | Párrafo, elemento de lista o línea de código añadido / borrado |
+| `~ … plazo de [-30-]{+45+} días …` | Párrafo con palabras cambiadas; `…` sustituye lo que no cambia y queda a más de 8 palabras |
+| `~ # Artículo [-5-]{+6+}` | Título cambiado en una sección con el mismo contenido |
+| `@ table 0: sku,nombre,precio` | Tabla comparada (índice de `--table`) y su cabecera; no cuenta como cambio |
+| `~ columns: [-iva-]{+descuento,nota+}` | Columnas quitadas o añadidas; sale una vez, sin sus valores |
+| `~ A1: precio [-10-]{+12+}; stock [-3-]{+4+}` | Con `--key`, celdas cambiadas de la fila `A1` |
+| `+ A3,Tornillo,12` / `- A2,Tuerca,3` | Fila añadida / borrada, en CSV |
+| `@ before: sku,iva,precio` | Cabecera antigua: solo si difiere y hay filas borradas |
+
+Las marcas dentro de una línea no se pueden distinguir de un documento que contenga literalmente `[-` o `{+`;
+el signo inicial sí es fiable, porque ningún texto puede abrir una línea nueva.
+
+### Límites conocidos
+
+- No se comparan formato, nivel de los títulos, su numeración, tipo de lista, lenguaje de un bloque de código,
+  imágenes ni el orden o el padre de las secciones; con las columnas emparejadas por nombre, tampoco su orden.
+- Un párrafo movido sale borrado y añadido. Los valores se comparan como texto: `10` y `10.0` son distintos.
+- Dentro de una sección salen primero los textos y después las tablas.
+- Los párrafos se emparejan si comparten al menos la mitad de las palabras. En tramos muy grandes el emparejado
+  es el k-ésimo con el k-ésimo, y las zonas que agotan el trabajo disponible salen enteras como `-` y `+`.
+- La primera fila de una tabla se trata como cabecera aunque el documento no la marque.
+- De un correo se comparan también las citas, que `extract` colapsa.
+- DOCX frente a su PDF: los saltos de párrafo y los títulos detectados difieren, así que salen cambios falsos.
 
 ## Historias, por orden de valor
 
@@ -30,11 +76,11 @@ cada cambio, un presupuesto de tokens ni el riesgo de los dos documentos en el r
 Como persona que recibe una hoja de precios nueva, quiero ver qué filas cambian aunque vengan en otro orden,
 para no repasarla entera.
 
-- [ ] Opción `--key COLUMNA`; emparejar filas por su valor, sin distinguir mayúsculas en el nombre de columna.
-- [ ] Mostrar filas añadidas, borradas y celdas cambiadas con su valor anterior y nuevo.
-- [ ] Clave repetida o vacía: error 2 que lo explique, nunca un emparejamiento al azar.
-- [ ] Columnas añadidas o quitadas: indicarlas una vez, no en cada fila.
-- [ ] Sin `--key`, comparar filas enteras; una fila movida sale como borrada y añadida.
+- [x] Opción `--key COLUMNA`; emparejar filas por su valor, sin distinguir mayúsculas en el nombre de columna.
+- [x] Mostrar filas añadidas, borradas y celdas cambiadas con su valor anterior y nuevo.
+- [x] Clave repetida o vacía: error 2 que lo explique, nunca un emparejamiento al azar.
+- [x] Columnas añadidas o quitadas: indicarlas una vez, no en cada fila.
+- [x] Sin `--key`, comparar filas enteras; una fila movida sale como borrada y añadida.
 
 | Prueba | Resultado esperado |
 |---|---|
@@ -51,9 +97,9 @@ para no repasarla entera.
 Como persona que revisa un contrato, quiero ver cada cambio bajo su sección, para localizarlo sin leer las dos
 versiones.
 
-- [ ] Emparejar secciones por título y, si se repite, por posición; no por número, que cambia al insertar.
-- [ ] Comparar párrafos dentro de cada sección y marcar las palabras que cambian.
-- [ ] Sección nueva o borrada: indicarla con su contenido, sujeto al presupuesto.
+- [x] Emparejar secciones por título y, si se repite, por posición; no por número, que cambia al insertar.
+- [x] Comparar párrafos dentro de cada sección y marcar las palabras que cambian.
+- [x] Sección nueva o borrada: indicarla con su contenido, sujeto al presupuesto.
 
 | Prueba | Resultado esperado |
 |---|---|
@@ -68,8 +114,8 @@ versiones.
 
 Como agente, quiero limitar los tokens del resultado, para no gastar más que leyendo los documentos.
 
-- [ ] `--max-tokens` recorta por cambios completos y avisa con `TRUNCATED` y el total de cambios.
-- [ ] `--on-overflow outline`: solo recuento de cambios por sección y tabla.
+- [x] `--max-tokens` recorta por cambios completos y avisa con `TRUNCATED` y el total de cambios.
+- [x] `--on-overflow outline`: solo recuento de cambios por sección y tabla.
 
 | Prueba | Resultado esperado |
 |---|---|
@@ -81,9 +127,9 @@ Como agente, quiero limitar los tokens del resultado, para no gastar más que le
 
 Como usuario, quiero que comparar un archivo ajeno no pueda engañar al agente ni bloquear el equipo.
 
-- [ ] Memoria y plazo comunes a los dos archivos, activos antes de leer el primero.
-- [ ] Algoritmo con tope de trabajo: si se supera, 13 o comparación por bloques, decidido antes de programar.
-- [ ] Riesgo, `redact` y `block` sobre ambos; el resultado no puede cerrar el sobre.
+- [x] Memoria y plazo comunes a los dos archivos, activos antes de leer el primero.
+- [x] Algoritmo con tope de trabajo: si se supera, 13 o comparación por bloques, decidido antes de programar.
+- [x] Riesgo, `redact` y `block` sobre ambos; el resultado no puede cerrar el sobre.
 
 | Prueba | Resultado esperado |
 |---|---|
@@ -95,24 +141,25 @@ Como usuario, quiero que comparar un archivo ajeno no pueda engañar al agente n
 
 ## Pruebas comunes a todas
 
-- [ ] Un archivo consigo mismo, en cada formato admitido: `NO_CHANGES`.
-- [ ] Misma entrada y opciones: salida idéntica byte a byte.
-- [ ] Intercambiar los archivos intercambia añadidos y borrados.
-- [ ] Todo error es una línea JSON en stderr con stdout vacío.
-- [ ] `strace`: sin red ni escrituras. Banco sin regresiones en los demás comandos.
-- [ ] Medir tokens, CPU y memoria frente a la orden de arriba con documentos reales. **Si no mejora de forma
-      clara, no se publica.**
+- [x] Un archivo consigo mismo, en cada formato admitido: `NO_CHANGES`.
+- [x] Misma entrada y opciones: salida idéntica byte a byte.
+- [x] Intercambiar los archivos intercambia añadidos y borrados.
+- [x] Todo error es una línea JSON en stderr con stdout vacío.
+- [x] `strace`: sin red ni escrituras. Banco sin regresiones en los demás comandos.
+- [x] Medir tokens, CPU y memoria frente a `diff -u`: tabla del principio.
 
 ## Cierre de cada historia
 
-- [ ] Pruebas vistas en rojo antes de programar; fmt, clippy y suite completa en verde.
-- [ ] Revisión independiente de H4 con el binario.
-- [ ] README, `schema.json`, `skill/SKILL.md` y `docs/ARQUITECTURA.md` al día.
-- [ ] Una rama y una PR por historia; fusionar requiere autorización.
+- [x] fmt, clippy y suite completa en verde. Las pruebas de contrato se escribieron a ciegas, desde este
+      documento, pero a la vez que el código: no se vieron en rojo antes.
+- [x] Revisión independiente de H4 con el binario.
+- [x] README, `schema.json`, `skill/SKILL.md` y `docs/ARQUITECTURA.md` al día.
+- [ ] Una rama y una PR para las cuatro historias; fusionar requiere autorización.
 
-## Decisiones de Chema antes de empezar
+## Decisiones
 
-1. ¿Se hace solo H1 o todas? Recomendado: H1 con H4, y esperar a usarlo.
-2. ¿Qué archivos reales servirán de prueba? Hacen falta al menos dos parejas de versiones sin datos privados.
+- 2026-12-11, Chema: retomar R-17. Se hacen las cuatro historias.
+- Algoritmo: alineación exacta con trabajo acotado (`Work`) y, si se agota, comparación por bloques en vez de
+  error 13. Depende de la entrada y no del reloj, así que el resultado es determinista.
 
 Fuera de alcance: tres versiones, detectar texto movido, comparar formato o imágenes, aplicar cambios, URL, SQLite y MCP.

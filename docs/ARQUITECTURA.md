@@ -65,6 +65,7 @@ flowchart TD
 | `tokens.rs` | Conteo o200k propio, idéntico a tiktoken | Vocabulario precompilado por `build.rs` (desde `assets/o200k_base.tiktoken`) en tablas embebidas; hash compartido en `bpe_hash.rs` (incluido con `include!` a ambos lados). tiktoken-rs solo queda como dev-dependency para el test dorado `counts_match_tiktoken`. |
 | `web.rs`, `web/transport.rs` | Única puerta a la red: política de destinos y tipos; transporte con plazo y topes | El parser se elige por `Content-Type`, sin pasar por `formats::parse`. Todo cambio pasa `scripts/test_web_net.sh`. |
 | `db.rs` | Lectura de SQLite sin SQL del usuario | La consulta la construye `select`; el authorizer solo permite la tabla pedida. El modo de apertura depende del WAL. SQLite reserva en C: lo limita `RLIMIT_AS`. |
+| `diff.rs`, `diff/` | Cambios entre dos documentos | `main::diff_files` carga y puntúa los dos (`screen`, común con `process`) antes de comparar. `sections` empareja secciones, `seq` alinea textos y `table` filas. Todo lo cuadrático pasa por `Work`: agotado, compara por bloques. Ajusta su propio presupuesto, por cambios completos. |
 | `probe.rs` | Perfil y outline en JSON | `next` guía al agente: `extract`/`outline`/`ocr`. |
 
 ## Dónde cae cada historia del roadmap
@@ -84,6 +85,7 @@ flowchart TD
 | R-11 MCP | nuevo `mcp.rs`; se invoca a sí mismo como proceso hijo |
 | R-15 web | nuevo `web.rs`: política de destinos y saltos, con resolver y conector inyectables; `web/transport.rs`: DNS, TCP, TLS y HTTP acotados; `main::web_cmd` → `main::process` |
 | R-16 SQLite | nuevo `db.rs` → `main::db_cmd` → `main::process`; opciones de salida comunes con `web` en `main::OutArgs` |
+| R-17 diff | nuevo `diff.rs` y `diff/` → `main::diff_cmd`; sobre común `main::envelope_from` |
 | R-12 código | nuevo `formats/code.rs` (tree-sitter → AST común) |
 | R-13 OCR | rama de investigación; `docs/research/ocr.md` |
 
@@ -91,22 +93,22 @@ flowchart TD
 
 La dirección doc → web → SQLite, los controles de seguridad requeridos y los
 criterios de delegación viven en [DIRECCION.md](DIRECCION.md). `web.rs` y `web/` contienen la política y el
-transporte de R-15, con su subcomando. `db.rs` contiene R-16. No hay todavía módulo diff: cada dominio necesitará historia propia antes de
-crear puntos de extensión.
+transporte de R-15, con su subcomando. `db.rs` contiene R-16. `diff.rs` contiene R-17.
 
 **Piezas comunes, revisado el 2026-12-10 con `web` y `db` terminados:** no se añade ninguna capa.
 Comparten opciones (`main::OutArgs`), parser contenido (`parse_guarded`), riesgo, selección y
 presupuesto (`process`), avisos y sobre. Cada dominio solo aporta su lectura y devuelve un `Doc`.
 Lo que queda repetido en `web_cmd` y `db_cmd` son los límites de arranque (tres líneas) y la sugerencia de
 error; lo demás difiere a propósito: plazo con margen de red, origen citado o no, y avisos propios.
-Un trait de dominio ocuparía más que lo que ahorra. Volver a mirarlo si llega un tercer dominio.
+Un trait de dominio ocuparía más que lo que ahorra. `diff` (R-17) no es un dominio de lectura: usa `load` y `screen` y produce
+cambios, no un `Doc`.
 
 | Dominio futuro | Punto de integración previsto | Condición arquitectónica |
 |---|---|---|
 | `tamiz doc` | `main::expand/load`, `formats::*`, `Doc`, `risk`, `select`, `render` | R-06…R-08 ya implementadas; reutilizar el pipeline y no repetir R-04/R-05. |
 | `tamiz web` | Implementado (R-15): `web.rs` → `main::process` | Contrato y límites en [WEB.md](WEB.md). |
 | `tamiz db` | Implementado (R-16): `db.rs` → `main::process` | Contrato y límites en [DB.md](DB.md). |
-| `tamiz diff` | capa de comparación sobre documentos normalizados | Definir semántica, procedencia, evaluación de riesgo de ambas fuentes y presupuesto antes de diseñar módulo. |
+| `tamiz diff` | Implementado (R-17): `main::diff_files` → `diff::compare` → `diff::fit` | Contrato y límites en [DIFF.md](DIFF.md). |
 | `tamiz repo` | sin punto asignado | Aplazado; no introducir tree-sitter ni dependencia de git hasta validar necesidad. |
 
 ## Pruebas

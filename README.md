@@ -4,7 +4,7 @@
 > PDF, DOCX, PPTX, XLSX/XLS/ODS, EPUB, EML, HTML, Markdown, CSV/TSV, JSON → Markdown/CSV/JSON/YAML/XML.
 > `probe` → `outline` → `extract --section/--pages/--table/--sheet` under a hard
 > token budget. Hidden-text removal, prompt-injection scoring and an escaped
-> `<untrusted_document>` envelope. Also reads SQLite tables (`tamiz db`, read-only). Offline except the explicit `tamiz web URL`; no
+> `<untrusted_document>` envelope. Also reads SQLite tables (`tamiz db`, read-only) and compares two versions of a document (`tamiz diff`). Offline except the explicit `tamiz web URL`; no
 > telemetry. Machine contract: `tamiz schema`. Includes a Claude Code skill in `skill/`.
 
 Convierte documentos en contexto denso y determinista para agentes de IA
@@ -50,6 +50,8 @@ tamiz api-dump.json --schema-only --schema-sample 2 --format json
 tamiz web https://example.com --max-tokens 2000   # una página pública (usa la red)
 tamiz db datos.sqlite                             # tablas y columnas de una base SQLite
 tamiz db datos.sqlite --table clientes --where 'ciudad = Sevilla' --limit 20
+tamiz diff contrato-v1.docx contrato-v2.docx      # qué cambia, sección a sección
+tamiz diff precios-1.xlsx precios-2.csv --key sku # filas emparejadas por una columna
 ```
 
 `-` lee una única entrada de stdin (no se combina con rutas ni lotes). La
@@ -145,6 +147,33 @@ tamiz db datos.sqlite --table pedidos --columns id,cliente,total \
 - Límite de 8 MiB de texto por consulta. El servidor MCP no ofrece este comando.
 
 Detalle y límites conocidos: [docs/DB.md](docs/DB.md).
+
+## Comparar dos versiones
+
+`tamiz diff ANTES DESPUÉS` muestra solo lo que cambia, agrupado por sección. Los dos archivos pueden tener
+formatos distintos.
+
+```text
+# 1.3 Precio y plazo
+~ … El plazo de entrega será de [-30-]{+45+} días naturales desde la firma.
+@ table 0: sku,nombre,precio
+~ A1: precio [-10-]{+12+}
++ A3,Tornillo,12
+- A2,Tuerca,3
+```
+
+- `+` añadido, `-` borrado, `~` cambiado, `@` contexto. El número de sección es el que admite `tamiz ARCHIVO --section`.
+- `--key COLUMNA` empareja las filas por esa columna aunque cambien de orden. Una clave vacía o repetida da
+  error 2. Sin `--key` se comparan filas enteras. `--sheet H` limita la comparación a una hoja.
+- Sin cambios, stdout queda vacío y stderr recibe el aviso `NO_CHANGES`, con código 0.
+- `--max-tokens` recorta por cambios completos y avisa del total; si no cabe ni el primero,
+  da el recuento por sección y tabla. Con `--on-overflow outline`, da el recuento siempre que haya que recortar.
+- No compara formato, imágenes ni el orden de las secciones. Un párrafo movido sale borrado y añadido. Los
+  valores se comparan como texto: `10` y `10.0` son distintos.
+- La salida va siempre en su sobre, con el riesgo mayor de los dos archivos completos. El servidor MCP no
+  ofrece este comando.
+
+Para texto plano y código, `git diff` es mejor. Formato exacto y límites conocidos: [docs/DIFF.md](docs/DIFF.md).
 
 ## MCP: leer documentos sin shell
 

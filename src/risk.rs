@@ -350,6 +350,20 @@ impl Risk {
     pub fn at_least_medium(&self) -> bool {
         matches!(self.level, "medium" | "high")
     }
+    /// El mayor de dos, con los motivos de ambos.
+    pub fn max(self, other: Risk) -> Risk {
+        let (mut top, low) = if other.score > self.score {
+            (other, self)
+        } else {
+            (self, other)
+        };
+        for r in low.reasons {
+            if !top.reasons.contains(&r) {
+                top.reasons.push(r);
+            }
+        }
+        top
+    }
     pub fn reasons_csv(&self) -> String {
         self.reasons.join(",")
     }

@@ -67,7 +67,7 @@ HTML son los siguientes candidatos: perfilar antes de abrir una historia.
 | 2. Capacidades documentales | R-06 stdin · R-07 `--query` BM25 · R-08 `--schema-only` | Cerrar primero la base reutilizable para la dirección de producto. |
 | 3. Integración y formatos | R-11 MCP · R-09 correo · R-10 tablas PDF | Reordenables según uso real; conservar el pipeline y medir. |
 | 4. Investigación / aplazadas | R-13 OCR embebido · R-12 AST de código | No bloquean doc/web/db; revisar demanda y coste antes de iniciar. |
-| Siguiente rumbo | R-15 lectura web → R-16 SQLite de solo lectura → `tamiz diff` | Contratos en [WEB.md](WEB.md) y [DB.md](DB.md); diff aplazado en [DIFF.md](DIFF.md). |
+| Siguiente rumbo | R-15 lectura web → R-16 SQLite de solo lectura → `tamiz diff` | Contratos en [WEB.md](WEB.md) y [DB.md](DB.md); diff en [DIFF.md](DIFF.md). |
 
 Descartado (y por qué): OCR mediante `ocrmypdf`/`tesseract` externos (rompe
 "sin procesos externos" y el determinismo); poda de *stack traces* por lenguaje
@@ -596,7 +596,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
 | R-15 · Lectura web | Cerrada, 2026-12-10. `tamiz web URL`: política, transporte y subcomando, probados con el binario real en una red aislada y en CI. [Contrato, decisiones y medidas](WEB.md). | Mantener `scripts/test_web_net.sh` en verde. Actualizar `webpki-roots` y `rustls` con `cargo update` periódico y `cargo audit`. |
 | R-16 · SQLite | Cerrada, 2026-12-10. Fusionada en `master` (`1d57785`, PR #7) tras revisión independiente. `tamiz db ARCHIVO`: tablas, columnas y filas con filtros sencillos, sin SQL. [Contrato, decisiones y medidas](DB.md). | Actualizar `rusqlite` (trae SQLite) con `cargo update` y `cargo audit`. SQL, recuentos, vistas y MCP: solo con demanda e historia propia. |
-| R-17 · Diff | **Aplazada, sin código.** Cuatro historias con tareas y pruebas en [DIFF.md](DIFF.md). | Retomar si comparar con `diff` sobre la salida de tamiz se queda corto en archivos reales. Antes, las dos decisiones pendientes del documento. |
+| R-17 · Diff | Implementada, 2026-12-11, en `r-17-diff`. `tamiz diff ANTES DESPUÉS [--key]`: cambios por sección y tabla, con presupuesto y riesgo de ambos. Revisión independiente con cinco hallazgos corregidos o documentados. [Contrato, límites y medidas](DIFF.md). | Fusionar requiere autorización. Probar con parejas reales de DOCX, XLSX y PDF. MCP: solo con demanda. |
 
 **Auditoría de consumo y fugas, 2026-12-10:** resultados, fallo corregido y riesgos en [AUDITORIA.md](AUDITORIA.md).
 

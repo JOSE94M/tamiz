@@ -249,7 +249,7 @@ fn cost(nodes: &[Node], fmt: Fmt) -> Option<(String, usize)> {
 }
 
 /// Mayor n en [lo, hi] tal que ok(n), suponiendo monotonía; `lo` siempre vale.
-fn bsearch(lo: usize, hi: usize, mut ok: impl FnMut(usize) -> bool) -> usize {
+pub fn bsearch(lo: usize, hi: usize, mut ok: impl FnMut(usize) -> bool) -> usize {
     let (mut lo, mut hi) = (lo, hi);
     while lo < hi {
         let mid = lo + (hi - lo).div_ceil(2);
@@ -356,7 +356,7 @@ fn partial(b: &Block, r: usize, sample: bool) -> Block {
     }
 }
 
-fn head_lines(text: &str, max: usize) -> String {
+pub fn head_lines(text: &str, max: usize) -> String {
     let mut s = String::new();
     let mut used = 0;
     for l in text.lines() {
