@@ -15,7 +15,8 @@ license: MIT
 2. Follow `next`:
    - `extract` (small doc) → `tamiz FILE`.
    - `outline` → `tamiz outline FILE` gives `sections: [[id, title, tokens(, page)]]` and `tables: [[index, section, name, rows, cols, tokens]]`; then read only what the task needs: `tamiz FILE --section 2.1` (id or title substring, includes subsections), `--table N`, `--pages 10-15`, `--sheet NAME`.
-   - `ocr` → exit 10 on extract: tell the user it needs OCR (`ocrmypdf in.pdf out.pdf`).
+   - `ocr` → exit 10 on extract: tell the user it needs OCR (`ocrmypdf in.pdf out.pdf`), then run tamiz on the result.
+   `ocr_layer: true` means the text comes from a scan's OCR layer: expect recognition errors, and it may not match what the page image shows.
 3. Need exact page citations (flashcard sources, quotes)? add `--page-marks` (inserts `[p.N]` lines).
 4. Cap anything that could be large: `--max-tokens 3000` (`--on-overflow head|sample|outline`; `sample` spreads table rows). A `TRUNCATED` warning on stderr says how much was left out.
 5. Several files at once: `tamiz 'dir/*.pdf'` (each in its own envelope, budget split evenly). The whole batch has 5 minutes (`--batch-timeout-ms`) and returns nothing on exit 14: split large batches. Avoid running many `tamiz` processes in parallel: each may use up to 2 GB.

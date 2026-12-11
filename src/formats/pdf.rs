@@ -14,6 +14,8 @@
 //!    tamaño y los marcadores. Se descarta lo invisible (fuente efectiva < 1pt,
 //!    fuera del CropBox, `Tr 3/7`, opacidad 0, capa apagada, color igual al del
 //!    rectángulo de fondo o al blanco del papel) y se cuenta en `doc.hidden`.
+//!    Excepción: en una página escaneada sin texto propio, el `Tr 3` sobre la
+//!    imagen es la capa que escriben los OCR; se lee y se anota en `ocr_layer`.
 //!
 //! Luego: líneas → párrafos, cabeceras/pies repetidos, números de página y
 //! encabezados por tamaño de letra.
@@ -42,6 +44,10 @@ const MAX_FORM_DEPTH: usize = 12;
 const MAX_RECTS: usize = 4000;
 /// Marca del primer componente de color de un marcador de texto.
 const TEXT_MARK: f32 = 7.0;
+/// Color de relleno que marca una imagen.
+const IMAGE_MARK: f32 = -2.0;
+/// Con menos caracteres visibles, una página con imagen se toma por escaneada.
+const SCAN_MAX_CHARS: usize = 20;
 const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 
 pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
@@ -106,34 +112,52 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     let off_ocgs = off_ocgs(&pdf);
     let mut col = Collector::default();
     let mut data = Vec::with_capacity(pages.len());
+    let mut ocr_layer = false;
     for &(num, pid) in &pages {
         let info = rewrite_page(&pdf, pid, &off_ocgs);
         let (crop, has_image) = (info.crop, info.has_image);
         col.start(crop);
         if let Some((sid, original)) = install_page(&mut pdf, pid, info) {
-            // Una fuente que falla puede interrumpir esta página.
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                pdf_extract::output_doc_page(&pdf, &mut col, num)
-            }));
+            let before = col.hidden;
+            let read = |col: &mut Collector| {
+                // Una fuente que falla puede interrumpir esta página.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    pdf_extract::output_doc_page(&pdf, col, num)
+                }));
+            };
+            read(&mut col);
+            if col.is_scan_with_ocr() {
+                // Segunda lectura, ya sabiendo dónde están las imágenes.
+                col.ocr = std::mem::take(&mut col.images);
+                col.hidden = before;
+                col.restart();
+                read(&mut col);
+            }
             // Las siguientes páginas deben resolver recursos sobre el PDF original.
             if let Ok(page) = pdf.get_object_mut(pid) {
                 *page = original;
             }
             pdf.objects.remove(&sid);
         }
+        let ocr = col.ocr_chars > 0;
+        ocr_layer |= ocr;
         let (lines, visible) = col.finish();
         data.push(PageData {
             lines,
             crop,
             has_image,
             visible_chars: visible,
+            ocr,
         });
     }
 
     let mut doc = Doc::new("pdf", "application/pdf");
     doc.pages = pages.len() as u32;
     doc.hidden = col.hidden;
-    doc.needs_ocr = data.iter().any(|p| p.has_image && p.visible_chars < 20);
+    doc.needs_ocr = data
+        .iter()
+        .any(|p| p.has_image && !p.ocr && p.visible_chars < SCAN_MAX_CHARS);
+    doc.ocr_layer = ocr_layer;
     build(&mut doc, data);
     Ok(doc)
 }
@@ -645,10 +669,10 @@ impl<'a> Rewriter<'a> {
                 }
                 "BI" => {
                     self.has_image = true;
-                    self.unknown_background(0.0, 0.0, 1.0, 1.0);
+                    self.unknown_background(0.0, 0.0, 1.0, 1.0, IMAGE_MARK);
                 }
                 // Un sombreado pinta toda la zona de recorte: fondo desconocido.
-                "sh" => self.unknown_background(-1e5, -1e5, 2e5, 2e5),
+                "sh" => self.unknown_background(-1e5, -1e5, 2e5, 2e5, -1.0),
                 _ => {}
             }
         }
@@ -659,9 +683,9 @@ impl<'a> Rewriter<'a> {
 
     /// Las imágenes (cuadrado unidad bajo la CTM) y los sombreados son fondo
     /// de color desconocido: el texto encima no se compara con el blanco.
-    fn unknown_background(&mut self, x: f32, y: f32, w: f32, h: f32) {
+    fn unknown_background(&mut self, x: f32, y: f32, w: f32, h: f32, mark: f32) {
         self.emit("re", reals(&[x, y, w, h]));
-        self.emit("sc", reals(&[-1.0]));
+        self.emit("sc", reals(&[mark]));
         self.emit("f", vec![]);
     }
 
@@ -681,10 +705,13 @@ impl<'a> Rewriter<'a> {
             _ => None,
         };
         let c = color.unwrap_or([-1.0; 3]);
-        self.emit(
-            "sc",
-            reals(&[TEXT_MARK, if vis { 1.0 } else { 0.0 }, c[0], c[1], c[2]]),
-        );
+        // 2: invisible solo por el modo de render, como una capa OCR.
+        let vis = match (hidden_layer, tr) {
+            (false, 3) => 2.0,
+            _ if vis => 1.0,
+            _ => 0.0,
+        };
+        self.emit("sc", reals(&[TEXT_MARK, vis, c[0], c[1], c[2]]));
         self.emit("f", vec![]);
         self.out.push(show);
     }
@@ -794,7 +821,7 @@ impl<'a> Rewriter<'a> {
         {
             Some(b"Image") => {
                 self.has_image = true;
-                self.unknown_background(0.0, 0.0, 1.0, 1.0);
+                self.unknown_background(0.0, 0.0, 1.0, 1.0, IMAGE_MARK);
             }
             Some(b"Form") => {
                 if depth >= MAX_FORM_DEPTH || id.is_some_and(|id| self.stack.contains(&id)) {
@@ -864,6 +891,15 @@ struct Collector {
     crop: [f64; 4],
     rects: Vec<([f64; 4], Option<[f32; 3]>)>,
     vis: bool,
+    /// Texto en `Tr 3` fuera de capas apagadas.
+    mode3: bool,
+    /// Imágenes de la página, recortadas al CropBox.
+    images: Vec<[f64; 4]>,
+    /// Segunda lectura de una página escaneada: sus imágenes.
+    ocr: Vec<[f64; 4]>,
+    /// Caracteres `Tr 3` que se verían si no fuera por el modo.
+    mode3_chars: usize,
+    ocr_chars: usize,
     color: Option<[f32; 3]>,
     cur: Option<Line>,
     lines: Vec<Line>,
@@ -876,7 +912,17 @@ struct Collector {
 impl Collector {
     fn start(&mut self, crop: [f64; 4]) {
         self.crop = crop;
+        self.ocr.clear();
+        self.ocr_chars = 0;
+        self.restart();
+    }
+
+    /// Estado de una lectura de la página.
+    fn restart(&mut self) {
         self.rects.clear();
+        self.images.clear();
+        self.mode3_chars = 0;
+        self.mode3 = false;
         self.vis = true;
         self.color = None;
         self.cur = None;
@@ -901,6 +947,20 @@ impl Collector {
                 self.lines.push(l);
             }
         }
+    }
+
+    /// Página sin texto propio, cubierta en su mayor parte por imágenes y con
+    /// texto en `Tr 3`: así dejan su resultado Tesseract, ocrmypdf y Acrobat.
+    fn is_scan_with_ocr(&self) -> bool {
+        let c = self.crop;
+        let covered: f64 = self
+            .images
+            .iter()
+            .map(|r| (r[2] - r[0]) * (r[3] - r[1]))
+            .sum();
+        self.visible < SCAN_MAX_CHARS
+            && self.mode3_chars > 0
+            && covered > 0.5 * (c[2] - c[0]) * (c[3] - c[1])
     }
 
     fn outside(&self, x: f64, y: f64) -> bool {
@@ -964,13 +1024,15 @@ impl OutputDev for Collector {
         path: &PdfPath,
     ) -> Result<(), OutputError> {
         if color.len() == 5 && color[0] == TEXT_MARK as f64 {
-            self.vis = color[1] > 0.5;
+            self.mode3 = color[1] > 1.5;
+            self.vis = !self.mode3 && color[1] > 0.5;
             self.color =
                 (color[2] >= 0.0).then(|| [color[2] as f32, color[3] as f32, color[4] as f32]);
             return Ok(());
         }
         let c = (color.len() == 3 && color[0] >= 0.0)
             .then(|| [color[0] as f32, color[1] as f32, color[2] as f32]);
+        let image = color.len() == 1 && color[0] == IMAGE_MARK as f64;
         for p in &path.ops {
             if self.rects.len() >= MAX_RECTS {
                 break;
@@ -990,6 +1052,16 @@ impl OutputDev for Collector {
                 ];
                 if r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1] {
                     self.rects.push((r, c));
+                    let k = self.crop;
+                    let r = [
+                        r[0].max(k[0]),
+                        r[1].max(k[1]),
+                        r[2].min(k[2]),
+                        r[3].min(k[3]),
+                    ];
+                    if image && r[2] > r[0] && r[3] > r[1] {
+                        self.images.push(r);
+                    }
                 }
             }
         }
@@ -1011,11 +1083,18 @@ impl OutputDev for Collector {
         let xs = fs * trm.m11.hypot(trm.m12);
         let ys = fs * trm.m21.hypot(trm.m22);
         let blank = ch.chars().all(char::is_whitespace);
-        let hidden = !self.vis
-            || !(ys >= 1.0)
-            || !(xs >= 0.5)
-            || self.outside(x, y)
-            || self.same_as_background(x, y);
+        let unseen =
+            !(ys >= 1.0) || !(xs >= 0.5) || self.outside(x, y) || self.same_as_background(x, y);
+        let ocr = self.mode3
+            && self
+                .ocr
+                .iter()
+                .any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]);
+        if !blank && !unseen {
+            self.mode3_chars += usize::from(self.mode3);
+            self.ocr_chars += usize::from(ocr);
+        }
+        let hidden = unseen || !(self.vis || ocr);
         if hidden {
             if !blank {
                 let new_run = match self.run {
@@ -1153,6 +1232,7 @@ struct PageData {
     crop: [f64; 4],
     has_image: bool,
     visible_chars: usize,
+    ocr: bool,
 }
 
 static PAGE_NUM: LazyLock<Regex> = LazyLock::new(|| {
@@ -2106,6 +2186,13 @@ mod tests {
         let font = d.add_object(
             dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
         );
+        let image = d.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
+                "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+            },
+            vec![255],
+        ));
         let contents: Vec<Object> = parts
             .iter()
             .map(|p| {
@@ -2120,6 +2207,7 @@ mod tests {
             "Resources" => dictionary! {
                 "Font" => dictionary! { "F1" => font },
                 "ExtGState" => dictionary! { "Z" => dictionary! { "ca" => 0 } },
+                "XObject" => dictionary! { "Im" => image },
             },
         });
         d.objects.insert(
@@ -2200,5 +2288,43 @@ mod tests {
         let half = vec![b' '; MAX_CONTENT_STREAM_BYTES as usize / 2 + 1];
         let e = parse(&split_page(&[half.clone(), half]), &Limits::default()).unwrap_err();
         assert_eq!(e.code, Code::Limit);
+    }
+
+    const SCAN: &str = "q 612 0 0 792 0 0 cm /Im Do Q";
+
+    #[test]
+    fn pdf_ocr_layer_is_text() {
+        let ocr = "BT 3 Tr /F1 12 Tf 72 720 Td (Texto reconocido) Tj ET";
+        let strips = "q 612 0 0 396 0 0 cm /Im Do Q q 612 0 0 396 0 396 cm /Im Do Q";
+        // ocrmypdf escribe el texto debajo de la imagen; Tesseract, encima.
+        for parts in [[SCAN, ocr], [ocr, SCAN], [strips, ocr]] {
+            let d = parse_split(&parts);
+            assert_eq!(all_text(&d).trim(), "Texto reconocido");
+            assert!(d.ocr_layer && !d.needs_ocr, "{parts:?}");
+            assert_eq!(d.hidden, 0, "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn pdf_invisible_text_is_not_always_ocr() {
+        let inv = "BT 3 Tr /F1 12 Tf 72 720 Td (INVISIBLE) Tj ET";
+        let visible = "BT /F1 12 Tf 72 600 Td 0 Tr (Una pagina con su propio texto visible) Tj ET";
+        let logo = "q 100 0 0 50 60 710 cm /Im Do Q";
+        let half = "q 612 0 0 500 0 0 cm /Im Do Q";
+        for parts in [
+            vec![inv],
+            vec![logo, inv],
+            // La imagen es grande, pero el texto está fuera de ella.
+            vec![half, inv],
+            vec![SCAN, inv, visible],
+            vec![SCAN, "BT 7 Tr /F1 12 Tf 72 720 Td (INVISIBLE) Tj ET"],
+            vec![SCAN, "BT 3 Tr /F1 0.5 Tf 72 720 Td (INVISIBLE) Tj ET"],
+            vec![SCAN, "/Z gs BT /F1 12 Tf 72 720 Td (INVISIBLE) Tj ET"],
+        ] {
+            let d = parse_split(&parts);
+            assert!(!all_text(&d).contains("INVISIBLE"), "{parts:?}");
+            assert_eq!((d.hidden, d.ocr_layer), (1, false), "{parts:?}");
+        }
+        assert!(parse_split(&[SCAN, "BT 7 Tr /F1 12 Tf 72 720 Td (INVISIBLE) Tj ET"]).needs_ocr);
     }
 }
