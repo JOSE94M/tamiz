@@ -162,3 +162,45 @@ fn part_count_is_bounded() {
     ))
     .run("probe", &[], 13);
 }
+#[test]
+fn interleaved_replies_survive_and_outlook_history_collapses() {
+    let plain = |body: &str| {
+        Mail::new(&format!(
+            "Subject: Nota\nContent-Type: text/plain; charset=utf-8\n\n{body}\n"
+        ))
+        .run("extract", &[], 0)
+    };
+    let s = plain(
+        "El lun, 3 mar, Ana escribió:\n\n> ¿El viernes?\nSí, a las 18:00.\n\n> ¿Quién valida?\nValida Luis.",
+    );
+    for kept in [
+        "Sí, a las 18:00.",
+        "Valida Luis.",
+        "[cita: 3 líneas]",
+        "[cita: 1 líneas]",
+    ] {
+        assert!(s.contains(kept), "{s}");
+    }
+    assert!(!s.contains("viernes"), "{s}");
+    for history in [
+        "-----Mensaje original-----\nold-marker",
+        "----- Original Message -----\nold-marker",
+        "De: Ana <a@example.org>\nEnviado el: lunes\nPara: Luis\nAsunto: X\n\nold-marker",
+        "From: Ana\nSent: Monday\n\nold-marker",
+    ] {
+        let s = plain(&format!("nuevo\n{history}"));
+        assert!(s.contains("nuevo") && !s.contains("old-marker"), "{s}");
+    }
+    assert!(plain("De: Madrid a Sevilla\nhay 530 km").contains("530 km"));
+}
+#[test]
+fn one_bad_byte_does_not_reject_the_message() {
+    // `=E9` no es UTF-8: es la é de Windows-1252.
+    for charset in ["utf-8", "x-inventado"] {
+        let s = Mail::new(&format!(
+            "Subject: Nota\nContent-Type: text/plain; charset={charset}\nContent-Transfer-Encoding: quoted-printable\n\nCaf=E9 solo\n"
+        ))
+        .run("extract", &[], 0);
+        assert!(s.contains("Café solo"), "{charset}: {s}");
+    }
+}

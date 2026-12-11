@@ -10,7 +10,6 @@ use crate::doc::{Block, Node, bare_title};
 use crate::error::{Code, Res, TzError};
 use crate::render::{self, Fmt};
 use crate::select::{self, Fitted, Overflow};
-use crate::tokens;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -311,7 +310,9 @@ pub fn fit(
 ) -> Res<(Fitted, usize)> {
     let changes = total_changes(groups);
     let full = render::render(&nodes(groups, changes, fmt), fmt)?;
-    let total = tokens::count(&full);
+    // Siempre va en sobre: se mide ya escapado (el XML lo está).
+    let measure = |s: &str| render::out_tokens(s, fmt != Fmt::Xml);
+    let total = measure(&full);
     let Some(max) = max.filter(|&m| total > m) else {
         let fitted = Fitted {
             text: full,
@@ -343,19 +344,19 @@ pub fn fit(
             .flat_map(|g| &g.lines)
             .take_while(|l| {
                 let fits = sum <= max.saturating_mul(2);
-                sum += tokens::count(&l.text);
+                sum += measure(&l.text);
                 fits
             })
             .count()
             .saturating_add(groups.len())
             .min(changes);
         select::bsearch(0, hi, |k| {
-            render::render(&nodes(groups, k, fmt), fmt).is_ok_and(|s| tokens::count(&s) <= max)
+            render::render(&nodes(groups, k, fmt), fmt).is_ok_and(|s| measure(&s) <= max)
         })
     };
     // Si no cabe ni el primer cambio, el recuento informa más que un error.
     let (text, policy) = if shown == 0 {
-        let counts = select::head_lines(&outline(groups), max);
+        let counts = select::head_lines(&outline(groups), max, true);
         (counts, Overflow::Outline)
     } else {
         (render::render(&nodes(groups, shown, fmt), fmt)?, policy)
@@ -366,7 +367,11 @@ pub fn fit(
         )));
     }
     let fitted = Fitted {
-        tokens: tokens::count(&text),
+        tokens: if shown == 0 {
+            render::out_tokens(&text, true)
+        } else {
+            measure(&text)
+        },
         text,
         outline: policy == Overflow::Outline,
         truncated: Some((total, policy)),

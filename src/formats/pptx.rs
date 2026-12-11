@@ -8,7 +8,7 @@ use crate::error::{Res, TzError};
 use crate::safety::{Limits, Zip, read_entry};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 const MAX_SLIDES: usize = 5000;
 const MAX_DEPTH: usize = 128;
@@ -19,7 +19,7 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
     let pres = parse_xml(&pres_xml)?;
     let rels = match read_entry(z, "ppt/_rels/presentation.xml.rels", lim)? {
         Some(b) => parse_rels(&b, "ppt")?,
-        None => HashMap::new(),
+        None => BTreeMap::new(),
     };
     let size = pres.child("sldSz").map_or((9_144_000, 6_858_000), |s| {
         (num(s, "cx", 9_144_000), num(s, "cy", 6_858_000))
@@ -63,11 +63,11 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         let file = path.rsplit('/').next().unwrap_or("").to_string();
         let srels = match read_entry(z, &format!("{dir}/_rels/{file}.rels"), lim)? {
             Some(b) => parse_rels(&b, &dir)?,
-            None => HashMap::new(),
+            None => BTreeMap::new(),
         };
-        let bg_dark = background_dark(z, lim, &slide, &srels)?;
+        let (bg_dark, inherited) = surroundings(z, lim, &slide, &srels)?;
         let mut hidden = 0u32;
-        let mut blocks = slide_blocks(&slide, size, bg_dark, false, &mut hidden);
+        let mut blocks = slide_blocks(&slide, size, bg_dark, inherited, &mut hidden);
         let notes = srels.values().find(|r| r.kind.ends_with("/notesSlide"));
         if let Some(n) = notes
             && let Some(nb) = read_entry(z, &n.target, lim)?
@@ -231,9 +231,9 @@ struct Rel {
     kind: String,
 }
 
-fn parse_rels(xml: &[u8], base_dir: &str) -> Res<HashMap<String, Rel>> {
+fn parse_rels(xml: &[u8], base_dir: &str) -> Res<BTreeMap<String, Rel>> {
     let root = parse_xml(xml)?;
-    let mut map = HashMap::new();
+    let mut map = BTreeMap::new();
     for r in root.kids.iter().filter(|k| k.name == "Relationship") {
         let (Some(id), Some(t)) = (r.attr("Id"), r.attr("Target")) else {
             continue;
@@ -311,41 +311,52 @@ fn fill_dark(holder: &El) -> Option<bool> {
         .then_some(true)
 }
 
-/// ¿Fondo explícito y no blanco? Slide → layout → master; el primero que lo defina.
-fn background_dark(
+/// Relleno de una forma: el suyo o, si no dice nada, el de su estilo.
+fn shape_dark(sh: &El) -> Option<bool> {
+    let pr = sh.child("spPr");
+    if pr.is_some_and(|p| p.child("noFill").is_some()) {
+        return None;
+    }
+    pr.and_then(fill_dark).or_else(|| {
+        let fill = sh.child("style")?.child("fillRef")?;
+        if matches!(fill.attr("idx"), None | Some("0")) {
+            return None;
+        }
+        Some(!fill.kids.iter().find_map(clr_white)?)
+    })
+}
+
+/// Lo que hay detrás del texto: ¿fondo explícito y no blanco? (slide → layout →
+/// master; el primero que lo defina) y las formas rellenas del layout y del master.
+fn surroundings(
     z: &mut Zip,
     lim: &Limits,
     slide: &El,
-    srels: &HashMap<String, Rel>,
-) -> Res<bool> {
-    let mut cur = Some(parse_bg_holder(slide));
-    let mut rels_of = srels
-        .values()
-        .find(|r| r.kind.ends_with("/slideLayout"))
-        .map(|r| r.target.clone());
+    srels: &BTreeMap<String, Rel>,
+) -> Res<(bool, Vec<Rect>)> {
+    let mut dark = parse_bg_holder(slide);
+    let mut shapes = Vec::new();
+    let target = |rels: &BTreeMap<String, Rel>, kind: &str| {
+        let rel = rels.values().find(|r| r.kind.ends_with(kind));
+        rel.map(|r| r.target.clone())
+    };
+    let mut next = target(srels, "/slideLayout");
     for _ in 0..2 {
-        if let Some(Some(d)) = cur {
-            return Ok(d);
-        }
-        let Some(path) = rels_of.take() else {
-            return Ok(false);
-        };
+        let Some(path) = next.take() else { break };
         let Some(b) = read_entry(z, &path, lim)? else {
-            return Ok(false);
+            break;
         };
         let x = parse_xml(&b)?;
-        cur = Some(parse_bg_holder(&x));
-        let dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-        let file = path.rsplit('/').next().unwrap_or("").to_string();
-        rels_of = match read_entry(z, &format!("{dir}/_rels/{file}.rels"), lim)? {
-            Some(rb) => parse_rels(&rb, &dir)?
-                .into_values()
-                .find(|r| r.kind.ends_with("/slideMaster"))
-                .map(|r| r.target),
-            None => None,
-        };
+        dark = dark.or_else(|| parse_bg_holder(&x));
+        if let Some(tree) = x.child("cSld").and_then(|c| c.child("spTree")) {
+            backdrops_of(&tree.kids, &mut shapes);
+        }
+        let (dir, file) = path.rsplit_once('/').unwrap_or(("", &path));
+        if let Some(rb) = read_entry(z, &format!("{dir}/_rels/{file}.rels"), lim)? {
+            next = target(&parse_rels(&rb, dir)?, "/slideMaster");
+        }
     }
-    Ok(matches!(cur, Some(Some(true))))
+    Ok((dark == Some(true), shapes))
 }
 
 /// `Some(true)` fondo oscuro, `Some(false)` blanco, `None` sin fondo propio.
@@ -363,6 +374,9 @@ fn parse_bg_holder(root: &El) -> Option<bool> {
 
 // ---------- formas ----------
 
+/// (x, y, cx, cy)
+type Rect = (i64, i64, i64, i64);
+
 struct Ctx<'a> {
     size: (i64, i64),
     bg_dark: bool,
@@ -370,7 +384,7 @@ struct Ctx<'a> {
     hidden: &'a mut u32,
     /// Rectángulos de formas con relleno de color: un texto blanco cuyo
     /// centro cae dentro es legible.
-    backdrops: Vec<(i64, i64, i64, i64)>,
+    backdrops: Vec<Rect>,
 }
 
 impl Ctx<'_> {
@@ -388,12 +402,12 @@ impl Ctx<'_> {
     }
 }
 
-fn backdrops_of(kids: &[El], out: &mut Vec<(i64, i64, i64, i64)>) {
+fn backdrops_of(kids: &[El], out: &mut Vec<Rect>) {
     for sh in kids {
         match sh.name.as_str() {
             "grpSp" => backdrops_of(&sh.kids, out),
             "pic" => out.extend(rect_of(sh)),
-            "sp" if sh.child("spPr").and_then(fill_dark) == Some(true) => out.extend(rect_of(sh)),
+            "sp" if shape_dark(sh) == Some(true) => out.extend(rect_of(sh)),
             _ => {}
         }
     }
@@ -407,8 +421,8 @@ struct Item {
 
 struct Para {
     text: String,
-    /// `Some(ordered)` si es elemento de lista.
-    bullet: Option<bool>,
+    /// `Some` si es elemento de lista; dentro, su número inicial si va numerada.
+    bullet: Option<Option<u32>>,
 }
 
 fn xfrm_of(sh: &El) -> Option<&El> {
@@ -439,16 +453,16 @@ fn slide_blocks(
     slide: &El,
     size: (i64, i64),
     bg_dark: bool,
-    notes: bool,
+    backdrops: Vec<Rect>,
     hidden: &mut u32,
 ) -> Vec<Block> {
     let mut titles = Vec::new();
     let mut ctx = Ctx {
         size,
         bg_dark,
-        notes,
+        notes: false,
         hidden,
-        backdrops: Vec::new(),
+        backdrops,
     };
     let mut items = Vec::new();
     if let Some(tree) = slide.child("cSld").and_then(|c| c.child("spTree")) {
@@ -570,7 +584,7 @@ fn shape(sh: &El, x: i64, y: i64, ctx: &mut Ctx, out: &mut Vec<Item>, titles: &m
     }
     let is_title = matches!(ph_type, Some("title" | "ctrTitle"));
     let body_ph = matches!(ph_type, Some("body" | "obj"));
-    let dark = match sh.child("spPr").and_then(fill_dark) {
+    let dark = match shape_dark(sh) {
         Some(d) => d,
         None => ctx.dark_at(rect_of(sh)),
     };
@@ -601,7 +615,7 @@ fn group(paras: Vec<Para>) -> Vec<Block> {
             None => out.push(Block::Para(p.text)),
             Some(ord) => {
                 if let Some(Block::List { ordered, items }) = out.last_mut()
-                    && *ordered == ord
+                    && ordered.is_some() == ord.is_some()
                 {
                     items.push(p.text);
                     continue;
@@ -648,10 +662,11 @@ fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, hidden: &mut u32) -> Vec<
         let ppr = p.child("pPr");
         let has = |n: &str| ppr.is_some_and(|q| q.child(n).is_some());
         let lvl = ppr.map_or(0, |q| num(q, "lvl", 0));
-        let bullet = if has("buAutoNum") {
-            Some(true)
+        let auto = ppr.and_then(|q| q.child("buAutoNum"));
+        let bullet = if let Some(auto) = auto {
+            Some(Some(num(auto, "startAt", 1).max(1) as u32))
         } else if has("buChar") || has("buBlip") || lvl > 0 || (body_ph && !has("buNone")) {
-            Some(false)
+            Some(None)
         } else {
             None
         };
@@ -781,6 +796,66 @@ mod tests {
         run(&[("slides/slide1.xml", slide_xml("", shapes), None)], &[0])
     }
 
+    const WHITE_TEXT: &str = "<a:p><a:r><a:rPr><a:solidFill><a:schemeClr val=\"bg1\"/></a:solidFill></a:rPr><a:t>Titular</a:t></a:r></a:p>";
+
+    #[test]
+    fn style_fill_is_a_background() {
+        let styled = |fill: &str, sppr: &str| {
+            let style = format!("<p:style><a:fillRef {fill}</a:fillRef></p:style></p:sp>");
+            let d = one(&sp("", None, sppr, WHITE_TEXT).replace("</p:sp>", &style));
+            (d.nodes.len(), d.hidden)
+        };
+        let accent = "<a:schemeClr val=\"accent1\"/>";
+        assert_eq!(styled(&format!("idx=\"1\">{accent}"), ""), (1, 0));
+        // Sin relleno: índice 0, `noFill` propio o un estilo blanco.
+        assert_eq!(styled(&format!("idx=\"0\">{accent}"), ""), (0, 1));
+        assert_eq!(
+            styled(&format!("idx=\"1\">{accent}"), "<a:noFill/>"),
+            (0, 1)
+        );
+        assert_eq!(styled("idx=\"1\"><a:schemeClr val=\"lt1\"/>", ""), (0, 1));
+    }
+
+    #[test]
+    fn layout_and_master_shapes_are_backgrounds() {
+        let slide = slide_xml("", &sp("", Some((100, 100)), "", WHITE_TEXT));
+        let blue = "<a:solidFill><a:srgbClr val=\"003366\"/></a:solidFill>";
+        let band = slide_xml("", &sp("", Some((0, 0)), blue, ""));
+        for (layout, master, shown) in [
+            (band.clone(), slide_xml("", ""), 1),
+            (slide_xml("", ""), band, 1),
+            (slide_xml("", ""), slide_xml("", ""), 0),
+        ] {
+            let mut buf = build(&[("slides/slide1.xml", slide.clone(), None)], &[0]);
+            let mut w = zip::ZipWriter::new_append(std::io::Cursor::new(&mut buf)).unwrap();
+            let rel = |kind: &str, to: &str| {
+                format!(
+                    "<Relationships><Relationship Id=\"r1\" Type=\"x/{kind}\" Target=\"{to}\"/></Relationships>"
+                )
+            };
+            for (path, xml) in [
+                (
+                    "slides/_rels/slide1.xml.rels",
+                    rel("slideLayout", "../l/l.xml"),
+                ),
+                ("l/l.xml", layout),
+                ("l/_rels/l.xml.rels", rel("slideMaster", "../m/m.xml")),
+                ("m/m.xml", master),
+            ] {
+                w.start_file(
+                    format!("ppt/{path}"),
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                w.write_all(xml.as_bytes()).unwrap();
+            }
+            w.finish().unwrap();
+            let lim = Limits::default();
+            let d = parse(&mut open_zip(&buf, &lim).unwrap(), &lim).unwrap();
+            assert_eq!(d.nodes.len(), shown);
+        }
+    }
+
     #[test]
     fn title_body_and_pages() {
         let s = format!(
@@ -816,7 +891,7 @@ mod tests {
                 (
                     1,
                     Block::List {
-                        ordered: false,
+                        ordered: None,
                         items: vec!["uno".into(), "dos".into()]
                     }
                 ),
@@ -839,11 +914,11 @@ mod tests {
             vec![
                 Block::Para("Hola & adios fin".into()),
                 Block::List {
-                    ordered: false,
+                    ordered: None,
                     items: vec!["a".into(), "b".into()]
                 },
                 Block::List {
-                    ordered: true,
+                    ordered: Some(1),
                     items: vec!["c".into(), "d".into()]
                 },
                 Block::Para("cierre".into()),

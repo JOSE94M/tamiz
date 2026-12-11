@@ -2,7 +2,7 @@
 //! Capa 1 antiinyección: se descartan (y cuentan) runs con `w:vanish`,
 //! fuente < 1 pt y texto blanco sin sombreado.
 
-use crate::doc::{Block, Doc, Node};
+use crate::doc::{Block, Doc, Node, repeatable};
 use crate::error::{Res, TzError};
 use crate::safety::{Limits, Zip, read_entry};
 use quick_xml::Reader;
@@ -370,9 +370,16 @@ struct Numbering {
     nums: HashMap<String, String>,
     /// (abstractNumId, ilvl) → numFmt
     fmts: HashMap<(String, u8), String>,
+    /// abstractNumId → primer número del nivel 0
+    starts: HashMap<String, u32>,
 }
 
 impl Numbering {
+    fn start(&self, num_id: &str) -> u32 {
+        let abs = self.nums.get(num_id);
+        abs.and_then(|a| self.starts.get(a)).copied().unwrap_or(1)
+    }
+
     fn ordered(&self, num_id: &str, ilvl: u8) -> bool {
         let Some(abs) = self.nums.get(num_id) else {
             return false;
@@ -418,6 +425,12 @@ fn parse_numbering(xml: &[u8]) -> Res<Numbering> {
                 "numFmt" if abs.is_some() => {
                     if let (Some(a), Some(l), Some(f)) = (&abs, lvl, attr(e, "val")) {
                         n.fmts.entry((a.clone(), l)).or_insert(f);
+                    }
+                }
+                "start" if lvl == Some(0) => {
+                    if let (Some(a), Some(v)) = (&abs, attr(e, "val").and_then(|v| v.parse().ok()))
+                    {
+                        n.starts.insert(a.clone(), v);
                     }
                 }
                 "num" => num = attr(e, "numId"),
@@ -476,10 +489,84 @@ struct Table {
     row: Vec<String>,
     cell: Option<Vec<String>>,
     cell_fill: Option<String>,
+    /// Columnas que ocupa la celda en curso (`gridSpan`).
+    span: usize,
+    /// La celda continúa la de arriba (`vMerge` sin `restart`).
+    merged: bool,
+    /// Columnas que la fila deja vacías al final (`gridAfter`).
+    after: usize,
+}
+
+/// Columnas de un `gridSpan`, `gridBefore` o `gridAfter`; Word admite 63.
+fn grid(e: &BytesStart) -> usize {
+    let n = attr(e, "val").and_then(|v| v.parse().ok());
+    n.unwrap_or(0usize).min(63)
+}
+
+/// Carácter de un `w:sym`: las fuentes de símbolos no usan Unicode.
+fn symbol(e: &BytesStart) -> Option<char> {
+    let code = u32::from_str_radix(&attr(e, "char")?, 16).ok()?;
+    let font = attr(e, "font").unwrap_or_default().to_ascii_lowercase();
+    // Word suma F000 a los códigos de estas fuentes.
+    let mapped = match (font.as_str(), code & 0xFF) {
+        ("wingdings", c) => match c {
+            0xFC => '✓',
+            0xFB => '✗',
+            0xFE => '☑',
+            0xFD => '☒',
+            0x6F | 0x71 | 0x72 | 0xA8 => '☐',
+            0x6C | 0x9F => '•',
+            0x6E | 0xA7 => '▪',
+            0x75 | 0x76 => '◆',
+            0xD8 => '➢',
+            0xDF | 0xE7 => '←',
+            0xE0 | 0xE8 | 0xF0 => '→',
+            0xE1 | 0xE9 => '↑',
+            0xE2 | 0xEA => '↓',
+            0x4A => '☺',
+            0x4C => '☹',
+            _ => '?',
+        },
+        ("wingdings 2", c) => match c {
+            0x50 => '✓',
+            0x4F => '✗',
+            0x52 => '☑',
+            0x51 | 0x53 | 0x54 => '☒',
+            0xA3 => '☐',
+            _ => '?',
+        },
+        ("symbol", c) => match c {
+            0x44 => 'Δ',
+            0x53 => 'Σ',
+            0x57 => 'Ω',
+            0x61 => 'α',
+            0x62 => 'β',
+            0x6D => 'μ',
+            0x70 => 'π',
+            0xA3 => '≤',
+            0xA5 => '∞',
+            0xAC => '←',
+            0xAE => '→',
+            0xB0 => '°',
+            0xB1 => '±',
+            0xB3 => '≥',
+            0xB4 => '×',
+            0xB7 => '•',
+            0xB8 => '÷',
+            0xB9 => '≠',
+            0xBB => '≈',
+            0xD6 => '√',
+            c @ 0x20..0x40 => char::from_u32(c)?,
+            _ => '?',
+        },
+        _ if (0xE000..=0xF8FF).contains(&code) => '?',
+        _ => char::from_u32(code)?,
+    };
+    Some(mapped)
 }
 
 struct Pending {
-    ordered: bool,
+    ordered: Option<u32>,
     num_id: String,
     items: Vec<String>,
 }
@@ -489,6 +576,9 @@ struct Ctx<'a> {
     numbering: &'a Numbering,
     nodes: Vec<Node>,
     list: Option<Pending>,
+    /// Elementos de primer nivel ya vistos de cada lista: una lista que sigue
+    /// tras un párrafo no vuelve a empezar.
+    counts: HashMap<String, u32>,
     hidden: u32,
 }
 
@@ -525,7 +615,13 @@ impl Ctx<'_> {
             .or_else(|| p.style.as_deref().and_then(|s| style_num(self.styles, s)));
         match num {
             Some((id, lvl)) if id != "0" => {
-                let ordered = self.numbering.ordered(&id, lvl);
+                let count = self.counts.entry(id.clone()).or_default();
+                let next = self.numbering.start(&id).saturating_add(*count);
+                *count += u32::from(lvl == 0);
+                let ordered =
+                    self.numbering
+                        .ordered(&id, lvl)
+                        .then_some(if lvl == 0 { next } else { 1 });
                 if self
                     .list
                     .as_ref()
@@ -558,6 +654,7 @@ fn parse_document(
         numbering,
         nodes: Vec::new(),
         list: None,
+        counts: HashMap::new(),
         hidden: 0,
     };
     let mut paras: Vec<Para> = Vec::new();
@@ -696,10 +793,29 @@ fn parse_document(
                     }
                 }
                 "tbl" => tables.push(Table::default()),
-                "tr" if tables.len() == 1 => tables[0].row.clear(),
+                "sym" if del == 0 && !in_rpr => {
+                    if let (Some(run), Some(c)) = (cur_run(&mut paras), symbol(e)) {
+                        run.text.push(c);
+                    }
+                }
+                "tr" if tables.len() == 1 => {
+                    tables[0].row.clear();
+                    tables[0].after = 0;
+                }
+                "gridBefore" if tables.len() == 1 => {
+                    tables[0].row.resize(grid(e), String::new());
+                }
+                "gridAfter" if tables.len() == 1 => tables[0].after = grid(e),
                 "tc" if tables.len() == 1 => {
-                    tables[0].cell = Some(Vec::new());
-                    tables[0].cell_fill = None;
+                    let t = &mut tables[0];
+                    t.cell = Some(Vec::new());
+                    t.cell_fill = None;
+                    t.span = 1;
+                    t.merged = false;
+                }
+                "gridSpan" if in_tcpr && tables.len() == 1 => tables[0].span = grid(e).max(1),
+                "vMerge" if in_tcpr && tables.len() == 1 => {
+                    tables[0].merged = attr(e, "val").is_none_or(|v| v != "restart");
                 }
                 _ => {}
             }
@@ -756,12 +872,20 @@ fn parse_document(
                 "tc" if tables.len() == 1 => {
                     let t = &mut tables[0];
                     if let Some(c) = t.cell.take() {
-                        t.row.push(c.join(" "));
+                        let at = t.row.len();
+                        let mut text = c.join(" ");
+                        if t.merged && text.is_empty() {
+                            let above = t.rows.last().and_then(|r| r.get(at));
+                            text = above.map(|v| repeatable(v)).unwrap_or_default();
+                        }
+                        t.row.push(text);
+                        t.row.resize(at + t.span, String::new());
                     }
                 }
                 "tr" if tables.len() == 1 => {
                     let t = &mut tables[0];
-                    let row = std::mem::take(&mut t.row);
+                    let mut row = std::mem::take(&mut t.row);
+                    row.resize(row.len() + t.after, String::new());
                     t.rows.push(row);
                 }
                 "tbl" => {
@@ -886,14 +1010,14 @@ mod tests {
         assert_eq!(
             b[5],
             Block::List {
-                ordered: true,
+                ordered: Some(1),
                 items: vec!["uno".into(), "dos".into()]
             }
         );
         assert_eq!(
             b[6],
             Block::List {
-                ordered: false,
+                ordered: None,
                 items: vec!["viñeta".into()]
             }
         );
@@ -908,6 +1032,85 @@ mod tests {
             }
         );
         assert_eq!(d.hidden, 0);
+    }
+
+    #[test]
+    fn merged_cells_keep_columns_aligned() {
+        let cell = |pr: &str, t: &str| {
+            format!("<w:tc><w:tcPr>{pr}</w:tcPr><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:tc>")
+        };
+        let row = |cells: &[(&str, &str)]| {
+            let cells: String = cells.iter().map(|(pr, t)| cell(pr, t)).collect();
+            format!("<w:tr>{cells}</w:tr>")
+        };
+        let body = format!(
+            "<w:tbl>{}{}{}{}<w:tr><w:trPr><w:gridBefore w:val=\"2\"/></w:trPr>{}</w:tr></w:tbl>",
+            row(&[("", "Zona"), ("", "Concepto"), ("", "Importe")]),
+            row(&[
+                ("<w:vMerge w:val=\"restart\"/>", "Norte"),
+                ("", "A"),
+                ("", "10")
+            ]),
+            row(&[("<w:vMerge/>", ""), ("", "B"), ("", "20")]),
+            row(&[("<w:gridSpan w:val=\"2\"/>", "Total"), ("", "30")]),
+            cell("", "40")
+        );
+        let d = run(&body);
+        let Block::Table { rows, .. } = &d.nodes[0].block else {
+            panic!("{:?}", d.nodes)
+        };
+        assert_eq!(rows[2], ["Norte", "B", "20"]);
+        assert_eq!(rows[3], ["Total", "", "30"]);
+        assert_eq!(rows[4], ["", "", "40"]);
+    }
+
+    #[test]
+    fn symbol_fonts_become_unicode() {
+        let sym = |font: &str, c: &str| {
+            let d = run(&format!(
+                "<w:p><w:r><w:t>a</w:t><w:sym w:font=\"{font}\" w:char=\"{c}\"/></w:r></w:p>"
+            ));
+            format!("{:?}", d.nodes[0].block)
+        };
+        assert!(sym("Wingdings", "F0FC").contains("a✓"));
+        assert!(sym("Symbol", "F0B3").contains("a≥"));
+        assert!(sym("Wingdings", "F001").contains("a?"));
+        assert!(sym("Segoe UI Symbol", "2713").contains("a✓"));
+    }
+
+    #[test]
+    fn numbered_list_resumes_after_a_paragraph() {
+        let item = |t: &str| {
+            format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"
+            )
+        };
+        let body = format!(
+            "{}{}<w:p><w:r><w:t>nota</w:t></w:r></w:p>{}",
+            item("uno"),
+            item("dos"),
+            item("tres")
+        );
+        let starts = |first: &str| -> Vec<_> {
+            let num = format!(
+                "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\">{first}<w:numFmt w:val=\"decimal\"/></w:lvl></w:abstractNum>\
+                 <w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>"
+            );
+            let bytes = build(&body, "", &num);
+            let lim = Limits::default();
+            let mut z = open_zip(&bytes, &lim).unwrap();
+            parse(&mut z, &lim)
+                .unwrap()
+                .nodes
+                .iter()
+                .filter_map(|n| match n.block {
+                    Block::List { ordered, .. } => Some(ordered),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(starts(""), [Some(1), Some(3)]);
+        assert_eq!(starts("<w:start w:val=\"4\"/>"), [Some(4), Some(6)]);
     }
 
     #[test]

@@ -23,7 +23,7 @@ Revisadas las piezas comunes con los dos dominios delante: no hace falta otra ca
 Con ella el usuario da el proyecto por terminado de momento (2026-12-11): no abrir historias nuevas sin que lo pida.
 R-02 sigue última.
 
-Después pidió corregir las tandas 1 y 2 de una [revisión externa](REVISION.md); el resto de sus hallazgos espera a que lo pida.
+Después pidió corregir las tandas 1, 2 y 3 de una [revisión externa](REVISION.md); lo que solo afecta a Windows espera a que lo pida.
 
 Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
 

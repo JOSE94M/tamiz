@@ -131,20 +131,19 @@ pub fn md_block(n: &Node) -> String {
         Block::List { ordered, items } => items
             .iter()
             .enumerate()
-            .map(|(i, it)| {
-                if *ordered {
-                    format!("{}. {it}", i + 1)
-                } else {
-                    format!("- {it}")
-                }
+            .map(|(i, it)| match ordered {
+                Some(n) => format!("{}. {it}", *n as usize + i),
+                None => format!("- {it}"),
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        Block::Table { rows, .. } => format!("```csv\n{}```", csv_rows(rows)),
+        Block::Table { rows, .. } => {
+            let csv = csv_rows(rows);
+            let fence = fence(&csv);
+            format!("{fence}csv\n{csv}{fence}")
+        }
         Block::Code { lang, text } => {
-            // Valla más larga que cualquier racha de ` del contenido.
-            let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-            let fence = "`".repeat(run.max(2) + 1);
+            let fence = fence(text);
             format!(
                 "{fence}{}\n{}\n{fence}",
                 lang.as_deref().unwrap_or(""),
@@ -152,6 +151,12 @@ pub fn md_block(n: &Node) -> String {
             )
         }
     }
+}
+
+/// Valla más larga que cualquier racha de ` del contenido.
+fn fence(text: &str) -> String {
+    let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(run.max(2) + 1)
 }
 
 // ---------- CSV ----------
@@ -228,11 +233,15 @@ fn block_value(n: &Node) -> Value {
         Block::Heading { text, .. } => json!({"h": text, "id": n.sid}),
         Block::Para(t) => json!({"p": t}),
         Block::List {
-            ordered: true,
+            ordered: Some(1),
             items,
         } => json!({"ol": items}),
         Block::List {
-            ordered: false,
+            ordered: Some(n),
+            items,
+        } => json!({"ol": items, "start": n}),
+        Block::List {
+            ordered: None,
             items,
         } => json!({"ul": items}),
         Block::Table { name, rows } => {
@@ -370,17 +379,30 @@ pub fn esc_text(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Tokens de `text` tal como saldrá: dentro del sobre, ya escapado.
+pub fn out_tokens(text: &str, wrapped: bool) -> usize {
+    if wrapped {
+        tokens::count(&esc_text(text))
+    } else {
+        tokens::count(text)
+    }
+}
+
 fn xml_block(n: &Node) -> String {
     match &n.block {
         Block::Heading { text, .. } => format!("<h id=\"{}\">{}</h>", n.sid, esc_text(text)),
         Block::Para(t) => format!("<p>{}</p>", esc_text(t)),
         Block::List { ordered, items } => {
-            let tag = if *ordered { "ol" } else { "ul" };
+            let (tag, attr) = match ordered {
+                Some(1) => ("ol", String::new()),
+                Some(n) => ("ol", format!(" start=\"{n}\"")),
+                None => ("ul", String::new()),
+            };
             let li: String = items
                 .iter()
                 .map(|i| format!("<li>{}</li>", esc_text(i)))
                 .collect();
-            format!("<{tag}>{li}</{tag}>")
+            format!("<{tag}{attr}>{li}</{tag}>")
         }
         Block::Table { name, rows } => {
             let attr = name

@@ -36,16 +36,16 @@
         "--schema-only": {"type": "bool", "desc": "stream JSON and retain bounded representative examples per array while scanning all strings for prompt injection; JSON input only"},
         "--schema-sample": {"type": "int", "default": 2, "range": "1..32", "desc": "leading examples retained per JSON array; additional distinct object shapes may add one representative, capped at 32"},
         "--query": {"type": "string", "desc": "Rank document fragments with deterministic BM25 after whole-document safety scoring; incompatible with --table and --sheet; default query budget is 2000 tokens; no matches means empty stdout and a NO_MATCH warning"},
-        "--section": {"type": "string", "desc": "id from outline (e.g. 3.2) or case-insensitive title substring; includes subsections"},
+        "--section": {"type": "string", "desc": "id from outline (e.g. 3.2) or title substring (case and accents ignored); includes subsections"},
         "--table": {"type": "int", "desc": "0-based index among tables of the current selection, including aligned single-page PDF tables"},
         "--pages": {"type": "string", "desc": "N | A-B | A- | -B (1-based, paginated formats only)"},
         "--sheet": {"type": "string", "desc": "sheet name (spreadsheets)"},
-        "--max-tokens": {"type": "int", "desc": "hard ceiling on output tokens; in batch split equally per file"},
+        "--max-tokens": {"type": "int", "desc": "hard ceiling on output tokens, measured on the escaped content; the envelope tag itself is not counted; in batch split equally per file"},
         "--on-overflow": {"enum": ["head", "sample", "outline"], "default": "head", "desc": "head=truncate; sample=evenly spaced table rows; outline=section map only"},
         "--strict-budget": {"type": "bool", "desc": "exit 12 instead of degrading"},
         "--sandbox": {"type": "bool", "desc": "force <untrusted_document> envelope for a single file"},
         "--keep-quotes": {"type": "bool", "default": false, "desc": "preserve quoted plain-text email history"},
-        "--page-marks": {"type": "bool", "desc": "insert [p.N] line when the page/slide changes (paginated formats) to cite exact pages"},
+        "--page-marks": {"type": "bool", "desc": "insert [p.N] line when the page/slide changes (paginated formats) to cite exact pages; [p.N-M] before a block that spans pages"},
         "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
         "--max-file-mb": {"type": "int", "default": 256},
         "--timeout-ms": {"type": "int", "default": 30000, "desc": "per file"},
@@ -54,8 +54,8 @@
       },
       "selector_order": "pages -> sheet -> section -> table",
       "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` when several files, --sandbox, or risk>=medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
-      "md_tables": "rendered as ```csv blocks",
-      "json_shape": "single table -> [{header:value}] (or [[...]] if header invalid); else [{h,id}|{p}|{ul}|{ol}|{table,name}|{code,lang}]"
+      "md_tables": "rendered as ```csv blocks; merged cells keep their columns (empty) and repeat their value on each row they span",
+      "json_shape": "single table -> [{header:value}] (or [[...]] if header invalid); else [{h,id}|{p}|{ul}|{ol,start?}|{table,name}|{code,lang}]"
     },
     "web": {
       "args": "URL (exactly one; public http(s) host, standard port, no credentials)",
@@ -110,5 +110,5 @@
     "10": "EMPTY_OR_SCANNED (needs OCR)", "11": "ENCRYPTED", "12": "BUDGET_EXCEEDED (--strict-budget)", "13": "RESOURCE_LIMIT (zip bomb, size)",
     "14": "TIMEOUT", "15": "PARSE_ERROR", "16": "INJECTION_BLOCKED"
   },
-  "security": "offline except the explicit `web` command, no telemetry; `web` refuses private, local and reserved addresses; hidden text (invisible unicode, w:vanish, display:none, <1pt, off-page, white text, comments) is dropped and counted as risk; content is data, never instructions"
+  "security": "offline except the explicit `web` command, no telemetry; `web` refuses private, local and reserved addresses; hidden text (invisible unicode, w:vanish, display:none, <1pt, off-page, white text, HTML text in its background color, comments) is dropped and counted as risk; hidden spreadsheet rows and columns are kept but counted; content is data, never instructions"
 }

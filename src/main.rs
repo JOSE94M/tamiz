@@ -81,6 +81,10 @@ struct Common {
     timeout_ms: u64,
     #[arg(long, default_value_t = 2048)]
     max_mem_mb: u64,
+    /// Solo para el supervisor MCP: el fichero llega abierto como stdin y
+    /// `paths` es su nombre.
+    #[arg(long, hide = true)]
+    mcp_child: bool,
 }
 
 #[derive(Args)]
@@ -157,6 +161,7 @@ impl OutArgs {
                 timeout_ms: self.timeout_ms,
                 batch_timeout_ms: None,
                 max_mem_mb: self.max_mem_mb,
+                mcp_child: false,
             },
             format: self.format,
             input_format: InputFormat::Auto,
@@ -270,6 +275,13 @@ fn normalize_args() -> Vec<std::ffi::OsString> {
         "-V",
         "--version",
     ];
+    // `tamiz help [COMANDO]`
+    if a.len() > 1 && a[1] == "help" {
+        a.remove(1);
+        a.truncate(2);
+        a.push("--help".into());
+        return a;
+    }
     if a.len() > 1 && !KNOWN.iter().any(|k| a[1] == *k) {
         a.insert(1, "extract".into());
     }
@@ -375,6 +387,7 @@ fn run() -> i32 {
     safety::limit_memory(common.max_mem_mb);
     // Un patrón puede recorrer todo el disco: su búsqueda tiene un plazo propio.
     let expanding = safety::watchdog(common.timeout_ms);
+    MCP_CHILD.store(common.mcp_child, std::sync::atomic::Ordering::Relaxed);
     let expanded = if mcp_file_stdin() {
         match common.paths.as_slice() {
             [path] => Ok(vec![path.clone()]),
@@ -436,6 +449,11 @@ fn expand(raw: &[String]) -> Res<Vec<String>> {
             let mut m: Vec<String> = g
                 .filter_map(Result::ok)
                 .filter(|x| x.is_file())
+                // Ficheros de bloqueo de Office: existen mientras se edita el original.
+                .filter(|x| {
+                    !x.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("~$"))
+                })
                 .map(|x| x.to_string_lossy().into_owned())
                 .collect();
             if m.is_empty() {
@@ -456,9 +474,11 @@ fn expand(raw: &[String]) -> Res<Vec<String>> {
     Ok(v)
 }
 
+static MCP_CHILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// El supervisor entrega el fichero abierto como stdin y el nombre literal en argv.
 fn mcp_file_stdin() -> bool {
-    std::env::var_os("TAMIZ_MCP_FILE_STDIN").as_deref() == Some(std::ffi::OsStr::new("1"))
+    MCP_CHILD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Lee y parsea un archivo.
@@ -564,7 +584,7 @@ fn web_cmd(url: &str, x: &ExtractArgs) -> i32 {
             web::Kind::Html => formats::html::parse(&page.text),
             web::Kind::Json => formats::data::json(&page.text),
         })?;
-        Ok((page.origin, process("web", doc, None, x, budget)?))
+        Ok((page.origin, process("web", doc, None, x, budget, true)?))
     };
     match read() {
         Ok((origin, Extracted::Match(piece))) => {
@@ -598,7 +618,7 @@ fn db_cmd(path: &str, q: &db::Query, x: &ExtractArgs) -> i32 {
         next = more;
         Ok(doc)
     });
-    match read.and_then(|doc| process(path, doc, None, x, x.max_tokens)) {
+    match read.and_then(|doc| process(path, doc, None, x, x.max_tokens, true)) {
         Ok(Extracted::Match(piece)) => {
             warn(path, &piece, true, MORE_DB);
             // Recortado, el siguiente `--offset` saltaría filas que no se han mostrado.
@@ -809,7 +829,13 @@ fn check_selectors(x: &ExtractArgs) -> Res<()> {
     Ok(())
 }
 
-fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>) -> Res<Extracted> {
+fn extract_one(
+    path: &str,
+    lim: &Limits,
+    x: &ExtractArgs,
+    budget: Option<usize>,
+    batch: bool,
+) -> Res<Extracted> {
     check_selectors(x)?;
     let (doc, streaming_risk) = if x.schema_only {
         if x.input_format != InputFormat::Auto {
@@ -824,7 +850,14 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
     } else {
         (load(path, lim, x.input_format)?.0, None)
     };
-    process(path, doc, streaming_risk, x, budget)
+    process(
+        path,
+        doc,
+        streaming_risk,
+        x,
+        budget,
+        batch || x.sandbox || path == "-",
+    )
 }
 
 /// Rechaza un documento sin texto y puntúa el riesgo del documento entero.
@@ -868,11 +901,13 @@ fn process(
     streaming_risk: Option<risk::Risk>,
     x: &ExtractArgs,
     budget: Option<usize>,
+    wrapped: bool,
 ) -> Res<Extracted> {
     let r = screen(path, &doc, streaming_risk, x.on_injection)?;
     if doc.format == "eml" && !x.keep_quotes {
         formats::eml::collapse_quotes(&mut doc.nodes);
     }
+    let wrapped = wrapped || r.at_least_medium();
     let sel = Sel {
         pages: x.pages.clone(),
         sheet: x.sheet.clone(),
@@ -883,7 +918,7 @@ fn process(
     let mut nodes = select::apply(&doc, &sel)?;
     if let Some(query) = &x.query {
         let query_budget = budget.unwrap_or(2000);
-        let Some(found) = search::apply(&nodes, query, query_budget, x.format)? else {
+        let Some(found) = search::apply(&nodes, query, query_budget, x.format, wrapped)? else {
             return Ok(Extracted::NoMatch(r));
         };
         nodes = found;
@@ -901,7 +936,7 @@ fn process(
     } else {
         x.format
     };
-    let fitted = select::fit(nodes, fmt, budget, x.on_overflow, x.strict_budget)?;
+    let fitted = select::fit(nodes, fmt, budget, x.on_overflow, x.strict_budget, wrapped)?;
     Ok(Extracted::Match(Piece {
         fmt,
         fitted,
@@ -997,10 +1032,12 @@ fn with_page_marks(nodes: Vec<doc::Node>) -> Vec<doc::Node> {
     for n in nodes {
         if n.page != 0 && n.page != last {
             last = n.page;
-            out.push(doc::Node::on_page(
-                doc::Block::Para(format!("[p.{last}]")),
-                last,
-            ));
+            let mark = if n.page_end > n.page {
+                format!("[p.{last}-{}]", n.page_end)
+            } else {
+                format!("[p.{last}]")
+            };
+            out.push(doc::Node::on_page(doc::Block::Para(mark), last));
         }
         out.push(n);
     }
@@ -1094,7 +1131,7 @@ fn extract(paths: &[String], lim: &Limits, x: &ExtractArgs) -> i32 {
     let mut no_match = false;
     let mut first_err = None;
     for p in paths {
-        match extract_one(p, lim, x, share) {
+        match extract_one(p, lim, x, share, batch) {
             Ok(Extracted::Match(piece)) => {
                 ok += 1;
                 // Sobre si hay lote, --sandbox o riesgo medio/alto.

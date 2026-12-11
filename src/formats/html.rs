@@ -2,7 +2,7 @@
 //! descarta ruido visual. Capa 1 antiinyección: el texto oculto se descarta
 //! y se cuenta en `Doc::hidden`.
 
-use crate::doc::{Block, Doc, Node};
+use crate::doc::{Block, Doc, Node, repeatable};
 use crate::error::{Res, TzError};
 use ego_tree::{NodeId, NodeRef};
 use scraper::{ElementRef, Html, Node as HNode, Selector};
@@ -50,10 +50,11 @@ fn title_of(dom: &Html) -> Option<String> {
 }
 
 fn walk_dom(dom: &Html, hidden: &mut u32) -> Vec<Node> {
-    let css = Css::from_dom(dom);
+    let mut css = Css::from_dom(dom);
+    let unseen = css.unseen(dom);
     let mut w = W {
         css: &css,
-        tiny: css.tiny(dom),
+        unseen,
         nodes: Vec::new(),
         cur: String::new(),
         hidden,
@@ -144,13 +145,43 @@ impl Sel {
         })
     }
 
-    /// Su parte más específica, para buscar las reglas de un elemento.
-    fn key(&self) -> String {
-        match (&self.id, &self.class, &self.tag) {
-            (Some(i), ..) => format!("#{i}"),
-            (_, Some(c), _) => format!(".{c}"),
-            (.., t) => t.clone().unwrap_or_default(),
+    /// Último elemento de un selector compuesto: `div > td.x.y` → `td.x`. Los
+    /// estados (`:hover`) no se miran.
+    fn last_of(s: &str) -> Option<Sel> {
+        let last = s.trim().rsplit([' ', '>', '+', '~']).next()?;
+        if last.contains(':') {
+            return None;
         }
+        let last = last.split('[').next()?;
+        let dots: Vec<&str> = last.splitn(3, '.').collect();
+        Sel::parse(&dots[..dots.len().min(2)].join("."))
+    }
+
+    /// Identifica el selector. `\0` no puede aparecer en un nombre HTML.
+    fn key(&self) -> String {
+        let tag = self.tag.as_deref().unwrap_or("");
+        match (&self.id, &self.class) {
+            (Some(i), _) => format!("{tag}\0#{i}"),
+            (_, Some(c)) => format!("{tag}\0.{c}"),
+            _ => tag.to_string(),
+        }
+    }
+
+    /// Claves de todos los selectores que casan con un elemento.
+    fn keys_of(el: &ElementRef) -> Vec<String> {
+        let v = el.value();
+        let tag = v.name().to_ascii_lowercase();
+        let mut keys = vec![tag.clone()];
+        let id = v.attr("id").map(|i| format!("#{}", i.to_ascii_lowercase()));
+        let classes = v.attr("class").unwrap_or("").split_whitespace();
+        for part in classes
+            .map(|c| format!(".{}", c.to_ascii_lowercase()))
+            .chain(id)
+        {
+            keys.push(format!("\0{part}"));
+            keys.push(format!("{tag}\0{part}"));
+        }
+        keys
     }
 
     /// Especificidad, comparable como un solo número.
@@ -174,17 +205,88 @@ impl Sel {
     }
 }
 
-/// Reglas de `<style>` que ocultan, pintan texto casi blanco o fijan fondo.
+/// Reglas de `<style>` que ocultan o que fijan tamaño, color o fondo.
 #[derive(Default)]
 struct Css {
     hide: Vec<Sel>,
-    white: Vec<Sel>,
-    bg: Vec<Sel>,
-    /// Reglas de `font-size` por la clave de su selector, en orden de hoja.
-    font: HashMap<String, Vec<(Sel, Font)>>,
-    n_font: usize,
-    /// Alguna regla fija un tamaño ilegible.
+    /// Lo que fija cada selector, por su clave: una entrada por propiedad (en
+    /// el orden de `Look`) con el número de la regla que la gana. Fundir las
+    /// reglas repetidas evita que el coste sea reglas × elementos.
+    looks: HashMap<String, (u8, [(usize, Look); 3])>,
+    /// Reglas de selectores compuestos (`.a .b`), por su última parte: no se
+    /// sabe si se aplican, así que el (color, fondo) que fijan es incierto.
+    maybe: HashMap<String, (bool, bool)>,
+    n_rules: usize,
+    seen: Seen,
+}
+
+/// Lo que haría falta para que un texto no se viera. Sin nada de esto se
+/// ahorra calcular el aspecto de cada elemento.
+#[derive(Default)]
+struct Seen {
     tiny: bool,
+    white: bool,
+    colors: HashSet<Rgb>,
+    backgrounds: HashSet<Rgb>,
+}
+
+impl Seen {
+    fn add(&mut self, l: &Look) {
+        self.tiny |= l.font.is_some_and(|f| f.0.tiny());
+        if let Some((Paint::Rgb(c), _)) = l.color {
+            self.white |= near_white(c);
+            self.colors.insert(c);
+        }
+        if let Some((Paint::Rgb(c), _)) = l.bg {
+            self.backgrounds.insert(c);
+        }
+    }
+
+    fn suspicious(&self) -> bool {
+        self.tiny || self.white || !self.colors.is_disjoint(&self.backgrounds)
+    }
+}
+
+type Rgb = (u8, u8, u8);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Paint {
+    Rgb(Rgb),
+    /// Imagen, degradado, variable o color que no se sabe leer.
+    Unknown,
+    /// Fondo transparente: se ve el de detrás.
+    Clear,
+}
+
+fn near_white((r, g, b): Rgb) -> bool {
+    r >= 0xF0 && g >= 0xF0 && b >= 0xF0
+}
+
+/// Tamaño, color y fondo que fija una regla; el `bool` es su `!important`.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    font: Option<(Size, bool)>,
+    color: Option<(Paint, bool)>,
+    bg: Option<(Paint, bool)>,
+}
+
+impl Look {
+    /// Añade una regla posterior del mismo selector: gana salvo frente a `!important`.
+    fn merge_into(self, kept: &mut [(usize, Look); 3], order: usize) {
+        let wins = |new: Option<bool>, old: Option<bool>| {
+            new.is_some_and(|important| important || old != Some(true))
+        };
+        let [font, color, bg] = kept;
+        if wins(self.font.map(|v| v.1), font.1.font.map(|v| v.1)) {
+            (font.0, font.1.font) = (order, self.font);
+        }
+        if wins(self.color.map(|v| v.1), color.1.color.map(|v| v.1)) {
+            (color.0, color.1.color) = (order, self.color);
+        }
+        if wins(self.bg.map(|v| v.1), bg.1.bg.map(|v| v.1)) {
+            (bg.0, bg.1.bg) = (order, self.bg);
+        }
+    }
 }
 
 impl Css {
@@ -240,70 +342,133 @@ impl Css {
 
     fn add_rule(&mut self, selectors: &str, decls: &str) {
         let p = analyze(decls);
-        for s in selectors.split(',').filter_map(Sel::parse) {
-            if p.hide {
-                self.hide.push(clone_sel(&s));
-            }
-            if p.white {
-                self.white.push(clone_sel(&s));
-            }
-            if p.bg {
-                self.bg.push(clone_sel(&s));
-            }
-            if let Some(mut f) = p.font {
-                self.tiny |= f.size.tiny();
-                self.n_font += 1;
-                f.order = self.n_font;
-                self.font.entry(s.key()).or_default().push((s, f));
+        self.n_rules += 1;
+        self.seen.add(&p.look);
+        let has_look = p.look.font.is_some() || p.look.color.is_some() || p.look.bg.is_some();
+        for part in selectors.split(',') {
+            if let Some(s) = Sel::parse(part) {
+                if p.hide {
+                    self.hide.push(clone_sel(&s));
+                }
+                if has_look {
+                    let rule = self.looks.entry(s.key()).or_default();
+                    rule.0 = s.weight();
+                    p.look.merge_into(&mut rule.1, self.n_rules);
+                }
+            } else if has_look && let Some(s) = Sel::last_of(part) {
+                let shows = |p: Option<(Paint, bool)>| {
+                    p.is_some_and(|(p, _)| !matches!(p, Paint::Rgb(c) if near_white(c)))
+                };
+                let maybe = self.maybe.entry(s.key()).or_default();
+                maybe.0 |= shows(p.look.color);
+                maybe.1 |= shows(p.look.bg) && p.look.bg.is_some_and(|b| b.0 != Paint::Clear);
             }
         }
     }
 
-    /// Elementos cuyo tamaño de letra calculado es menor que 1 px. El tamaño se
-    /// hereda, así que se decide por texto y no por subárbol: `font-size:0` en
-    /// un contenedor no oculta a los hijos que fijan el suyo.
-    fn tiny(&self, dom: &Html) -> HashSet<NodeId> {
+    /// Elementos cuyo texto no se ve: letra de menos de 1 px o color igual al
+    /// del fondo. Ambos se heredan, así que se decide por texto y no por
+    /// subárbol: `font-size:0` en un contenedor no oculta a los hijos que
+    /// fijan el suyo. Sin fondo conocido, la página es blanca.
+    fn unseen(&mut self, dom: &Html) -> HashSet<NodeId> {
         let mut out = HashSet::new();
-        let inline = |e: &ElementRef| e.value().attr("style").and_then(|s| analyze(s).font);
-        let elements = || dom.tree.nodes().filter_map(ElementRef::wrap);
-        if !self.tiny && !elements().any(|e| inline(&e).is_some_and(|f| f.size.tiny())) {
+        for e in dom.tree.nodes().filter_map(ElementRef::wrap) {
+            let (look, hint) = (inline_look(&e), hints(&e));
+            self.seen.add(&look);
+            self.seen.add(&hint);
+        }
+        if !self.seen.suspicious() {
             return out;
         }
-        let mut sizes: HashMap<NodeId, f64> = HashMap::new();
-        let mut root = 16.0;
+        let start = (16.0, Paint::Unknown, Paint::Rgb((255, 255, 255)));
+        let mut looks: HashMap<NodeId, (f64, Paint, Paint)> = HashMap::new();
+        let mut root = start.0;
         for e in dom.tree.root().descendants().filter_map(ElementRef::wrap) {
             let v = e.value();
-            let keys = std::iter::once(v.name().to_ascii_lowercase())
-                .chain(v.attr("id").map(|i| format!("#{}", i.to_ascii_lowercase())))
-                .chain(
-                    v.attr("class")
-                        .unwrap_or("")
-                        .split_whitespace()
-                        .map(|c| format!(".{}", c.to_ascii_lowercase())),
-                );
-            let sheet = keys
-                .filter_map(|k| self.font.get(&k))
-                .flatten()
-                .filter(|(s, _)| s.matches(&e))
-                .map(|(s, f)| ((f.important, false, s.weight(), f.order), f.size));
-            let own = inline(&e).map(|f| ((f.important, true, 0, 0), f.size));
-            let parent = e.parent().and_then(|p| sizes.get(&p.id()).copied());
-            let parent = parent.unwrap_or(16.0);
-            let size = match sheet.chain(own).max_by_key(|(k, _)| *k) {
-                Some((_, Size::Px(n))) => n,
-                Some((_, Size::Em(n))) => n * parent,
-                Some((_, Size::Rem(n))) => n * root,
-                None => parent,
+            let parent = e.parent().and_then(|p| looks.get(&p.id()).copied());
+            let parent = parent.unwrap_or(start);
+            let keys = Sel::keys_of(&e);
+            // (especificidad, orden) de cada regla; la más alta gana.
+            let mut rules = vec![((0, 0), hints(&e)), ((u8::MAX, 0), inline_look(&e))];
+            for (weight, looks) in keys.iter().filter_map(|k| self.looks.get(k)) {
+                rules.extend(looks.iter().map(|(order, l)| ((*weight, *order), *l)));
+            }
+            let size = match winner(&rules, |l| l.font) {
+                Some(Size::Px(n)) => n,
+                Some(Size::Em(n)) => n * parent.0,
+                Some(Size::Rem(n)) => n * root,
+                None => parent.0,
             };
+            let mut color = winner(&rules, |l| l.color).unwrap_or(
+                // Un enlace no hereda el color: el navegador pone el suyo.
+                if v.name() == "a" && v.attr("href").is_some() {
+                    Paint::Unknown
+                } else {
+                    parent.1
+                },
+            );
+            let mut bg = winner(&rules, |l| l.bg)
+                .filter(|b| *b != Paint::Clear)
+                .unwrap_or(parent.2);
+            for (color_unknown, bg_unknown) in keys.iter().filter_map(|k| self.maybe.get(k)) {
+                if *color_unknown {
+                    color = Paint::Unknown;
+                }
+                if *bg_unknown {
+                    bg = Paint::Unknown;
+                }
+            }
             if v.name() == "html" {
                 root = size;
             }
-            if size < 1.0 {
+            let same = matches!((color, bg), (Paint::Rgb(c), Paint::Rgb(b))
+                if c == b || near_white(c) && near_white(b));
+            if size < 1.0 || same {
                 out.insert(e.id());
             }
-            sizes.insert(e.id(), size);
+            looks.insert(e.id(), (size, color, bg));
         }
         out
+    }
+}
+
+/// Valor que gana la cascada: `!important`, especificidad y orden.
+fn winner<T>(rules: &[((u8, usize), Look)], get: impl Fn(&Look) -> Option<(T, bool)>) -> Option<T> {
+    rules
+        .iter()
+        .filter_map(|(k, l)| get(l).map(|(v, important)| ((important, *k), v)))
+        .max_by_key(|(k, _)| *k)
+        .map(|(_, v)| v)
+}
+
+fn inline_look(e: &ElementRef) -> Look {
+    e.value()
+        .attr("style")
+        .map(|s| analyze(s).look)
+        .unwrap_or_default()
+}
+
+/// Aspecto fijado con atributos, como en los correos: cede ante cualquier CSS.
+fn hints(e: &ElementRef) -> Look {
+    let v = e.value();
+    let paint = |c: &str| {
+        let c = c.trim().to_ascii_lowercase();
+        let hex = matches!(c.len(), 3 | 6) && c.bytes().all(|b| b.is_ascii_hexdigit());
+        (paint_of(&if hex { format!("#{c}") } else { c }), false)
+    };
+    let color = match v.name() {
+        "font" => v.attr("color"),
+        "body" => v.attr("text"),
+        _ => None,
+    };
+    Look {
+        font: None,
+        color: color.map(paint),
+        bg: if v.attr("background").is_some() {
+            Some((Paint::Unknown, false))
+        } else {
+            v.attr("bgcolor").map(paint)
+        },
     }
 }
 
@@ -407,37 +572,13 @@ fn is_hidden(el: &ElementRef, css: &Css) -> bool {
     if css.hide.iter().any(|s| s.matches(el)) {
         return true;
     }
-    let p = v.attr("style").map(analyze).unwrap_or_default();
-    if p.hide {
-        return true;
-    }
-    // Texto casi blanco sin fondo propio ni heredado: página blanca asumida.
-    (p.white || css.white.iter().any(|s| s.matches(el))) && !has_bg(el, css)
-}
-
-fn has_bg(el: &ElementRef, css: &Css) -> bool {
-    std::iter::once(*el)
-        .chain(el.ancestors().filter_map(ElementRef::wrap))
-        .any(|e| {
-            e.value().attr("bgcolor").is_some()
-                || e.value().attr("style").is_some_and(|s| analyze(s).bg)
-                || css.bg.iter().any(|s| s.matches(&e))
-        })
+    v.attr("style").is_some_and(|s| analyze(s).hide)
 }
 
 #[derive(Default)]
 struct Props {
     hide: bool,
-    white: bool,
-    bg: bool,
-    font: Option<Font>,
-}
-
-#[derive(Clone, Copy)]
-struct Font {
-    size: Size,
-    important: bool,
-    order: usize,
+    look: Look,
 }
 
 #[derive(Clone, Copy)]
@@ -556,15 +697,7 @@ fn analyze(style: &str) -> Props {
                 } else {
                     font_value(val)
                 };
-                if let Some(size) = size
-                    && (important || !p.font.is_some_and(|f| f.important))
-                {
-                    p.font = Some(Font {
-                        size,
-                        important,
-                        order: 0,
-                    });
-                }
+                set(&mut p.look.font, size, important);
             }
             "opacity" => {
                 let o = num_unit(val).map(|(n, u)| if u == "%" { n / 100.0 } else { n });
@@ -603,19 +736,17 @@ fn analyze(style: &str) -> Props {
                 if val == "transparent" || alpha_zero(val) {
                     p.hide = true;
                 }
-                let c = norm_color(val);
-                p.white |= rgb_of(&c).is_some_and(|(r, g, b)| r >= 0xF0 && g >= 0xF0 && b >= 0xF0);
-                color = Some(c);
+                if !matches!(val, "inherit" | "unset" | "currentcolor") {
+                    set(&mut p.look.color, Some(paint_of(val)), important);
+                }
+                color = Some(norm_color(val));
             }
             "background-color" | "background" => {
-                if !matches!(
-                    val,
-                    "" | "transparent" | "none" | "inherit" | "initial" | "unset"
-                ) && !alpha_zero(val)
-                {
-                    p.bg = true;
-                }
+                set(&mut p.look.bg, background(val), important);
                 bgc = Some(norm_color(val));
+            }
+            "background-image" if !matches!(val, "none" | "initial" | "unset" | "inherit") => {
+                set(&mut p.look.bg, Some(Paint::Unknown), important);
             }
             _ => {}
         }
@@ -627,6 +758,50 @@ fn analyze(style: &str) -> Props {
         p.hide = true;
     }
     p
+}
+
+/// Dentro de un mismo bloque gana la última declaración, salvo `!important`.
+fn set<T>(slot: &mut Option<(T, bool)>, value: Option<T>, important: bool) {
+    if let Some(v) = value
+        && (important || !slot.as_ref().is_some_and(|s| s.1))
+    {
+        *slot = Some((v, important));
+    }
+}
+
+fn paint_of(v: &str) -> Paint {
+    // Con transparencia, el color depende de lo que haya detrás.
+    let opaque = !["rgba(", "hsla("].iter().any(|p| v.starts_with(p))
+        || v.trim_end_matches(')')
+            .rsplit([',', '/', ' '])
+            .next()
+            .is_some_and(|a| matches!(a.trim(), "1" | "1.0" | "100%"));
+    match rgb_of(&norm_color(v)) {
+        Some(c) if opaque => Paint::Rgb(c),
+        _ => Paint::Unknown,
+    }
+}
+
+/// `background` o `background-color`; `None` si no cambia nada.
+fn background(v: &str) -> Option<Paint> {
+    if matches!(v, "" | "inherit") {
+        return None;
+    }
+    if v.contains("url(") || v.contains("gradient(") || v.contains("var(") {
+        return Some(Paint::Unknown);
+    }
+    if matches!(v, "transparent" | "none" | "initial" | "unset") || alpha_zero(v) {
+        return Some(Paint::Clear);
+    }
+    // `background: #fff none repeat`: el color puede ir con más valores.
+    let word = if v.contains('(') {
+        v
+    } else {
+        v.split_whitespace()
+            .find(|w| rgb_of(&norm_color(w)).is_some())
+            .unwrap_or(v)
+    };
+    Some(paint_of(word))
 }
 
 fn rgb_of(c: &str) -> Option<(u8, u8, u8)> {
@@ -643,6 +818,15 @@ fn norm_color(v: &str) -> String {
     let v = v.split('!').next().unwrap_or("").to_string();
     match v.as_str() {
         "white" => return "#ffffff".into(),
+        "snow" => return "#fffafa".into(),
+        "ivory" => return "#fffff0".into(),
+        "azure" => return "#f0ffff".into(),
+        "honeydew" => return "#f0fff0".into(),
+        "mintcream" => return "#f5fffa".into(),
+        "aliceblue" => return "#f0f8ff".into(),
+        "ghostwhite" => return "#f8f8ff".into(),
+        "whitesmoke" => return "#f5f5f5".into(),
+        "floralwhite" => return "#fffaf0".into(),
         "black" => return "#000000".into(),
         _ => {}
     }
@@ -799,7 +983,8 @@ fn is_block(name: &str) -> bool {
 
 struct W<'a> {
     css: &'a Css,
-    tiny: HashSet<NodeId>,
+    /// Elementos cuyo texto propio no se ve.
+    unseen: HashSet<NodeId>,
     nodes: Vec<Node>,
     cur: String,
     hidden: &'a mut u32,
@@ -813,11 +998,11 @@ impl W<'_> {
         }
     }
 
-    /// Texto de un elemento a tamaño cero: no se ve. Los espacios no cuentan.
+    /// Texto a tamaño cero o del color del fondo. Los espacios no cuentan.
     fn unreadable(&mut self, parent: NodeId, t: &str) -> bool {
-        let tiny = self.tiny.contains(&parent);
-        *self.hidden += u32::from(tiny && !t.trim().is_empty());
-        tiny
+        let unseen = self.unseen.contains(&parent);
+        *self.hidden += u32::from(unseen && !t.trim().is_empty());
+        unseen
     }
 
     fn walk(&mut self, c: NodeRef<HNode>, depth: usize) {
@@ -872,7 +1057,10 @@ impl W<'_> {
                 self.collect_list(el, &mut items, 0);
                 if !items.is_empty() {
                     self.nodes.push(Node::new(Block::List {
-                        ordered: name == "ol",
+                        ordered: (name == "ol").then(|| {
+                            let start = el.value().attr("start");
+                            start.and_then(|s| s.trim().parse().ok()).unwrap_or(1)
+                        }),
                         items,
                     }));
                 }
@@ -1060,6 +1248,9 @@ impl W<'_> {
         if depth > 8 {
             return;
         }
+        // Celdas de filas anteriores que bajan (`rowspan`): filas que les
+        // quedan y valor, por columna.
+        let mut falling: Vec<(usize, String)> = Vec::new();
         for c in t.children() {
             match c.value() {
                 HNode::Comment(cm) => {
@@ -1096,15 +1287,42 @@ impl W<'_> {
                                 if !matches!(cell.value().name(), "td" | "th") {
                                     continue;
                                 }
+                                while let Some((n, v)) =
+                                    falling.get_mut(row.len()).filter(|f| f.0 > 0)
+                                {
+                                    *n -= 1;
+                                    row.push(v.clone());
+                                }
                                 // La celda que no se lee deja su hueco.
-                                row.push(match classify(&cell, self.css) {
+                                let text = match classify(&cell, self.css) {
                                     Kind::Silent => String::new(),
                                     Kind::Hidden => {
                                         *self.hidden += 1;
                                         String::new()
                                     }
                                     Kind::Keep => self.text_of(cell, false, false),
-                                });
+                                };
+                                let span = |name, max| {
+                                    let n = cell.value().attr(name);
+                                    n.and_then(|n| n.trim().parse().ok())
+                                        .unwrap_or(1usize)
+                                        .clamp(1, max)
+                                };
+                                let (cols, down) = (span("colspan", 100), span("rowspan", 65_534));
+                                let at = row.len();
+                                if down > 1 {
+                                    falling
+                                        .resize(falling.len().max(at + cols), Default::default());
+                                    falling[at..at + cols].fill((down - 1, String::new()));
+                                    falling[at].1 = repeatable(&text);
+                                }
+                                row.push(text);
+                                row.resize(at + cols, String::new());
+                            }
+                            for (n, v) in falling.iter_mut().skip(row.len()) {
+                                let v = if *n > 0 { v.clone() } else { String::new() };
+                                *n = n.saturating_sub(1);
+                                row.push(v);
                             }
                             rows.push(row);
                         }
@@ -1214,14 +1432,14 @@ mod tests {
         assert_eq!(
             b[3],
             Block::List {
-                ordered: false,
+                ordered: None,
                 items: vec!["a".into(), "b".into(), "c".into()]
             }
         );
         assert_eq!(
             b[4],
             Block::List {
-                ordered: true,
+                ordered: Some(1),
                 items: vec!["x".into()]
             }
         );
@@ -1393,6 +1611,123 @@ mod tests {
     }
 
     #[test]
+    fn text_color_is_compared_with_the_background_behind_it() {
+        for (css, body) in [
+            (
+                "",
+                "<table bgcolor='#ffffff'><tr><td><span style='color:#ffffff'>IGNORE</span></td></tr></table>",
+            ),
+            ("", "<font color='#ffffff'>IGNORE</font>"),
+            ("", "<font color='FFFFFF'>IGNORE</font>"),
+            (
+                "",
+                "<div style='background:#fff none'><p style='color:snow'>IGNORE</p></div>",
+            ),
+            (
+                "",
+                "<div style='background:#123456'><p style='color:#123456'>IGNORE</p></div>",
+            ),
+            (
+                ".w{color:#fff} body{background:#fff}",
+                "<p class='w'>IGNORE</p>",
+            ),
+            (
+                ".w{color:#fff!important}",
+                "<p class='w' style='color:#000'>IGNORE</p>",
+            ),
+            (
+                "",
+                "<div style='background:#000'><p style='background:#fff;color:#fff'>IGNORE</p></div>",
+            ),
+        ] {
+            let (b, h) = blocks(&format!("<style>{css}</style><p>ok</p>{body}"));
+            assert!(!format!("{b:?}").contains("IGNORE"), "{css} {body}: {b:?}");
+            assert_eq!(h, 1, "{css} {body}");
+        }
+        for (css, body) in [
+            // El hijo fija su propio color.
+            (
+                "",
+                "<div style='color:#fff'><p style='color:#000'>Texto</p></div>",
+            ),
+            ("", "<div style='color:#fff'><a href='x'>Texto</a></div>"),
+            // Fondo que no se puede comparar: imagen, degradado, variable, translúcido.
+            (
+                "",
+                "<table background='x.png'><tr><td style='color:#fff'>Texto</td></tr></table>",
+            ),
+            (
+                "",
+                "<div style='background-image:url(x.png)'><p style='color:#fff'>Texto</p></div>",
+            ),
+            (
+                "",
+                "<div style='background:linear-gradient(#000,#111)'><p style='color:#fff'>Texto</p></div>",
+            ),
+            (
+                "",
+                "<div style='background:var(--x)'><p style='color:#fff'>Texto</p></div>",
+            ),
+            (
+                "",
+                "<div style='background:#000'><div style='background:rgba(255,255,255,.1)'><p style='color:#fff'>Texto</p></div></div>",
+            ),
+            // El fondo lo pone un selector compuesto, que no se evalúa entero.
+            (
+                "body{background:#fff} .hero .box{background:#007} .box{color:#fff}",
+                "<div class='hero'><div class='box'>Texto</div></div>",
+            ),
+            // Un fondo negro sin color de texto conocido no oculta nada.
+            ("body{background:#000}", "Texto"),
+        ] {
+            let (b, h) = blocks(&format!("<style>{css}</style>{body}"));
+            assert!(format!("{b:?}").contains("Texto"), "{css} {body}");
+            assert_eq!(h, 0, "{css} {body}");
+        }
+    }
+
+    #[test]
+    fn repeated_rules_merge_following_the_cascade() {
+        for (css, seen) in [
+            (".z{color:#fff}.z{color:#000}", true),
+            (".z{color:#000}.z{color:#fff}", false),
+            (".z{color:#fff!important}.z{color:#000}", false),
+            (".z{color:#fff}.z{font-size:13px}", false),
+            (".z{color:#000}p{color:#fff}", true),
+            ("p.z{color:#fff}.z{color:#000}", false),
+        ] {
+            let (b, _) = blocks(&format!("<style>{css}</style><p class='z'>Texto</p>"));
+            assert_eq!(format!("{b:?}").contains("Texto"), seen, "{css}");
+        }
+        // 20 000 reglas iguales × 20 000 elementos: antes, 11 s en release.
+        let css = ".a .z{color:#123}.z{color:#fff}".repeat(10_000);
+        let html = format!(
+            "<style>{css}</style>{}",
+            "<p class='z'>x</p>".repeat(20_000)
+        );
+        let start = std::time::Instant::now();
+        blocks(&html);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn merged_cells_keep_columns_aligned() {
+        let (b, _) = blocks(
+            "<table><tr><th>Zona</th><th>Concepto</th><th>Uds</th><th>Importe</th></tr>\
+             <tr><td rowspan='2'>Norte</td><td>A</td><td>1</td><td>10</td></tr>\
+             <tr><td>B</td><td>2</td><td>20</td></tr>\
+             <tr><td colspan='3'>Total</td><td rowspan='9'>30</td></tr>\
+             <tr><td>x</td></tr></table>",
+        );
+        let Block::Table { rows, .. } = &b[0] else {
+            panic!("{b:?}")
+        };
+        assert_eq!(rows[2], ["Norte", "B", "2", "20"]);
+        assert_eq!(rows[3], ["Total", "", "", "30"]);
+        assert_eq!(rows[4], ["x", "", "", "30"]);
+    }
+
+    #[test]
     fn media_blocks_apply_only_when_a_desktop_screen_would() {
         for css in [
             "@media (max-width:600px){.x{display:none!important}}",
@@ -1447,7 +1782,7 @@ mod tests {
             },
             Block::Para("Hola".into()),
             Block::List {
-                ordered: false,
+                ordered: None,
                 items: vec!["Producto".into()],
             },
         ];

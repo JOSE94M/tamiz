@@ -349,11 +349,12 @@ fn setext_level(s: &str) -> Option<u8> {
 }
 
 /// Marcador de elemento: (ordenada, contenido). Admite `- `, `* `, `+ `, `1. `, `1) `.
-fn list_marker(line: &str) -> Option<(bool, &str)> {
+/// Número (`None` si es viñeta) y contenido de un elemento de lista.
+fn list_marker(line: &str) -> Option<(Option<u32>, &str)> {
     let t = line.trim_start();
     for m in ["- ", "* ", "+ "] {
         if let Some(rest) = t.strip_prefix(m) {
-            return Some((false, rest.trim()));
+            return Some((None, rest.trim()));
         }
     }
     let digits = t.bytes().take_while(u8::is_ascii_digit).count();
@@ -363,7 +364,7 @@ fn list_marker(line: &str) -> Option<(bool, &str)> {
             .strip_prefix(". ")
             .or_else(|| after.strip_prefix(") "))
         {
-            return Some((true, rest.trim()));
+            return Some((t[..digits].parse().ok(), rest.trim()));
         }
     }
     None
@@ -375,15 +376,15 @@ fn is_indented(line: &str) -> bool {
 
 /// Lista: los anidados son elementos propios; las líneas indentadas continúan el elemento anterior.
 /// Se ordena según el primer elemento. Avanza `i` hasta la primera línea que no pertenece a la lista.
-fn read_list(ls: &[String], i: &mut usize) -> (bool, Vec<String>) {
-    let ordered = list_marker(&ls[*i]).is_some_and(|m| m.0);
+fn read_list(ls: &[String], i: &mut usize) -> (Option<u32>, Vec<String>) {
+    let ordered = list_marker(&ls[*i]).and_then(|m| m.0);
     let mut items: Vec<String> = Vec::new();
     while *i < ls.len() {
         let line = ls[*i].as_str();
         if let Some((kind, content)) = list_marker(line) {
             // Un elemento de primer nivel de otro tipo (- / 1.) abre una lista nueva; los anidados no.
             let indent = line.len() - line.trim_start().len();
-            if indent == 0 && kind != ordered {
+            if indent == 0 && kind.is_some() != ordered.is_some() {
                 break;
             }
             items.push(content.to_string());
@@ -546,11 +547,11 @@ mod tests {
             blocks_of(&d),
             [
                 Block::List {
-                    ordered: false,
+                    ordered: None,
                     items: vec!["uno sigue aquí".into(), "anidado".into(), "dos".into()]
                 },
                 Block::List {
-                    ordered: true,
+                    ordered: Some(1),
                     items: vec!["primero".into(), "segundo".into()]
                 },
             ]

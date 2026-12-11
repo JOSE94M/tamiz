@@ -3,7 +3,7 @@
 use crate::doc::{Block, Doc, Node, bare_title, depth, section_ends};
 use crate::error::{Code, Res, TzError};
 use crate::render::{self, Fmt};
-use crate::tokens;
+use crate::search::fold;
 
 #[derive(Default, Debug, Clone)]
 pub struct Sel {
@@ -65,25 +65,17 @@ fn budget_too_small(max: usize) -> TzError {
 pub fn apply(doc: &Doc, sel: &Sel) -> Res<Vec<Node>> {
     let mut nodes: Vec<Node> = doc.nodes.clone();
 
-    if let Some(p) = &sel.pages {
-        if doc.pages == 0 {
+    let pages = match &sel.pages {
+        None => None,
+        Some(_) if doc.pages == 0 => {
             return Err(args_err(
                 format!("{} is not paginated", doc.format),
                 "use --section from `tamiz outline` instead of --pages",
             ));
         }
-        let (a, b) = parse_pages(p, doc.pages)?;
-        nodes.retain_mut(|n| {
-            if n.page >= a && n.page <= b {
-                true
-            } else if sel.keep_heading_context && matches!(n.block, Block::Heading { .. }) {
-                n.page = 0;
-                true
-            } else {
-                false
-            }
-        });
-    }
+        Some(p) => Some(parse_pages(p, doc.pages)?),
+    };
+    let on_pages = |n: &Node| pages.is_none_or(|(a, b)| n.page <= b && n.page_end >= a);
 
     if let Some(s) = &sel.sheet {
         if doc.sheets.is_empty() {
@@ -92,7 +84,12 @@ pub fn apply(doc: &Doc, sel: &Sel) -> Res<Vec<Node>> {
                 "--sheet only applies to xlsx/xls/ods",
             ));
         }
-        let Some(name) = doc.sheets.iter().find(|x| x.eq_ignore_ascii_case(s.trim())) else {
+        let Some(name) = doc
+            .sheets
+            .iter()
+            .find(|x| *x == s.trim())
+            .or_else(|| doc.sheets.iter().find(|x| fold(x) == fold(s.trim())))
+        else {
             return Err(args_err(
                 format!("sheet '{s}' not found"),
                 format!("available sheets: {}", doc.sheets.join(", ")),
@@ -111,19 +108,18 @@ pub fn apply(doc: &Doc, sel: &Sel) -> Res<Vec<Node>> {
     if let Some(s) = &sel.section {
         let s = s.trim();
         let numeric = !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
-        let lower = s.to_lowercase();
-        let i = nodes
-            .iter()
-            .position(|n| match &n.block {
-                Block::Heading { text, .. } => {
-                    if numeric {
-                        n.sid == s
-                    } else {
-                        text.to_lowercase().contains(&lower)
-                    }
-                }
-                _ => false,
-            })
+        let wanted = fold(s);
+        let matches = |n: &Node| match &n.block {
+            Block::Heading { .. } if numeric => n.sid == s,
+            Block::Heading { text, .. } => fold(text).contains(&wanted),
+            _ => false,
+        };
+        // Con --pages, la primera sección que toca esas páginas: su título
+        // puede estar en una anterior.
+        let found = || (0..nodes.len()).filter(|&i| matches(&nodes[i]));
+        let i = found()
+            .find(|&i| section_span(&nodes, i).iter().any(on_pages))
+            .or_else(|| found().next())
             .ok_or_else(|| {
                 args_err(
                     format!("section '{s}' not found"),
@@ -131,6 +127,19 @@ pub fn apply(doc: &Doc, sel: &Sel) -> Res<Vec<Node>> {
                 )
             })?;
         nodes = section_span(&nodes, i).to_vec();
+    }
+
+    if pages.is_some() {
+        nodes.retain_mut(|n| {
+            if on_pages(n) {
+                true
+            } else if sel.keep_heading_context && matches!(n.block, Block::Heading { .. }) {
+                (n.page, n.page_end) = (0, 0);
+                true
+            } else {
+                false
+            }
+        });
     }
 
     if let Some(t) = sel.table {
@@ -189,15 +198,18 @@ pub struct Fitted {
 }
 
 /// Renderiza `nodes` en `fmt` (concreto, no auto) sin pasar de `max` tokens.
+/// `wrapped`: irá en un sobre, así que se mide ya escapado (el XML lo está).
 pub fn fit(
     nodes: Vec<Node>,
     fmt: Fmt,
     max: Option<usize>,
     policy: Overflow,
     strict: bool,
+    wrapped: bool,
 ) -> Res<Fitted> {
+    let measure = |s: &str| render::out_tokens(s, wrapped && fmt != Fmt::Xml);
     let full = render::render(&nodes, fmt)?;
-    let total = tokens::count(&full);
+    let total = measure(&full);
     let Some(max) = max.filter(|&m| total > m) else {
         return Ok(Fitted {
             text: full,
@@ -214,7 +226,7 @@ pub fn fit(
         ));
     }
     let text = match policy {
-        Overflow::Outline => head_lines(&outline_text(&nodes), max),
+        Overflow::Outline => head_lines(&outline_text(&nodes), max, wrapped),
         Overflow::Head | Overflow::Sample => {
             let nodes: Vec<Node> = if fmt == Fmt::Csv {
                 nodes
@@ -224,27 +236,32 @@ pub fn fit(
             } else {
                 nodes
             };
-            fit_nodes(&nodes, fmt, max, policy == Overflow::Sample)?
+            fit_nodes(&nodes, fmt, max, policy == Overflow::Sample, &measure)?
         }
     };
     if text.is_empty() {
         return Err(budget_too_small(max));
     }
-    let tokens = tokens::count(&text);
+    let outline = policy == Overflow::Outline;
+    let tokens = if outline {
+        render::out_tokens(&text, wrapped)
+    } else {
+        measure(&text)
+    };
     Ok(Fitted {
         text,
-        outline: policy == Overflow::Outline,
+        outline,
         tokens,
         truncated: Some((total, policy)),
     })
 }
 
-fn cost(nodes: &[Node], fmt: Fmt) -> Option<(String, usize)> {
+fn cost(nodes: &[Node], fmt: Fmt, measure: &dyn Fn(&str) -> usize) -> Option<(String, usize)> {
     if nodes.is_empty() {
         return Some((String::new(), 0));
     }
     let s = render::render(nodes, fmt).ok()?;
-    let t = tokens::count(&s);
+    let t = measure(&s);
     Some((s, t))
 }
 
@@ -258,11 +275,14 @@ pub fn bsearch(lo: usize, hi: usize, mut ok: impl FnMut(usize) -> bool) -> usize
     lo
 }
 
-fn fits(nodes: &[Node], fmt: Fmt, max: usize) -> bool {
-    cost(nodes, fmt).is_some_and(|(_, t)| t <= max)
-}
-
-fn fit_nodes(nodes: &[Node], fmt: Fmt, max: usize, sample: bool) -> Res<String> {
+fn fit_nodes(
+    nodes: &[Node],
+    fmt: Fmt,
+    max: usize,
+    sample: bool,
+    measure: &dyn Fn(&str) -> usize,
+) -> Res<String> {
+    let fits = |nodes: &[Node]| cost(nodes, fmt, measure).is_some_and(|(_, t)| t <= max);
     // Estimación por costes sueltos y ajuste exacto alrededor (pocas
     // renderizaciones en vez de una búsqueda binaria sobre todo el doc).
     let tok = render::node_tokens(nodes);
@@ -272,10 +292,10 @@ fn fit_nodes(nodes: &[Node], fmt: Fmt, max: usize, sample: bool) -> Res<String> 
         acc += tok[k] + 2;
         k += 1;
     }
-    while k > 0 && !fits(&nodes[..k], fmt, max) {
+    while k > 0 && !fits(&nodes[..k]) {
         k -= 1;
     }
-    while k < nodes.len() && fits(&nodes[..k + 1], fmt, max) {
+    while k < nodes.len() && fits(&nodes[..k + 1]) {
         k += 1;
     }
     let mut out: Vec<Node> = nodes[..k].to_vec();
@@ -291,7 +311,7 @@ fn fit_nodes(nodes: &[Node], fmt: Fmt, max: usize, sample: bool) -> Res<String> 
                     ..n.clone()
                 });
             }
-            fits(&v, fmt, max)
+            fits(&v)
         });
         if r > 0 {
             out.push(Node {
@@ -300,7 +320,7 @@ fn fit_nodes(nodes: &[Node], fmt: Fmt, max: usize, sample: bool) -> Res<String> 
             });
         }
     }
-    Ok(cost(&out, fmt).map(|(s, _)| s).unwrap_or_default())
+    Ok(cost(&out, fmt, measure).map(|(s, _)| s).unwrap_or_default())
 }
 
 fn partial_len(b: &Block) -> usize {
@@ -356,11 +376,11 @@ fn partial(b: &Block, r: usize, sample: bool) -> Block {
     }
 }
 
-pub fn head_lines(text: &str, max: usize) -> String {
+pub fn head_lines(text: &str, max: usize, wrapped: bool) -> String {
     let mut s = String::new();
     let mut used = 0;
     for l in text.lines() {
-        let t = tokens::count(l) + 1;
+        let t = render::out_tokens(l, wrapped) + 1;
         if used + t > max {
             break;
         }
@@ -491,12 +511,12 @@ mod tests {
             .collect();
         let n = vec![Node::new(Block::Table { name: None, rows })];
         for pol in [Overflow::Head, Overflow::Sample] {
-            let f = fit(n.clone(), Fmt::Csv, Some(200), pol, false).unwrap();
+            let f = fit(n.clone(), Fmt::Csv, Some(200), pol, false, false).unwrap();
             assert!(f.tokens <= 200 && f.tokens > 150, "{}", f.tokens);
             assert!(f.text.starts_with("row0,"));
         }
         assert_eq!(
-            fit(n, Fmt::Csv, Some(200), Overflow::Head, true)
+            fit(n, Fmt::Csv, Some(200), Overflow::Head, true, false)
                 .unwrap_err()
                 .code,
             Code::Budget
