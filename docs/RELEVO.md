@@ -20,8 +20,24 @@ R-15 (`tamiz web`, PR #6) y R-16 (`tamiz db`, SQLite de solo lectura sin SQL, PR
 fusionadas en `master`. Contratos en [WEB.md](WEB.md) y [DB.md](DB.md). `~/.cargo/bin/tamiz` incluye ambos.
 Revisadas las piezas comunes con los dos dominios delante: no hace falta otra capa
 ([ARQUITECTURA.md](ARQUITECTURA.md)). R-17 (`tamiz diff`) está implementada y fusionada en `master` (`eb9f847`, PR #12): [DIFF.md](DIFF.md).
-Con ella el usuario da el proyecto por terminado de momento (2026-12-11): no abrir historias nuevas sin que lo pida.
+Con ella el usuario da el proyecto por terminado de momento (2026-12-11): no abrir historias nuevas sin que lo pida (R-13 y R-18 las pidió después).
 R-02 sigue última.
+
+### Por dónde seguir (2026-12-11, noche)
+
+El usuario ha pedido seguir con la **segunda vuelta de dos pruebas**, ambas fuera de tamiz todavía:
+
+1. **Lector de imágenes propio** (R-13): [medidas, decisión y pendientes](research/ocr.md).
+2. **Detector de órdenes a una IA** (R-18): [tipos, medidas y pendientes](research/inyecciones.md).
+
+Código, pesos, ejemplos y órdenes para repetirlo todo: `~/PROYECTOS/tamiz-modelos/LEEME.md`
+(solo en su equipo; no publicar). Incorporarlas a tamiz necesita su orden expresa.
+Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
+
+**Velocidad, condición para incorporarlas.** En un PDF de 1 MB y 4083 palabras, `tamiz extract` tarda 61 ms;
+el detector añadiría unos 13 ms. El lector tarda 0,57 s por página: solo con `--ocr`, nunca por defecto.
+
+El aviso de imágenes sin leer (`UNREAD_IMAGES`) sí es parte de tamiz: rama `imagenes-sin-leer`.
 
 Después pidió corregir las tandas 1, 2 y 3 de una [revisión externa](REVISION.md); lo que solo afecta a Windows espera a que lo pida.
 
@@ -35,7 +51,7 @@ Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
 | R-10 / tablas PDF | `68463d6`, CI verde. Factura 5×4, números alineados a la derecha y prosa sin falso positivo. 18 comparaciones de compatibilidad y banco de 14 casos sin regresiones. |
 | R-06 / terminal | `7cce90f`, CI verde. Ya existe la prueba PTY de ambas rutas stdin. |
 | R-11 / MCP | Cerrada el 2026-12-10. Cuatro pruebas stdio y aceptación manual en Claude Desktop. `~/.cargo/bin/tamiz` ya incluye `mcp` desde el 2026-12-10. |
-| R-12 / AST y R-13 / OCR | Aplazadas. Las condiciones para retomarlas están en el roadmap. |
+| R-12 / AST | Aplazada. Las condiciones para retomarla están en el roadmap. |
 | R-02 / fuzzing | **Última en la cola por decisión expresa del usuario.** No relanzar campañas ni bloquear R-15. Ocho campañas terminaron sin aprobar; resultados y límites de la evidencia en `docs/ROADMAP.md`. |
 
 **Preferencias del usuario:** avanzar entre tareas, mantener trazabilidad y
