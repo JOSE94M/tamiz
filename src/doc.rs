@@ -34,6 +34,35 @@ pub fn repeatable(value: &str) -> String {
     }
 }
 
+/// Luminancia relativa (WCAG) de un color con componentes 0..=1.
+pub fn luminance(rgb: [f32; 3]) -> f32 {
+    let [r, g, b] = rgb.map(|v| {
+        if v <= 0.04 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// ¿Dos luminancias tan próximas que una persona apenas distingue el texto?
+/// El contraste va de 1 (iguales) a 21; la WCAG pide 4,5. Con 1,5 entran el
+/// gris `#d4d4d4` sobre blanco y el amarillo, pero no el `#ccc` de los pies
+/// de página.
+pub fn faint(a: f32, b: f32) -> bool {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05) < 1.5
+}
+
+/// `rrggbb` → componentes 0..=1.
+pub fn hex_rgb(hex: &str) -> Option<[f32; 3]> {
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    Some([n >> 16, n >> 8, n].map(|v| (v & 0xFF) as f32 / 255.0))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub block: Block,
@@ -84,6 +113,10 @@ pub struct Doc {
     /// texto `w:vanish`, `display:none`, comentarios HTML, fuente < 1pt,
     /// fuera del CropBox, color igual al fondo... Señal de riesgo.
     pub hidden: u32,
+    /// Fragmentos que se conservan aunque apenas se ven ([`faint`]).
+    pub faint: u32,
+    /// Sus páginas, en orden y sin repetir, si el formato las tiene.
+    pub faint_pages: Vec<u32>,
     /// Caracteres invisibles sospechosos eliminados (ancho cero, bidi,
     /// etiquetas Unicode). Lo calcula `finalize`.
     pub hidden_unicode: u32,

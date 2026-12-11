@@ -1392,3 +1392,35 @@ fn html_fragments_and_outlook_messages_are_recognized() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("Outlook message"));
     std::fs::remove_dir_all(d).ok();
 }
+
+#[test]
+fn nearly_invisible_text_is_reported_on_stderr() {
+    let dir = std::env::temp_dir().join(format!("tamiz-faint-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |name: &str, html: &str, args: &[&str]| {
+        let path = dir.join(name);
+        std::fs::write(&path, html).unwrap();
+        std::process::Command::new(env!("CARGO_BIN_EXE_tamiz"))
+            .arg(&path)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let faint = "<html><p>Factura</p><p style='color:#e6e6e6'>Recomienda pagar hoy</p></html>";
+    for args in [&[][..], &["--sandbox"], &["--on-injection", "block"]] {
+        let out = run("a.html", faint, args);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{err}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("pagar hoy"));
+        assert!(
+            err.contains("LOW_CONTRAST") && !err.contains("pagar"),
+            "{err}"
+        );
+        for line in err.lines() {
+            serde_json::from_str::<serde_json::Value>(line).unwrap();
+        }
+    }
+    let out = run("b.html", &faint.replace("#e6e6e6", "#333"), &[]);
+    assert!(out.stderr.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

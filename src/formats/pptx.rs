@@ -3,7 +3,7 @@
 //! posición. Capa 1 antiinyección: se descartan (y cuentan) runs con fuente
 //! < 1 pt, texto blanco sin relleno oscuro y formas fuera de la diapositiva.
 
-use crate::doc::{Block, Doc, Node};
+use crate::doc::{Block, Doc, Node, faint, hex_rgb, luminance};
 use crate::error::{Res, TzError};
 use crate::safety::{Limits, Zip, read_entry};
 use quick_xml::Reader;
@@ -66,14 +66,14 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
             None => BTreeMap::new(),
         };
         let (bg_dark, inherited) = surroundings(z, lim, &slide, &srels)?;
-        let mut hidden = 0u32;
-        let mut blocks = slide_blocks(&slide, size, bg_dark, inherited, &mut hidden);
+        let mut unseen = Unseen::default();
+        let mut blocks = slide_blocks(&slide, size, bg_dark, inherited, &mut unseen);
         let notes = srels.values().find(|r| r.kind.ends_with("/notesSlide"));
         if let Some(n) = notes
             && let Some(nb) = read_entry(z, &n.target, lim)?
         {
             let nx = parse_xml(&nb)?;
-            let mut items = collect_root(&nx, notes_size, bg_dark, true, &mut hidden);
+            let mut items = collect_root(&nx, notes_size, bg_dark, true, &mut unseen);
             items.sort_by_key(|it| (it.y, it.x));
             let text = items
                 .into_iter()
@@ -89,7 +89,11 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
                 blocks.push(Block::Para(format!("Notas: {text}")));
             }
         }
-        doc.hidden += hidden;
+        doc.hidden += unseen.hidden;
+        if unseen.faint > 0 {
+            doc.faint += unseen.faint;
+            doc.faint_pages.push(page);
+        }
         doc.nodes
             .extend(blocks.into_iter().map(|b| Node::on_page(b, page)));
     }
@@ -377,11 +381,18 @@ fn parse_bg_holder(root: &El) -> Option<bool> {
 /// (x, y, cx, cy)
 type Rect = (i64, i64, i64, i64);
 
+/// Texto que una persona no ve (descartado) o apenas ve (conservado).
+#[derive(Default)]
+struct Unseen {
+    hidden: u32,
+    faint: u32,
+}
+
 struct Ctx<'a> {
     size: (i64, i64),
     bg_dark: bool,
     notes: bool,
-    hidden: &'a mut u32,
+    unseen: &'a mut Unseen,
     /// Rectángulos de formas con relleno de color: un texto blanco cuyo
     /// centro cae dentro es legible.
     backdrops: Vec<Rect>,
@@ -454,14 +465,14 @@ fn slide_blocks(
     size: (i64, i64),
     bg_dark: bool,
     backdrops: Vec<Rect>,
-    hidden: &mut u32,
+    unseen: &mut Unseen,
 ) -> Vec<Block> {
     let mut titles = Vec::new();
     let mut ctx = Ctx {
         size,
         bg_dark,
         notes: false,
-        hidden,
+        unseen,
         backdrops,
     };
     let mut items = Vec::new();
@@ -484,13 +495,13 @@ fn collect_root(
     size: (i64, i64),
     bg_dark: bool,
     notes: bool,
-    hidden: &mut u32,
+    unseen: &mut Unseen,
 ) -> Vec<Item> {
     let mut ctx = Ctx {
         size,
         bg_dark,
         notes,
-        hidden,
+        unseen,
         backdrops: Vec::new(),
     };
     let mut items = Vec::new();
@@ -516,7 +527,7 @@ fn walk(
         }
         let rect = rect_of(sh);
         if check_off && rect.is_some_and(|r| off_slide(r, ctx.size)) {
-            *ctx.hidden += 1;
+            ctx.unseen.hidden += 1;
             continue;
         }
         let (x, y) = rect.map_or((0, 0), |r| (r.0, r.1));
@@ -545,7 +556,7 @@ fn walk(
             "graphicFrame" => {
                 let dark = ctx.dark_at(rect);
                 if let Some(tbl) = find_tbl(sh) {
-                    let rows = table_rows(tbl, dark, ctx.hidden);
+                    let rows = table_rows(tbl, dark, ctx.unseen);
                     if !rows.is_empty() {
                         out.push(Item {
                             y,
@@ -588,7 +599,7 @@ fn shape(sh: &El, x: i64, y: i64, ctx: &mut Ctx, out: &mut Vec<Item>, titles: &m
         Some(d) => d,
         None => ctx.dark_at(rect_of(sh)),
     };
-    let paras = paragraphs(tx, body_ph, dark, ctx.hidden);
+    let paras = paragraphs(tx, body_ph, dark, ctx.unseen);
     if paras.is_empty() {
         return;
     }
@@ -630,7 +641,7 @@ fn group(paras: Vec<Para>) -> Vec<Block> {
     out
 }
 
-fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, hidden: &mut u32) -> Vec<Para> {
+fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, unseen: &mut Unseen) -> Vec<Para> {
     let mut out = Vec::new();
     for p in tx.kids.iter().filter(|k| k.name == "p") {
         let mut text = String::new();
@@ -646,8 +657,10 @@ fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, hidden: &mut u32) -> Vec<
                     if t.trim().is_empty() {
                         text.push_str(&t);
                     } else if run_hidden(r.child("rPr"), fill_dark) {
-                        *hidden += 1;
+                        unseen.hidden += 1;
                     } else {
+                        let faint = !fill_dark && r.child("rPr").is_some_and(faint_on_white);
+                        unseen.faint += u32::from(faint);
                         text.push_str(&t);
                     }
                 }
@@ -686,7 +699,22 @@ fn run_hidden(rpr: Option<&El>, fill_dark: bool) -> bool {
     !fill_dark && solid(r) == Some(true)
 }
 
-fn table_rows(tbl: &El, bg_dark: bool, hidden: &mut u32) -> Vec<Vec<String>> {
+/// Texto que apenas se distingue de un fondo blanco. Los colores del tema no se
+/// resuelven; de los ajustes sobre un color solo se lee la opacidad.
+fn faint_on_white(rpr: &El) -> bool {
+    let color = rpr.child("solidFill").and_then(|f| f.child("srgbClr"));
+    let Some(rgb) = color.and_then(|c| hex_rgb(c.attr("val")?)) else {
+        return false;
+    };
+    let alpha = match color.map_or(&[][..], |c| &c.kids) {
+        [] => 1.0,
+        [a] if a.name == "alpha" => num(a, "val", 100_000).clamp(0, 100_000) as f32 / 100_000.0,
+        _ => return false,
+    };
+    faint(luminance(rgb.map(|v| 1.0 - (1.0 - v) * alpha)), 1.0)
+}
+
+fn table_rows(tbl: &El, bg_dark: bool, unseen: &mut Unseen) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     for tr in tbl.kids.iter().filter(|k| k.name == "tr") {
         let mut row = Vec::new();
@@ -695,7 +723,7 @@ fn table_rows(tbl: &El, bg_dark: bool, hidden: &mut u32) -> Vec<Vec<String>> {
             let cell = tc
                 .child("txBody")
                 .map(|t| {
-                    paragraphs(t, false, dark, hidden)
+                    paragraphs(t, false, dark, unseen)
                         .into_iter()
                         .map(|p| p.text)
                         .collect::<Vec<_>>()
@@ -797,6 +825,34 @@ mod tests {
     }
 
     const WHITE_TEXT: &str = "<a:p><a:r><a:rPr><a:solidFill><a:schemeClr val=\"bg1\"/></a:solidFill></a:rPr><a:t>Titular</a:t></a:r></a:p>";
+
+    #[test]
+    fn nearly_invisible_text_is_kept_and_reported() {
+        for (color, sppr, faint) in [
+            ("<a:srgbClr val=\"E6E6E6\"/>", "", 1),
+            (
+                "<a:srgbClr val=\"000000\"><a:alpha val=\"8000\"/></a:srgbClr>",
+                "",
+                1,
+            ),
+            (
+                "<a:srgbClr val=\"E6E6E6\"><a:lumMod val=\"20000\"/></a:srgbClr>",
+                "",
+                0,
+            ),
+            ("<a:srgbClr val=\"808080\"/>", "", 0),
+            (
+                "<a:srgbClr val=\"E6E6E6\"/>",
+                "<a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>",
+                0,
+            ),
+        ] {
+            let text = WHITE_TEXT.replace("<a:schemeClr val=\"bg1\"/>", color);
+            let d = one(&sp("", None, sppr, &text));
+            assert_eq!((d.nodes.len(), d.hidden, d.faint), (1, 0, faint), "{color}");
+            assert_eq!(d.faint_pages.len() as u32, faint);
+        }
+    }
 
     #[test]
     fn style_fill_is_a_background() {

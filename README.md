@@ -235,6 +235,8 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
    similares en HTML, texto del color de su fondo en HTML, comentarios, fuente < 1 pt, texto fuera de página o del
    color del fondo en PDF, hojas ocultas. Se cuenta como señal de riesgo. Las filas y
    columnas ocultas de Excel se conservan (un filtro también oculta filas), pero cuentan igual.
+   El texto que apenas se distingue del fondo (gris muy claro, amarillo sobre blanco) también
+   se conserva, con riesgo `low_contrast` y un aviso `LOW_CONTRAST` en stderr.
 2. **Firmas con puntuación** (inglés y español): secuestro de rol,
    delimitadores de modelos, exfiltración y cargas ofuscadas. Antes de buscar
    se normaliza el texto (anchura completa, homoglifos, letras espaciadas) y

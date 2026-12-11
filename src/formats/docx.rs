@@ -2,7 +2,7 @@
 //! Capa 1 antiinyección: se descartan (y cuentan) runs con `w:vanish`,
 //! fuente < 1 pt y texto blanco sin sombreado.
 
-use crate::doc::{Block, Doc, Node, repeatable};
+use crate::doc::{Block, Doc, Node, faint, hex_rgb, luminance, repeatable};
 use crate::error::{Res, TzError};
 use crate::safety::{Limits, Zip, read_entry};
 use quick_xml::Reader;
@@ -24,9 +24,10 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         "docx",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     );
-    let (nodes, hidden) = parse_document(&xml, &styles, &numbering)?;
+    let (nodes, hidden, faint) = parse_document(&xml, &styles, &numbering)?;
     doc.nodes = nodes;
     doc.hidden = hidden;
+    doc.faint = faint;
     Ok(doc)
 }
 
@@ -192,10 +193,18 @@ fn effective(
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Seen {
+    Yes,
+    /// Se conserva, pero apenas se distingue del fondo.
+    Faint,
+    No,
+}
+
 /// `fill_area`: sombreado de párrafo o celda, si lo hay.
-fn run_hidden(p: &RProps, area_fill: Option<&str>) -> bool {
+fn run_seen(p: &RProps, area_fill: Option<&str>) -> Seen {
     if p.vanish == Some(true) || p.sz.is_some_and(|s| s < 2) {
-        return true;
+        return Seen::No;
     }
     let color = p.color.as_deref().filter(|c| *c != "auto");
     let white = color.is_some_and(near_white);
@@ -206,9 +215,15 @@ fn run_hidden(p: &RProps, area_fill: Option<&str>) -> bool {
         .or(p.fill.as_deref())
         .or(area_fill)
         .filter(|f| *f != "auto" && !f.is_empty());
-    match fill {
+    let hidden = match fill {
         None => white,
         Some(f) => (white && near_white(f)) || color.is_some_and(|c| c == f),
+    };
+    let light = |hex| hex_rgb(hex).map(luminance);
+    match (color.and_then(light), light(fill.unwrap_or("ffffff"))) {
+        _ if hidden => Seen::No,
+        (Some(c), Some(f)) if faint(c, f) => Seen::Faint,
+        _ => Seen::Yes,
     }
 }
 
@@ -580,6 +595,7 @@ struct Ctx<'a> {
     /// tras un párrafo no vuelve a empezar.
     counts: HashMap<String, u32>,
     hidden: u32,
+    faint: u32,
 }
 
 impl Ctx<'_> {
@@ -647,7 +663,7 @@ fn parse_document(
     xml: &[u8],
     styles: &HashMap<String, Style>,
     numbering: &Numbering,
-) -> Res<(Vec<Node>, u32)> {
+) -> Res<(Vec<Node>, u32, u32)> {
     let mut r = Reader::from_reader(xml);
     let mut cx = Ctx {
         styles,
@@ -656,6 +672,7 @@ fn parse_document(
         list: None,
         counts: HashMap::new(),
         hidden: 0,
+        faint: 0,
     };
     let mut paras: Vec<Para> = Vec::new();
     let mut tables: Vec<Table> = Vec::new();
@@ -845,11 +862,12 @@ fn parse_document(
                             .as_deref()
                             .or_else(|| style_fill(styles, p.style.as_deref()?))
                             .or(p.cell_fill.as_deref());
-                        if run_hidden(&eff, area) {
-                            if !run.text.trim().is_empty() {
-                                cx.hidden += 1;
-                            }
+                        let seen = run_seen(&eff, area);
+                        let count = u32::from(!run.text.trim().is_empty());
+                        if seen == Seen::No {
+                            cx.hidden += count;
                         } else {
+                            cx.faint += count * u32::from(seen == Seen::Faint);
                             p.text.push_str(&run.text);
                         }
                     }
@@ -907,7 +925,7 @@ fn parse_document(
         }
     }
     cx.flush_list();
-    Ok((cx.nodes, cx.hidden))
+    Ok((cx.nodes, cx.hidden, cx.faint))
 }
 
 fn cur_run(paras: &mut [Para]) -> Option<&mut Run> {
@@ -1062,6 +1080,29 @@ mod tests {
         assert_eq!(rows[2], ["Norte", "B", "20"]);
         assert_eq!(rows[3], ["Total", "", "30"]);
         assert_eq!(rows[4], ["", "", "40"]);
+    }
+
+    #[test]
+    fn nearly_invisible_text_is_kept_and_reported() {
+        for (rpr, faint) in [
+            ("<w:color w:val=\"E6E6E6\"/>", 1),
+            ("<w:color w:val=\"FFFF00\"/>", 1),
+            (
+                "<w:color w:val=\"FFFFFF\"/><w:highlight w:val=\"yellow\"/>",
+                1,
+            ),
+            ("<w:color w:val=\"BFBFBF\"/>", 0),
+            ("<w:color w:val=\"auto\"/>", 0),
+            (
+                "<w:color w:val=\"E6E6E6\"/><w:shd w:val=\"clear\" w:fill=\"222222\"/>",
+                0,
+            ),
+        ] {
+            let d = run(&format!(
+                "<w:p><w:r><w:rPr>{rpr}</w:rPr><w:t>X</w:t></w:r></w:p>"
+            ));
+            assert_eq!((d.nodes.len(), d.hidden, d.faint), (1, 0, faint), "{rpr}");
+        }
     }
 
     #[test]
