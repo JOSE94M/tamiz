@@ -24,7 +24,7 @@ For `.eml`, `probe` lists attachments without decoding them. Sizes count encoded
 
 For piped input, pass `-` as the only path: `producer | tamiz -`. Use
 `--input-format log` for terminal output; ANSI controls are removed and
-consecutive identical lines are grouped. Stdin is bounded by the same file,
+consecutive identical lines are grouped; line breaks are kept. Stdin is bounded by the same file,
 memory and timeout limits and always returns an `untrusted_document` envelope.
 
 For a large JSON API dump, use `tamiz FILE.json --schema-only` to retain a

@@ -57,7 +57,8 @@ tamiz diff precios-1.xlsx precios-2.csv --key sku # filas emparejadas por una co
 `-` lee una única entrada de stdin (no se combina con rutas ni lotes). La
 entrada conserva los límites de tamaño, memoria y tiempo; stdin vacío devuelve
 10 y stdin conectado a una terminal devuelve 2. `--input-format log` quita
-secuencias ANSI y agrupa líneas idénticas consecutivas como `[xN] mensaje`.
+secuencias ANSI, agrupa líneas idénticas consecutivas como `[xN] mensaje` y
+conserva los saltos de línea en bloques `log`.
 El resultado de stdin siempre lleva sobre con `source="stdin"`; el id depende
 del contenido renderizado, igual que para el mismo contenido leído de un archivo.
 
@@ -76,8 +77,13 @@ ejemplos de texto de más de 16 KiB se recortan. La profundidad máxima es 128
 (exceso → código 13). Solo admite entradas JSON y respeta `--format` y
 `--max-tokens`.
 
-Formato `auto`: si una única tabla pesa ≥ 70 % → CSV (JSON si hay celdas
-anidadas); en otro caso, Markdown con las tablas como bloques csv.
+Formato `auto`: una tabla sola → CSV; si pesa ≥ 70 % y tiene celdas anidadas
+→ JSON; en otro caso, Markdown con las tablas como bloques csv. `--format csv`
+devuelve solo la tabla, sin el texto que la rodee.
+
+Una ruta que existe tal cual se lee aunque contenga `[`, `*` o `?`; si no
+existe, se trata como patrón. El texto que no es UTF-8 ni UTF-16 se lee como
+Windows-1252.
 
 ## Cuánto ahorra
 

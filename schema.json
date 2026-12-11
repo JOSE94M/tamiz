@@ -31,8 +31,8 @@
     "extract": {
       "args": "PATH|GLOB... (or `-` for a single stdin input; cannot be combined)",
       "flags": {
-        "--format": {"enum": ["auto", "md", "csv", "json", "yaml", "xml"], "default": "auto", "auto": "single table >=70% of tokens -> csv (json if cells hold nested objects); else md"},
-        "--input-format": {"enum": ["auto", "log"], "default": "auto", "desc": "`auto` detects document type from bytes; `log` strips ANSI controls and groups consecutive duplicate lines"},
+        "--format": {"enum": ["auto", "md", "csv", "json", "yaml", "xml"], "default": "auto", "auto": "a table and nothing else -> csv; table >=70% of tokens with nested objects -> json; else md"},
+        "--input-format": {"enum": ["auto", "log"], "default": "auto", "desc": "`auto` detects document type from bytes; `log` strips ANSI controls, groups consecutive duplicate lines and keeps line breaks"},
         "--schema-only": {"type": "bool", "desc": "stream JSON and retain bounded representative examples per array while scanning all strings for prompt injection; JSON input only"},
         "--schema-sample": {"type": "int", "default": 2, "range": "1..32", "desc": "leading examples retained per JSON array; additional distinct object shapes may add one representative, capped at 32"},
         "--query": {"type": "string", "desc": "Rank document fragments with deterministic BM25 after whole-document safety scoring; incompatible with --table and --sheet; default query budget is 2000 tokens; no matches means empty stdout and a NO_MATCH warning"},
