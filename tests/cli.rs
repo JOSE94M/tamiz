@@ -1463,3 +1463,32 @@ fn every_extraction_is_enveloped_unless_bare() {
     }
     std::fs::remove_dir_all(d).ok();
 }
+
+#[test]
+fn unread_images_are_reported_on_stderr() {
+    use std::io::Write as _;
+    let dir = scratch("imagenes");
+    let path = dir.join("a.docx");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    z.start_file(
+        "word/document.xml",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    z.write_all(
+        br#"<w:document><w:body><w:p><w:r><w:t>Rubrica</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:extent cx="5000000" cy="2500000"/><a:blip r:embed="r1"/></w:drawing></w:r></w:p></w:body></w:document>"#,
+    )
+    .unwrap();
+    z.finish().unwrap();
+    let path = path.to_str().unwrap();
+    for args in [&[path][..], &[path, "--bare"], &[path, "--query", "zzz"]] {
+        let o = run(args);
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert!(o.status.success() && err.contains("UNREAD_IMAGES"), "{err}");
+        for line in err.lines() {
+            serde_json::from_str::<serde_json::Value>(line).unwrap();
+        }
+    }
+    let o = run(&["probe", path]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("\"unread_images\":{\"images\":1"));
+}

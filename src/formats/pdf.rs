@@ -44,10 +44,12 @@ const MAX_FORM_DEPTH: usize = 12;
 const MAX_RECTS: usize = 4000;
 /// Marca del primer componente de color de un marcador de texto.
 const TEXT_MARK: f32 = 7.0;
-/// Color de relleno que marca una imagen.
+/// Color de relleno que marca una imagen: este valor menos su número en la página.
 const IMAGE_MARK: f32 = -2.0;
 /// Con menos caracteres visibles, una página con imagen se toma por escaneada.
 const SCAN_MAX_CHARS: usize = 20;
+/// Con menos píxeles de lado no cabe una letra: rellenos y degradados.
+const MIN_IMAGE_SIDE: f32 = 8.0;
 const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 
 pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
@@ -117,9 +119,12 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     let mut data = Vec::with_capacity(pages.len());
     let mut ocr_layer = false;
     let mut faint_pages = Vec::new();
+    let mut doc = Doc::new("pdf", "application/pdf");
+    let mut seen_images = BTreeSet::new();
     for &(num, pid) in &pages {
-        let info = rewrite_page(&pdf, pid, &off_ocgs);
-        let (crop, has_image) = (info.crop, info.has_image);
+        let mut info = rewrite_page(&pdf, pid, &off_ocgs);
+        let images = std::mem::take(&mut info.images);
+        let (crop, has_image) = (info.crop, !images.is_empty());
         col.start(crop);
         if let Some((sid, original)) = install_page(&mut pdf, pid, info) {
             let before = (col.hidden, col.faint);
@@ -132,7 +137,7 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
             read(&mut col);
             if col.is_scan_with_ocr() {
                 // Segunda lectura, ya sabiendo dónde están las imágenes.
-                col.ocr = std::mem::take(&mut col.images);
+                col.ocr = col.images.iter().map(|i| i.0).collect();
                 (col.hidden, col.faint) = before;
                 col.restart();
                 read(&mut col);
@@ -148,6 +153,20 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
         }
         let ocr = col.ocr_chars > 0;
         ocr_layer |= ocr;
+        if !ocr {
+            let area = |r: &[f64; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+            let found = col
+                .images
+                .iter()
+                .filter_map(|(r, n)| {
+                    let image = images.get(*n).filter(|i| i.readable)?;
+                    // Una imagen en línea no tiene objeto: es única.
+                    let key = image.id.map_or((num, *n as u32, 0), |id| (0, id.0, id.1));
+                    Some((key, area(r) / area(&crop)))
+                })
+                .collect();
+            doc.add_images(num, found, &mut seen_images);
+        }
         let (lines, visible) = col.finish();
         data.push(PageData {
             lines,
@@ -158,7 +177,6 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
         });
     }
 
-    let mut doc = Doc::new("pdf", "application/pdf");
     doc.pages = pages.len() as u32;
     doc.hidden = col.hidden;
     doc.faint = col.faint;
@@ -408,12 +426,20 @@ fn reals(v: &[f32]) -> Vec<Object> {
     v.iter().map(|&x| Object::Real(x)).collect()
 }
 
+/// Imagen que pinta una página.
+struct Image {
+    /// `None` si va en línea (`BI`).
+    id: Option<ObjectId>,
+    /// Se ve y tiene píxeles de sobra para contener una letra.
+    readable: bool,
+}
+
 struct PageInfo {
     ops: Vec<Operation>,
     fonts: Vec<Object>,
     crop: [f64; 4],
     has_media: bool,
-    has_image: bool,
+    images: Vec<Image>,
 }
 
 struct Rewriter<'a> {
@@ -424,7 +450,7 @@ struct Rewriter<'a> {
     font_ids: BTreeMap<ObjectId, usize>,
     forms: BTreeMap<ObjectId, Rc<Vec<Operation>>>,
     stack: Vec<ObjectId>,
-    has_image: bool,
+    images: Vec<Image>,
 }
 
 fn rewrite_page(doc: &Document, pid: ObjectId, off: &BTreeSet<ObjectId>) -> PageInfo {
@@ -436,7 +462,7 @@ fn rewrite_page(doc: &Document, pid: ObjectId, off: &BTreeSet<ObjectId>) -> Page
         font_ids: BTreeMap::new(),
         forms: BTreeMap::new(),
         stack: Vec::new(),
-        has_image: false,
+        images: Vec::new(),
     };
     let page = doc.get_dictionary(pid).ok();
     let media = page.and_then(|p| rect_of(doc, inherited(doc, p, b"MediaBox")));
@@ -464,7 +490,7 @@ fn rewrite_page(doc: &Document, pid: ObjectId, off: &BTreeSet<ObjectId>) -> Page
         fonts: rw.fonts,
         crop,
         has_media: media.is_some(),
-        has_image: rw.has_image,
+        images: rw.images,
     }
 }
 
@@ -723,8 +749,7 @@ impl<'a> Rewriter<'a> {
                     }
                 }
                 "BI" => {
-                    self.has_image = true;
-                    self.unknown_background(0.0, 0.0, 1.0, 1.0, IMAGE_MARK);
+                    self.image(None, !hidden_layer);
                 }
                 // Un sombreado pinta toda la zona de recorte: fondo desconocido.
                 "sh" => self.unknown_background(-1e5, -1e5, 2e5, 2e5, -1.0),
@@ -742,6 +767,12 @@ impl<'a> Rewriter<'a> {
         self.emit("re", reals(&[x, y, w, h]));
         self.emit("sc", reals(&[mark]));
         self.emit("f", vec![]);
+    }
+
+    fn image(&mut self, id: Option<ObjectId>, readable: bool) {
+        let mark = IMAGE_MARK - self.images.len() as f32;
+        self.unknown_background(0.0, 0.0, 1.0, 1.0, mark);
+        self.images.push(Image { id, readable });
     }
 
     /// Marcador de visibilidad + operador de texto.
@@ -876,8 +907,10 @@ impl<'a> Rewriter<'a> {
             .and_then(|s| s.as_name().ok())
         {
             Some(b"Image") => {
-                self.has_image = true;
-                self.unknown_background(0.0, 0.0, 1.0, 1.0, IMAGE_MARK);
+                let side = |k: &[u8]| dget(self.doc, &stream.dict, k).and_then(num);
+                let small = |k: &[u8]| side(k).is_some_and(|v| v < MIN_IMAGE_SIDE);
+                let readable = !hidden_layer && !small(b"Width") && !small(b"Height");
+                self.image(id, readable);
             }
             Some(b"Form") => {
                 if depth >= MAX_FORM_DEPTH || id.is_some_and(|id| self.stack.contains(&id)) {
@@ -949,8 +982,8 @@ struct Collector {
     vis: bool,
     /// Texto en `Tr 3` fuera de capas apagadas.
     mode3: bool,
-    /// Imágenes de la página, recortadas al CropBox.
-    images: Vec<[f64; 4]>,
+    /// Imágenes de la página, recortadas al CropBox, con su número.
+    images: Vec<([f64; 4], usize)>,
     /// Segunda lectura de una página escaneada: sus imágenes.
     ocr: Vec<[f64; 4]>,
     /// Caracteres `Tr 3` que se verían si no fuera por el modo.
@@ -1019,7 +1052,7 @@ impl Collector {
         let covered: f64 = self
             .images
             .iter()
-            .map(|r| (r[2] - r[0]) * (r[3] - r[1]))
+            .map(|(r, _)| (r[2] - r[0]) * (r[3] - r[1]))
             .sum();
         self.visible < SCAN_MAX_CHARS
             && self.mode3_chars > 0
@@ -1134,9 +1167,12 @@ impl OutputDev for Collector {
         }
         let c = (color.len() == 3 && color[0] >= 0.0)
             .then(|| [color[0] as f32, color[1] as f32, color[2] as f32]);
-        let image = color.len() == 1 && color[0] == IMAGE_MARK as f64;
+        let image = (color.len() == 1 && color[0] <= IMAGE_MARK as f64)
+            .then(|| (IMAGE_MARK as f64 - color[0]) as usize);
         for p in filled_boxes(path) {
-            if self.rects.len() >= MAX_RECTS {
+            // Una imagen tras miles de trazos también se anota.
+            let full = self.rects.len() >= MAX_RECTS;
+            if full && (image.is_none() || self.images.len() >= MAX_RECTS) {
                 break;
             }
             {
@@ -1154,7 +1190,9 @@ impl OutputDev for Collector {
                     pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
                 ];
                 if r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1] {
-                    self.rects.push((r, c));
+                    if !full {
+                        self.rects.push((r, c));
+                    }
                     let k = self.crop;
                     let r = [
                         r[0].max(k[0]),
@@ -1162,8 +1200,11 @@ impl OutputDev for Collector {
                         r[2].min(k[2]),
                         r[3].min(k[3]),
                     ];
-                    if image && r[2] > r[0] && r[3] > r[1] {
-                        self.images.push(r);
+                    if let Some(n) = image
+                        && r[2] > r[0]
+                        && r[3] > r[1]
+                    {
+                        self.images.push((r, n));
                     }
                 }
             }
@@ -2424,6 +2465,62 @@ mod tests {
                 "{ops}"
             );
         }
+    }
+
+    #[test]
+    fn pdf_unread_images_are_reported_once() {
+        use pdf_extract::dictionary;
+        let text = "BT /F1 12 Tf 72 720 Td (Texto suficiente para no ser un escaneado) Tj ET";
+        let doc = |pages: &[&str], side: i64| {
+            let parts = [text.as_bytes().to_vec()];
+            let mut d = Document::load_mem(&split_page(&parts)).unwrap();
+            let (_, first) = d.get_pages().into_iter().next().unwrap();
+            let base = d.get_dictionary(first).unwrap().clone();
+            let parent = base.get(b"Parent").unwrap().as_reference().unwrap();
+            for o in d.objects.values_mut() {
+                if let Object::Stream(s) = o
+                    && s.dict.has(b"Width")
+                {
+                    s.dict.set("Width", side);
+                    s.dict.set("Height", side);
+                }
+            }
+            let kids: Vec<Object> = pages
+                .iter()
+                .map(|ops| {
+                    let body = format!("{text} {ops}").into_bytes();
+                    let c = d.add_object(Stream::new(Dictionary::new(), body));
+                    let mut page = base.clone();
+                    page.set("Contents", c);
+                    d.add_object(page).into()
+                })
+                .collect();
+            let count = kids.len() as i64;
+            d.objects.insert(
+                parent,
+                Object::Dictionary(
+                    dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count },
+                ),
+            );
+            let mut bytes = Vec::new();
+            d.save_to(&mut bytes).unwrap();
+            parse(&bytes, &Limits::default()).unwrap()
+        };
+        let table = "q 400 0 0 200 100 300 cm /Im Do Q";
+        let logo = "q 90 0 0 40 50 740 cm /Im Do Q";
+        let d = doc(&["", table, table], 400);
+        assert_eq!((d.images, d.image_pages), (1, vec![2]));
+        // Un logotipo no avisa ni tapa el aviso de la misma imagen en grande.
+        let d = doc(&[logo, table], 400);
+        assert_eq!((d.images, d.image_pages), (1, vec![2]));
+        // Fuera de la página, o un relleno de un píxel.
+        assert_eq!(doc(&["q 400 0 0 200 5000 0 cm /Im Do Q"], 400).images, 0);
+        assert_eq!(doc(&[table], 1).images, 0);
+        // Miles de trazos delante no la esconden.
+        let busy = format!("{} {table}", "1 1 2 2 re f ".repeat(MAX_RECTS + 1));
+        assert_eq!(doc(&[&busy], 400).images, 1);
+        let inline = "q 400 0 0 200 100 300 cm BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q";
+        assert_eq!(doc(&[inline, inline], 400).image_pages, vec![1, 2]);
     }
 
     #[test]

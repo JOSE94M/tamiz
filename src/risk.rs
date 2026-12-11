@@ -336,6 +336,9 @@ pub struct Risk {
     pub reasons: Vec<&'static str>,
     /// Páginas con texto que apenas se ve (`low_contrast`).
     pub faint_pages: Vec<u32>,
+    /// Imágenes sin leer y sus páginas: no puntúan, pero tampoco se han mirado.
+    pub images: u32,
+    pub image_pages: Vec<u32>,
 }
 
 /// Acumulador acotado para formatos que se recorren por streaming. Conserva
@@ -446,6 +449,8 @@ impl StreamScanner {
             score,
             reasons: self.found,
             faint_pages: Vec::new(),
+            images: 0,
+            image_pages: Vec::new(),
         }
     }
 }
@@ -466,6 +471,7 @@ impl Risk {
         };
         // Serían de dos archivos distintos.
         top.faint_pages.clear();
+        (top.images, top.image_pages) = (0, Vec::new());
         for r in low.reasons {
             if !top.reasons.contains(&r) {
                 top.reasons.push(r);
@@ -544,6 +550,8 @@ pub fn assess(doc: &Doc) -> Risk {
         score,
         reasons,
         faint_pages: doc.faint_pages.clone(),
+        images: doc.images,
+        image_pages: doc.image_pages.clone(),
     }
 }
 

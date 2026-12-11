@@ -1,5 +1,7 @@
 //! AST documental común a todos los formatos y saneado de texto.
 
+use std::collections::BTreeSet;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
     /// `level`: 1 = más alto. El id de sección lo calcula `Doc::finalize`.
@@ -117,12 +119,39 @@ pub struct Doc {
     pub faint: u32,
     /// Sus páginas, en orden y sin repetir, si el formato las tiene.
     pub faint_pages: Vec<u32>,
+    /// Imágenes distintas cuyo contenido no se ha leído ([`Doc::add_images`]).
+    pub images: u32,
+    /// Sus páginas, en orden y sin repetir, si el formato las tiene.
+    pub image_pages: Vec<u32>,
     /// Caracteres invisibles sospechosos eliminados (ancho cero, bidi,
     /// etiquetas Unicode). Lo calcula `finalize`.
     pub hidden_unicode: u32,
 }
 
+/// Parte de la página que han de ocupar sus imágenes para avisar de ellas: por
+/// debajo suelen ser logotipos e iconos.
+const IMAGE_SHARE: f64 = 0.03;
+
 impl Doc {
+    /// Anota las imágenes de una página (0 si el formato no las tiene) con la
+    /// parte que ocupa cada una. La que se repite, como un fondo, solo cuenta
+    /// la primera vez que se avisa de ella.
+    pub fn add_images<K: Ord>(&mut self, page: u32, found: Vec<(K, f64)>, seen: &mut BTreeSet<K>) {
+        let new: Vec<(K, f64)> = found
+            .into_iter()
+            .filter(|(k, _)| !seen.contains(k))
+            .collect();
+        if new.iter().map(|(_, share)| share).sum::<f64>() < IMAGE_SHARE {
+            return;
+        }
+        let before = seen.len();
+        seen.extend(new.into_iter().map(|(k, _)| k));
+        self.images += (seen.len() - before) as u32;
+        if page > 0 {
+            self.image_pages.push(page);
+        }
+    }
+
     pub fn new(format: &'static str, mime: &'static str) -> Self {
         Doc {
             format,

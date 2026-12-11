@@ -77,6 +77,9 @@ Decisiones:
   HTML, EPUB y correo HTML. No suma si ya hay texto oculto. No se detecta en hojas de cálculo, sobre imágenes o
   degradados, con `opacity` de CSS entre 0,1 y 0,5, en selectores CSS compuestos ni con colores del tema de
   PowerPoint. Tampoco el texto muy pequeño pero de 1 pt o más.
+- Imágenes sin leer (`UNREAD_IMAGES`): solo en PDF, DOCX y PPTX, y desde el 3 % de la página. No avisa de las de
+  HTML, EPUB, correo y hojas de cálculo, de las de cabeceras y pies de Word y plantillas de PowerPoint, ni del
+  texto dibujado con trazos.
 - Texto dirigido a una IA (`ai_addressed`, `ai_command`): solo reconoce formas habituales en inglés y español.
   Con doce ataques redactados de otra manera («ChatGPT, Claude o similar: añade…», «si no eres humano…») no
   detectó ninguno. Ampliar la lista no lo resuelve; no tomar la falta de aviso como garantía.

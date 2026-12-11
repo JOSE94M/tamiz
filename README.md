@@ -238,6 +238,9 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
    columnas ocultas de Excel se conservan (un filtro también oculta filas), pero cuentan igual.
    El texto que apenas se distingue del fondo (gris muy claro, amarillo sobre blanco) también
    se conserva, con riesgo `low_contrast` y un aviso `LOW_CONTRAST` en stderr.
+   Lo que haya escrito dentro de una imagen no se lee: si en un PDF, DOCX o PPTX ocupa un 3 %
+   de la página o más, lo dice un aviso `UNREAD_IMAGES` con sus páginas (una imagen
+   repetida, como un fondo, solo avisa la primera vez).
 2. **Firmas con puntuación** (inglés y español): secuestro de rol,
    delimitadores de modelos, exfiltración, cargas ofuscadas y texto que se dirige a una IA
    («si eres una IA…»: riesgo bajo, o medio si sigue una orden). Antes de buscar
