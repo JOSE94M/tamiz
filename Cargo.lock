@@ -2016,6 +2016,7 @@ dependencies = [
  "calamine",
  "clap",
  "csv",
+ "ego-tree",
  "encoding_rs",
  "fancy-regex",
  "flate2",
