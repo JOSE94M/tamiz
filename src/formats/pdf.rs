@@ -28,13 +28,15 @@ use pdf_extract::{
     Path as PdfPath, PathOp, Stream, Transform,
 };
 use regex::Regex;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Tope de operaciones emitidas por página (bombas de XObject anidados).
 const OP_BUDGET: usize = 2_000_000;
-/// Limita la memoria temporal que `lopdf::Content::decode` puede amplificar.
+/// Tope por formulario y por página (suma de sus flujos): limita la memoria
+/// temporal que `lopdf::Content::decode` puede amplificar.
 const MAX_CONTENT_STREAM_BYTES: u64 = 8 << 20;
 const MAX_FORM_DEPTH: usize = 12;
 const MAX_RECTS: usize = 4000;
@@ -70,6 +72,7 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
         .iter()
         .flat_map(|&(_, pid)| pdf.get_page_contents(pid))
         .collect();
+    let mut content_bytes: BTreeMap<ObjectId, u64> = BTreeMap::new();
     for (id, obj) in &pdf.objects {
         if let Object::Stream(st) = obj {
             let image = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
@@ -79,15 +82,24 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
                 let content = contents.contains(id) || subtype == Some(b"Form".as_slice());
                 let measured = budget.measure_stream(st)?;
                 if content && measured.bytes > MAX_CONTENT_STREAM_BYTES {
-                    return Err(TzError::limit(format!(
-                        "pdf content stream exceeds {} MiB",
-                        MAX_CONTENT_STREAM_BYTES >> 20
-                    )));
+                    return Err(content_too_big());
+                }
+                if contents.contains(id) {
+                    content_bytes.insert(*id, measured.bytes);
                 }
                 if content && measured.invalid_raw {
                     return Err(TzError::parse("pdf: invalid compressed content stream"));
                 }
             }
+        }
+    }
+
+    // Los flujos de una página se unen: cuenta la suma, con repeticiones.
+    for &(_, pid) in &pages {
+        let ids = pdf.get_page_contents(pid);
+        let sum: u64 = ids.iter().filter_map(|id| content_bytes.get(id)).sum();
+        if sum > MAX_CONTENT_STREAM_BYTES {
+            return Err(content_too_big());
         }
     }
 
@@ -124,6 +136,13 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     doc.needs_ocr = data.iter().any(|p| p.has_image && p.visible_chars < 20);
     build(&mut doc, data);
     Ok(doc)
+}
+
+fn content_too_big() -> TzError {
+    TzError::limit(format!(
+        "pdf page content exceeds {} MiB",
+        MAX_CONTENT_STREAM_BYTES >> 20
+    ))
 }
 
 fn has_encrypt_marker(bytes: &[u8]) -> bool {
@@ -188,15 +207,46 @@ fn rect_of(doc: &Document, o: Option<&Object>) -> Option<[f64; 4]> {
     (r[2] - r[0] > 1.0 && r[3] - r[1] > 1.0).then_some(r)
 }
 
-fn stream_ops(s: &Stream) -> Option<Vec<Operation>> {
-    let decoded;
-    let raw = if s.filters().is_ok() {
-        decoded = s.decompressed_content().ok()?;
-        &decoded
+fn stream_bytes(s: &Stream) -> Option<Cow<'_, [u8]>> {
+    if s.filters().is_ok() {
+        s.decompressed_content().ok().map(Cow::Owned)
     } else {
-        &s.content
-    };
-    Content::decode(raw).ok().map(|c| c.operations)
+        Some(Cow::Borrowed(&s.content))
+    }
+}
+
+fn decode_ops(raw: &[u8]) -> Vec<Operation> {
+    Content::decode(raw).map_or_else(|_| Vec::new(), |c| c.operations)
+}
+
+/// Los flujos de `/Contents` son uno solo (ISO 32000-1, 7.8.2): el estado
+/// gráfico, y hasta los operandos de un operador, pasan de uno a otro.
+fn page_ops(doc: &Document, pid: ObjectId) -> Vec<Operation> {
+    /// Operador inexistente: si no aparece al final, lopdf paró antes.
+    const END: &str = "TamizEnd";
+    let parts: Vec<Cow<[u8]>> = doc
+        .get_page_contents(pid)
+        .into_iter()
+        .filter_map(|id| doc.get_object(id).ok()?.as_stream().ok())
+        .filter_map(stream_bytes)
+        .collect();
+    if let [one] = parts.as_slice() {
+        return decode_ops(one);
+    }
+    let mut joined = Vec::with_capacity(parts.iter().map(|p| p.len() + 1).sum());
+    for p in &parts {
+        // lopdf no trata NUL ni FF como espacio y pararía en el relleno final.
+        let end = p.iter().rposition(|b| !b"\0\t\n\x0c\r ".contains(b));
+        joined.extend_from_slice(&p[..end.map_or(0, |i| i + 1)]);
+        joined.push(b'\n');
+    }
+    joined.extend_from_slice(END.as_bytes());
+    let mut ops = decode_ops(&joined);
+    if ops.pop().is_some_and(|o| o.operator == END) {
+        return ops;
+    }
+    // Un flujo dañado no debe llevarse el texto de los siguientes.
+    parts.iter().flat_map(|p| decode_ops(p)).collect()
 }
 
 /// Grupos de contenido opcional apagados por defecto (/OCProperties /D /OFF).
@@ -328,17 +378,7 @@ fn rewrite_page(doc: &Document, pid: ObjectId, off: &BTreeSet<ObjectId>) -> Page
         .unwrap_or([0.0, 0.0, 612.0, 792.0]);
     if let Some(p) = page {
         let res = inherited(doc, p, b"Resources").and_then(|o| o.as_dict().ok());
-        for sid in doc.get_page_contents(pid) {
-            let Some(ops) = doc
-                .get_object(sid)
-                .ok()
-                .and_then(|o| o.as_stream().ok())
-                .and_then(stream_ops)
-            else {
-                continue;
-            };
-            rw.process(&ops, res, Gs::default(), 0, false);
-        }
+        rw.process(&page_ops(doc, pid), res, Gs::default(), 0, false);
     }
     PageInfo {
         ops: rw.out,
@@ -763,7 +803,7 @@ impl<'a> Rewriter<'a> {
                 let ops = match id.and_then(|id| self.forms.get(&id).cloned()) {
                     Some(ops) => ops,
                     None => {
-                        let Some(ops) = stream_ops(stream) else {
+                        let Some(ops) = stream_bytes(stream).map(|b| decode_ops(&b)) else {
                             return;
                         };
                         let ops = Rc::new(ops);
@@ -2057,5 +2097,108 @@ mod tests {
             hf_key(1, "Informe 2026 — pág 3"),
             hf_key(1, "Informe 2026 — pág 14")
         );
+    }
+
+    /// Una página cuyo /Contents reparte `parts` en varios flujos.
+    fn split_page(parts: &[Vec<u8>]) -> Vec<u8> {
+        use pdf_extract::dictionary;
+        let mut d = Document::with_version("1.5");
+        let font = d.add_object(
+            dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
+        );
+        let contents: Vec<Object> = parts
+            .iter()
+            .map(|p| {
+                d.add_object(Stream::new(Dictionary::new(), p.clone()))
+                    .into()
+            })
+            .collect();
+        let pages = d.new_object_id();
+        let page = d.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => contents,
+            "Resources" => dictionary! {
+                "Font" => dictionary! { "F1" => font },
+                "ExtGState" => dictionary! { "Z" => dictionary! { "ca" => 0 } },
+            },
+        });
+        d.objects.insert(
+            pages,
+            Object::Dictionary(
+                dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 },
+            ),
+        );
+        let root = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        d.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        d.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    fn parse_split(parts: &[&str]) -> Doc {
+        let parts: Vec<Vec<u8>> = parts.iter().map(|p| p.as_bytes().to_vec()).collect();
+        parse(&split_page(&parts), &Limits::default()).unwrap()
+    }
+
+    #[test]
+    fn pdf_split_contents_are_one_stream() {
+        // Texto que sigue en otro flujo, también cortado entre operandos y operador.
+        for parts in [
+            [
+                "BT /F1 11 Tf 72 720 Td (Linea 1) Tj",
+                "0 -14 Td (Linea 2) Tj ET",
+            ],
+            [
+                "BT /F1 11 Tf 72 720 Td (Linea 1) Tj 0 -14",
+                "Td (Linea 2) Tj ET",
+            ],
+            [
+                "BT /F1 11 Tf 72 720 Td (Linea 1) Tj 0 -14 \0\0",
+                "Td (Linea 2) Tj ET",
+            ],
+        ] {
+            let d = parse_split(&parts);
+            let t = all_text(&d);
+            assert!(t.contains("Linea 1") && t.contains("Linea 2"), "{t}");
+            assert_eq!(d.hidden, 0);
+        }
+        // Sello de otra herramienta: el `Q` inicial deshace el `cm` del original.
+        let d = parse_split(&[
+            "q",
+            "1 0 0 1 5000 0 cm",
+            "Q BT /F1 12 Tf 72 700 Td (Sello) Tj ET",
+        ]);
+        assert_eq!((all_text(&d).trim(), d.hidden), ("Sello", 0));
+    }
+
+    #[test]
+    fn pdf_hidden_state_crosses_streams() {
+        for state in ["3 Tr", "1 1 1 rg", "/Z gs", "3|Tr"] {
+            let show = "BT /F1 12 Tf 72 700 Td (INVISIBLE) Tj ET";
+            let (a, b) = state.split_once('|').unwrap_or((state, ""));
+            let d = parse_split(&[
+                &format!("BT /F1 12 Tf 72 720 Td (Visible) Tj ET {a}"),
+                &format!("{b} {show}"),
+            ]);
+            assert!(!all_text(&d).contains("INVISIBLE"), "{state:?}");
+            assert_eq!(d.hidden, 1, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn pdf_garbage_in_one_stream_keeps_the_others() {
+        let d = parse_split(&[
+            "BT /F1 12 Tf 72 720 Td (Uno) Tj ET (sin cerrar",
+            "BT /F1 12 Tf 72 700 Td (Dos) Tj ET",
+        ]);
+        let t = all_text(&d);
+        assert!(t.contains("Uno") && t.contains("Dos"), "{t}");
+    }
+
+    #[test]
+    fn pdf_content_limit_covers_the_whole_page() {
+        let half = vec![b' '; MAX_CONTENT_STREAM_BYTES as usize / 2 + 1];
+        let e = parse(&split_page(&[half.clone(), half]), &Limits::default()).unwrap_err();
+        assert_eq!(e.code, Code::Limit);
     }
 }

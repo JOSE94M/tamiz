@@ -79,8 +79,8 @@ fn xml_err(e: impl std::fmt::Display) -> TzError {
 struct RProps {
     vanish: Option<bool>,
     sz: Option<u32>,
+    /// Hexadecimal en minúsculas o `auto`; un color de fondo del tema, ya resuelto.
     color: Option<String>,
-    theme: Option<String>,
     fill: Option<String>,
     highlight: Option<String>,
 }
@@ -89,9 +89,8 @@ impl RProps {
     fn fill_from(&mut self, o: &RProps) {
         self.vanish = self.vanish.or(o.vanish);
         self.sz = self.sz.or(o.sz);
-        if self.color.is_none() && self.theme.is_none() {
+        if self.color.is_none() {
             self.color.clone_from(&o.color);
-            self.theme.clone_from(&o.theme);
         }
         if self.fill.is_none() {
             self.fill.clone_from(&o.fill);
@@ -110,15 +109,62 @@ impl RProps {
                 }))
             }
             "sz" => self.sz = attr(e, "val").and_then(|v| v.parse().ok()),
-            "color" => {
-                self.color = attr(e, "val").map(|v| v.to_ascii_lowercase());
-                self.theme = attr(e, "themeColor").map(|v| v.to_ascii_lowercase());
-            }
-            "shd" => self.fill = attr(e, "fill").map(|v| v.to_ascii_lowercase()),
+            "color" => self.color = text_color(e),
+            "shd" => self.fill = shading(e),
             "highlight" => self.highlight = attr(e, "val").map(|v| v.to_ascii_lowercase()),
             _ => {}
         }
     }
+}
+
+/// Word ignora `val` si hay color del tema. `background1` es blanco y
+/// `themeShade` lo oscurece hasta ese gris; `themeTint` lo deja blanco.
+fn text_color(e: &BytesStart) -> Option<String> {
+    let theme = attr(e, "themeColor").map(|v| v.to_ascii_lowercase());
+    if matches!(theme.as_deref(), Some("background1" | "bg1")) {
+        let shade = attr(e, "themeShade")
+            .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .unwrap_or_else(|| "ff".into());
+        return Some(shade.to_ascii_lowercase().repeat(3));
+    }
+    attr(e, "val")
+        .map(|v| v.to_ascii_lowercase())
+        .or_else(|| theme.map(|_| "auto".into()))
+}
+
+/// Color de fondo de un `w:shd`: `solid` pinta con `color`, no con `fill`.
+fn shading(e: &BytesStart) -> Option<String> {
+    let solid = attr(e, "val").is_some_and(|v| v == "solid");
+    let fill = attr(e, if solid { "color" } else { "fill" })?.to_ascii_lowercase();
+    // El color automático de una trama es negro.
+    Some(if solid && fill == "auto" {
+        "000000".into()
+    } else {
+        fill
+    })
+}
+
+/// Valores de `ST_HighlightColor`.
+fn highlight_rgb(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "black" => "000000",
+        "blue" => "0000ff",
+        "cyan" => "00ffff",
+        "green" => "00ff00",
+        "magenta" => "ff00ff",
+        "red" => "ff0000",
+        "yellow" => "ffff00",
+        "white" => "ffffff",
+        "darkblue" => "000080",
+        "darkcyan" => "008080",
+        "darkgreen" => "008000",
+        "darkmagenta" => "800080",
+        "darkred" => "800000",
+        "darkyellow" => "808000",
+        "darkgray" => "808080",
+        "lightgray" => "c0c0c0",
+        _ => return None,
+    })
 }
 
 fn near_white(hex: &str) -> bool {
@@ -151,18 +197,12 @@ fn run_hidden(p: &RProps, area_fill: Option<&str>) -> bool {
     if p.vanish == Some(true) || p.sz.is_some_and(|s| s < 2) {
         return true;
     }
-    let theme_white = p
-        .theme
-        .as_deref()
-        .is_some_and(|t| matches!(t, "background1" | "bg1"));
     let color = p.color.as_deref().filter(|c| *c != "auto");
-    let white = theme_white || color.is_some_and(near_white);
-    let hl = match p.highlight.as_deref() {
-        Some("none") | None => None,
-        Some("white") => Some("ffffff"),
-        Some(_) => Some("000000"),
-    };
-    let fill = hl
+    let white = color.is_some_and(near_white);
+    let fill = p
+        .highlight
+        .as_deref()
+        .and_then(highlight_rgb)
         .or(p.fill.as_deref())
         .or(area_fill)
         .filter(|f| *f != "auto" && !f.is_empty());
@@ -179,6 +219,8 @@ struct Style {
     based_on: Option<String>,
     outline: Option<u8>,
     num: Option<(String, u8)>,
+    /// Sombreado del párrafo.
+    fill: Option<String>,
 }
 
 fn parse_styles(xml: &[u8]) -> Res<HashMap<String, Style>> {
@@ -221,6 +263,11 @@ fn parse_styles(xml: &[u8]) -> Res<HashMap<String, Style>> {
                 "vanish" | "sz" | "color" | "shd" | "highlight" if in_rpr => {
                     if let Some((_, s)) = cur.as_mut() {
                         s.rpr.set(name.as_str(), e);
+                    }
+                }
+                "shd" if in_ppr => {
+                    if let Some((_, s)) = cur.as_mut() {
+                        s.fill = shading(e);
                     }
                 }
                 "outlineLvl" if in_ppr => {
@@ -284,6 +331,18 @@ fn style_num(styles: &HashMap<String, Style>, id: &str) -> Option<(String, u8)> 
         let s = cur?;
         if s.num.is_some() {
             return s.num.clone();
+        }
+        cur = s.based_on.as_deref().and_then(|b| styles.get(b));
+    }
+    None
+}
+
+fn style_fill<'a>(styles: &'a HashMap<String, Style>, id: &str) -> Option<&'a str> {
+    let mut cur = styles.get(id);
+    for _ in 0..12 {
+        let s = cur?;
+        if s.fill.is_some() {
+            return s.fill.as_deref();
         }
         cur = s.based_on.as_deref().and_then(|b| styles.get(b));
     }
@@ -405,8 +464,10 @@ struct Para {
     outline: Option<u8>,
     num: Option<(String, u8)>,
     run: Option<Run>,
-    /// Sombreado del párrafo o de la celda que lo contiene.
+    /// Sombreado propio del párrafo.
     fill: Option<String>,
+    /// Sombreado de la celda que lo contiene.
+    cell_fill: Option<String>,
 }
 
 #[derive(Default)]
@@ -503,7 +564,7 @@ fn parse_document(
     let mut tables: Vec<Table> = Vec::new();
     let (mut in_t, mut in_ppr, mut in_rpr, mut in_numpr, mut in_tcpr) =
         (false, false, false, false, false);
-    let (mut del, mut fallback, mut ppr_change) = (0u32, 0u32, 0u32);
+    let (mut del, mut skip, mut ppr_change) = (0u32, 0u32, 0u32);
     let mut num_id: Option<String> = None;
     let mut ilvl = 0u8;
 
@@ -511,19 +572,19 @@ fn parse_document(
         let ev = r.read_event().map_err(xml_err)?;
         match &ev {
             Event::Eof => break,
-            Event::Text(t) if in_t && del == 0 && fallback == 0 => {
+            Event::Text(t) if in_t && del == 0 && skip == 0 => {
                 if let Some(run) = paras.last_mut().and_then(|p| p.run.as_mut()) {
                     run.text.push_str(t);
                 }
                 continue;
             }
-            Event::CData(t) if in_t && del == 0 && fallback == 0 => {
+            Event::CData(t) if in_t && del == 0 && skip == 0 => {
                 if let Some(run) = paras.last_mut().and_then(|p| p.run.as_mut()) {
                     run.text.push_str(t);
                 }
                 continue;
             }
-            Event::GeneralRef(rf) if in_t && del == 0 && fallback == 0 => {
+            Event::GeneralRef(rf) if in_t && del == 0 && skip == 0 => {
                 if let (Some(run), Some(c)) = (
                     paras.last_mut().and_then(|p| p.run.as_mut()),
                     resolve_ref(rf),
@@ -546,16 +607,17 @@ fn parse_document(
             _ => continue,
         };
 
-        // mc:Fallback duplica el contenido de mc:Choice.
-        if name == "Fallback" {
+        // mc:Fallback duplica el contenido de mc:Choice, y w:rPrChange guarda
+        // el formato anterior a un cambio registrado.
+        if matches!(name.as_str(), "Fallback" | "rPrChange") {
             if open && !close {
-                fallback += 1;
+                skip += 1;
             } else if close && !open {
-                fallback = fallback.saturating_sub(1);
+                skip = skip.saturating_sub(1);
             }
             continue;
         }
-        if fallback > 0 {
+        if skip > 0 {
             continue;
         }
 
@@ -564,7 +626,7 @@ fn parse_document(
             match name.as_str() {
                 "del" => del += 1,
                 "p" => paras.push(Para {
-                    fill: tables.last().and_then(|t| t.cell_fill.clone()),
+                    cell_fill: tables.last().and_then(|t| t.cell_fill.clone()),
                     ..Para::default()
                 }),
                 "pPr" => in_ppr = true,
@@ -606,12 +668,12 @@ fn parse_document(
                 }
                 "shd" if in_tcpr => {
                     if let Some(t) = tables.last_mut() {
-                        t.cell_fill = attr(e, "fill").map(|v| v.to_ascii_lowercase());
+                        t.cell_fill = shading(e);
                     }
                 }
                 "shd" if in_ppr && ppr_change == 0 => {
                     if let Some(p) = paras.last_mut() {
-                        p.fill = attr(e, "fill").map(|v| v.to_ascii_lowercase());
+                        p.fill = shading(e);
                     }
                 }
                 "rStyle" if in_rpr => {
@@ -662,7 +724,12 @@ fn parse_document(
                     {
                         let eff =
                             effective(styles, &run.p, run.rstyle.as_deref(), p.style.as_deref());
-                        if run_hidden(&eff, p.fill.as_deref()) {
+                        let area = p
+                            .fill
+                            .as_deref()
+                            .or_else(|| style_fill(styles, p.style.as_deref()?))
+                            .or(p.cell_fill.as_deref());
+                        if run_hidden(&eff, area) {
                             if !run.text.trim().is_empty() {
                                 cx.hidden += 1;
                             }
@@ -923,5 +990,80 @@ mod tests {
         let bytes = build("<w:p><w:r></w:p>", "", "");
         let mut z = open_zip(&bytes, &lim).unwrap();
         let _ = parse(&mut z, &lim);
+    }
+
+    fn run_with(rpr: &str) -> Doc {
+        run(&format!(
+            "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:rPr>{rpr}</w:rPr><w:t>X</w:t></w:r></w:p>"
+        ))
+    }
+
+    #[test]
+    fn highlight_and_theme_colors_are_compared_by_value() {
+        const COLOR: &str = "<w:color w:val=\"000000\"/>";
+        let theme =
+            |v: &str, s: &str| format!("<w:color w:val=\"{v}\" w:themeColor=\"background1\"{s}/>");
+        for (rpr, hidden) in [
+            (format!("{COLOR}<w:highlight w:val=\"yellow\"/>"), 0),
+            (format!("{COLOR}<w:highlight w:val=\"darkGray\"/>"), 0),
+            (format!("{COLOR}<w:highlight w:val=\"black\"/>"), 1),
+            (
+                "<w:color w:val=\"FFFF00\"/><w:highlight w:val=\"yellow\"/>".into(),
+                1,
+            ),
+            (
+                "<w:color w:val=\"FFFFFF\"/><w:highlight w:val=\"red\"/>".into(),
+                0,
+            ),
+            (theme("7F7F7F", " w:themeShade=\"7F\""), 0),
+            // El tema manda sobre `val`: un gris declarado no tapa un blanco.
+            (theme("7F7F7F", " w:themeShade=\"FF\""), 1),
+            (theme("7F7F7F", " w:themeTint=\"7F\""), 1),
+            (theme("7F7F7F", ""), 1),
+            (theme("7F7F7F", " w:themeShade=\"zz\""), 1),
+        ] {
+            let d = run_with(&rpr);
+            assert_eq!(d.hidden, hidden, "{rpr}");
+            let want = if hidden == 0 { "aX" } else { "a" };
+            assert_eq!(d.nodes[0].block, Block::Para(want.into()), "{rpr}");
+        }
+    }
+
+    #[test]
+    fn tracked_formatting_does_not_replace_the_current_one() {
+        let change = |p: &str| format!("<w:rPrChange w:id=\"1\"><w:rPr>{p}</w:rPr></w:rPrChange>");
+        let d = run_with(&format!("<w:b/>{}", change("<w:vanish/>")));
+        assert_eq!(
+            (d.hidden, &d.nodes[0].block),
+            (0, &Block::Para("aX".into()))
+        );
+        // Lo oculto ahora sigue oculto aunque antes no lo estuviera.
+        for rpr in [
+            format!("<w:vanish/>{}", change("<w:vanish w:val=\"0\"/>")),
+            format!("{}<w:vanish/>", change("<w:b/>")),
+        ] {
+            assert_eq!(run_with(&rpr).hidden, 1, "{rpr}");
+        }
+    }
+
+    #[test]
+    fn solid_and_paragraph_style_shading_are_backgrounds() {
+        let white = "<w:color w:val=\"FFFFFF\"/>";
+        let solid =
+            |c: &str| format!("{white}<w:shd w:val=\"solid\" w:color=\"{c}\" w:fill=\"auto\"/>");
+        assert_eq!(run_with(&solid("1F3864")).hidden, 0);
+        assert_eq!(run_with(&solid("FFFFFF")).hidden, 1);
+        let styles = "<w:style w:styleId=\"Band\"><w:pPr><w:shd w:val=\"clear\" w:fill=\"1F3864\"/></w:pPr></w:style>\
+            <w:style w:styleId=\"Kid\"><w:basedOn w:val=\"Band\"/></w:style>\
+            <w:style w:styleId=\"Pale\"><w:basedOn w:val=\"Band\"/><w:pPr><w:shd w:val=\"clear\" w:fill=\"FFFFFF\"/></w:pPr></w:style>";
+        for (style, hidden) in [("Band", 0), ("Kid", 0), ("Pale", 1), ("No", 1)] {
+            let body = format!(
+                "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:rPr>{white}</w:rPr><w:t>X</w:t></w:r></w:p>"
+            );
+            let lim = Limits::default();
+            let bytes = build(&body, styles, "");
+            let d = parse(&mut open_zip(&bytes, &lim).unwrap(), &lim).unwrap();
+            assert_eq!(d.hidden, hidden, "{style}");
+        }
     }
 }

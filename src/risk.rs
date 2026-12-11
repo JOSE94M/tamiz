@@ -4,6 +4,7 @@
 //! `<untrusted_document>` con escapado estricto (main.rs).
 
 use crate::doc::{Block, Doc, Node, texts};
+use crate::formats::text::LOG;
 use regex::Regex;
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -408,8 +409,10 @@ pub fn assess(doc: &Doc) -> Risk {
         add("turn_markers", 3);
     }
     for n in &doc.nodes {
-        if matches!(n.block, Block::Code { .. } | Block::Table { .. }) {
-            continue;
+        match &n.block {
+            Block::Table { .. } => continue,
+            Block::Code { lang, .. } if lang.as_deref() != Some(LOG) => continue,
+            _ => {}
         }
         for t in texts(&n.block) {
             let folded_lower = fold(t).to_lowercase();
