@@ -13,7 +13,7 @@
         "mime": "string", "format": "string", "bytes": "int", "tokens_est": "int (o200k BPE of md rendering)",
         "pages": "int (0=not paginated)", "sections": "int", "tables": "int", "sheets": "[string]",
         "attachments": "EML only: [[name,mime,encoded MIME body bytes]]",
-        "text_ratio": "0..1", "table_ratio": "0..1", "needs_ocr": "bool", "encrypted": "bool",
+        "text_ratio": "0..1", "table_ratio": "0..1", "needs_ocr": "bool", "ocr_layer": "true only if some page is a scan whose text comes from its invisible OCR layer (absent otherwise)", "encrypted": "bool",
         "auto_format": "md|csv|json", "next": "extract|outline|extract --pages|extract --max-tokens|ocr|skip",
         "outline": "[[id,title,tokens(,page)]] depth<=2, max 40",
         "risk": "none|low|medium|high", "risk_reasons": "[hidden_text|hidden_unicode|role_override|system_delimiter|exfiltration|obfuscated_payload]"

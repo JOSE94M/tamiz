@@ -63,6 +63,8 @@ pub struct Doc {
     pub attachments: Vec<(String, String, usize)>,
     /// El parser vio páginas con imágenes y sin capa de texto.
     pub needs_ocr: bool,
+    /// Alguna página es una imagen con capa OCR: su texto no se ve, se lee.
+    pub ocr_layer: bool,
     /// Fragmentos ocultos que el parser descartó (capa 1 antiinyección):
     /// texto `w:vanish`, `display:none`, comentarios HTML, fuente < 1pt,
     /// fuera del CropBox, color igual al fondo... Señal de riesgo.
