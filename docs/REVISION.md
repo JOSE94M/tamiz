@@ -22,7 +22,30 @@ Decisiones:
   codificadas; seguir el arreglo propuesto tal cual habría debilitado la defensa.
 - El tope de 8 MiB de contenido PDF pasa a ser la suma de los flujos de cada página (13 si se supera).
 
+## Tanda 2: corregida
+
+| Id | Cambio |
+|---|---|
+| F-04 (a) | `font-size` se hereda y se decide por texto: un contenedor a cero no oculta a los hijos que fijan su tamaño. |
+| F-04 (b) | Los bloques `@media` (y `<style media>`) solo se aplican si los aplicaría una pantalla de escritorio en claro. |
+| F-05 | Las tablas de maquetación se recorren como contenedores; la celda oculta deja su hueco. |
+| F-06 | PDF: el texto `Tr 3` sobre la imagen de una página escaneada se lee como capa OCR (`ocr_layer` en `probe`). |
+
+Decisiones:
+
+- `@media` se evalúa en vez de saltarse entero: con `@media screen` se podría colar texto oculto. Una
+  condición que no se sabe evaluar se aplica, como antes.
+- No basta un `<p>` en cada celda ni un ancho fijo para considerar maquetación una tabla: Word exporta así las de datos.
+- Un tamaño CSS no válido (`font-size:13`, `font:13px`) no hace visible un texto a cero: el navegador lo ignora.
+- Capa OCR: la página tiene menos de 20 caracteres visibles, las imágenes cubren más de la mitad y el texto
+  está sobre ellas. Nadie ve ese texto al abrir el PDF: pasa por las mismas firmas de riesgo que el resto.
+
 ## Límites conocidos
+
+- PDF: un escaneado con 20 o más caracteres visibles encima (un sello, una firma digital) conserva solo esos;
+  su capa OCR se sigue descartando y cuenta como texto oculto.
+- HTML: un tamaño que fije un selector compuesto (`td .x`) o `calc()` no se lee; dentro de un contenedor a
+  cero, ese texto se descarta.
 
 - DOCX: el texto blanco sobre el relleno de un cuadro de texto o de un estilo de tabla se sigue descartando.
   Aceptar esos fondos sin resolver transparencias y tintes permitiría colar texto oculto: necesita historia propia.
@@ -31,7 +54,7 @@ Decisiones:
 
 ## Pendiente, sin historia abierta
 
-- Confirmado con el binario: F-04, F-05, F-06, F-09, F-10, F-11, F-13 a F-18, F-20, F-22, F-23, F-27, S-02, S-05, W-07.
+- Confirmado con el binario: F-09, F-10, F-11, F-13 a F-18, F-20, F-22, F-23, F-27, S-02, S-05, W-07.
 - F-25 (valla de tablas) solo se reproduce con una tabla de una columna; F-26, solo con el byte inválido en el cuerpo.
 - Leído en el código, sin probar en Windows: W-02 (MCP rechaza toda llamada) y W-03 (aborto sin JSON).
 - Sin comprobar: F-19, F-21, F-24, F-28 y los demás `W`.
