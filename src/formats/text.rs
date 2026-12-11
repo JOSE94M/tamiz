@@ -87,6 +87,22 @@ pub fn compact_log(input: &str) -> String {
     out
 }
 
+/// Lenguaje de los bloques de un log: `risk` los analiza como prosa.
+pub const LOG: &str = "log";
+
+/// Log ya compactado: conserva las líneas, en tramos que `--query` puede elegir.
+pub fn log(text: &str) -> Doc {
+    let mut doc = Doc::new("txt", "text/plain");
+    let lines: Vec<&str> = text.lines().collect();
+    for part in lines.chunks(40) {
+        doc.nodes.push(Node::new(Block::Code {
+            lang: Some(LOG.into()),
+            text: part.join("\n"),
+        }));
+    }
+    doc
+}
+
 pub fn parse(text: &str, markdown: bool) -> Res<Doc> {
     if !markdown {
         let mut doc = Doc::new("txt", "text/plain");

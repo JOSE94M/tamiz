@@ -34,8 +34,10 @@ pub fn node_tokens(nodes: &[Node]) -> Vec<usize> {
     nodes.iter().map(|n| tokens::count(&md_block(n))).collect()
 }
 
-/// Regla tabular: una única tabla que pesa >= 70 % -> CSV (JSON si alguna
-/// celda es un objeto/array anidado). Resto -> Markdown.
+/// Regla tabular: una única tabla que pesa >= 70 % y tiene celdas con
+/// objetos/arrays anidados -> JSON. Una tabla sin nada más que su propio
+/// nombre como título (una hoja) -> CSV, que no puede representar el texto
+/// que la rodea. Resto -> Markdown.
 pub fn choose_auto(nodes: &[Node], tok: &[usize]) -> Fmt {
     let total: usize = tok.iter().sum();
     let tables: Vec<usize> = nodes
@@ -51,12 +53,16 @@ pub fn choose_auto(nodes: &[Node], tok: &[usize]) -> Fmt {
     if tok[i] * 10 < total * 7 {
         return Fmt::Md;
     }
-    if let Block::Table { rows, .. } = &nodes[i].block
-        && rows.iter().flatten().any(|c| nested_json(c).is_some())
-    {
+    let Block::Table { name, rows } = &nodes[i].block else {
+        unreachable!("filtered above")
+    };
+    if rows.iter().flatten().any(|c| nested_json(c).is_some()) {
         return Fmt::Json;
     }
-    Fmt::Csv
+    let only_table = nodes.iter().enumerate().all(|(j, n)| {
+        j == i || matches!(&n.block, Block::Heading { text, .. } if Some(text) == name.as_ref())
+    });
+    if only_table { Fmt::Csv } else { Fmt::Md }
 }
 
 pub fn render(nodes: &[Node], fmt: Fmt) -> Res<String> {
@@ -433,6 +439,19 @@ mod tests {
         assert_eq!(choose_auto(&n, &node_tokens(&n)), Fmt::Csv);
         let n = vec![table(&[&["k", "v"], &["a", "{\"x\":1}"]])];
         assert_eq!(choose_auto(&n, &node_tokens(&n)), Fmt::Json);
+        // El nombre de la hoja no es contenido perdido; otro título, sí.
+        for (title, fmt) in [("Hoja", Fmt::Csv), ("Otro", Fmt::Md)] {
+            let mut t = table(&[&["k", "v"], &["a", "1"], &["b", "2"], &["c", "3"]]);
+            if let Block::Table { name, .. } = &mut t.block {
+                *name = Some("Hoja".into());
+            }
+            let h = Node::new(Block::Heading {
+                level: 1,
+                text: title.into(),
+            });
+            let n = vec![h, t];
+            assert_eq!(choose_auto(&n, &node_tokens(&n)), fmt, "{title}");
+        }
     }
 
     #[test]

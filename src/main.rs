@@ -424,7 +424,8 @@ fn expand(raw: &[String]) -> Res<Vec<String>> {
     }
     let mut v: Vec<String> = Vec::new();
     for p in raw {
-        if p.contains(['*', '?', '[']) {
+        // Un archivo que existe con ese nombre exacto no es un patrón.
+        if p.contains(['*', '?', '[']) && !Path::new(p).exists() {
             let g = glob::glob(p).map_err(|e| {
                 TzError::new(
                     Code::Args,
@@ -515,19 +516,21 @@ fn load(path: &str, lim: &Limits, input_format: InputFormat) -> Res<(Doc, u64)> 
     }
     let is_log = input_format == InputFormat::Log;
     if is_log {
-        let text = std::str::from_utf8(&bytes).map_err(|_| {
+        let text = formats::decode_text(&bytes).ok_or_else(|| {
             TzError::new(
                 Code::Unsupported,
-                format!("{path}: log input is not valid UTF-8"),
-                "pass UTF-8 text or use automatic format detection",
+                format!("{path}: log input is binary"),
+                "pass a text log or use automatic format detection",
             )
         })?;
-        bytes = formats::text::compact_log(text).into_bytes();
+        bytes = formats::text::compact_log(&text).into_bytes();
     }
     lim.read_total.set(0);
     let doc = parse_guarded(path, || {
         if is_log {
-            formats::text::parse(std::str::from_utf8(&bytes).expect("validated UTF-8"), false)
+            Ok(formats::text::log(
+                std::str::from_utf8(&bytes).expect("validated UTF-8"),
+            ))
         } else {
             formats::parse(Path::new(path), &bytes, lim)
         }
@@ -1048,7 +1051,8 @@ fn envelope(path: &str, p: &Piece) -> String {
 
 /// `source`: atributos de procedencia, ya escapados.
 fn envelope_from(source: &str, p: &Piece) -> String {
-    let body = if p.fmt == Fmt::Xml {
+    // El XML ya sale escapado; el outline es texto plano en cualquier formato.
+    let body = if p.fmt == Fmt::Xml && !p.fitted.outline {
         p.fitted.text.clone()
     } else {
         render::esc_text(&p.fitted.text)

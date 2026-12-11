@@ -130,9 +130,9 @@ pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
     }
 }
 
-/// UTF-8 (con o sin BOM), UTF-16 con BOM, o Latin-1 si no hay bytes NUL.
+/// UTF-8 (con o sin BOM), UTF-16 con BOM, o Windows-1252 si no hay bytes NUL.
 /// `None` = binario.
-fn decode_text(b: &[u8]) -> Option<String> {
+pub fn decode_text(b: &[u8]) -> Option<String> {
     if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return Some(String::from_utf8_lossy(rest).into_owned());
     }
@@ -156,10 +156,25 @@ fn decode_text(b: &[u8]) -> Option<String> {
     if b.contains(&0) {
         return None;
     }
-    match std::str::from_utf8(b) {
-        Ok(s) => Some(s.to_owned()),
-        Err(_) => Some(b.iter().map(|&c| c as char).collect()),
+    if let Ok(s) = std::str::from_utf8(b) {
+        return Some(s.to_owned());
     }
+    let cp1252 = |b| encoding_rs::WINDOWS_1252.decode_without_bom_handling(b).0;
+    // UTF-8 con algún byte suelto: solo esos bytes son Windows-1252.
+    let (mut multibyte, mut invalid) = (0usize, 0usize);
+    for c in b.utf8_chunks() {
+        multibyte += c.valid().chars().filter(|c| !c.is_ascii()).count();
+        invalid += usize::from(!c.invalid().is_empty());
+    }
+    if multibyte <= invalid {
+        return Some(cp1252(b).into_owned());
+    }
+    let mut s = String::with_capacity(b.len());
+    for c in b.utf8_chunks() {
+        s.push_str(c.valid());
+        s.push_str(&cp1252(c.invalid()));
+    }
+    Some(s)
 }
 
 pub fn unsupported(what: &str) -> TzError {
