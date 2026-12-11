@@ -40,8 +40,44 @@ Decisiones:
 - Capa OCR: la página tiene menos de 20 caracteres visibles, las imágenes cubren más de la mitad y el texto
   está sobre ellas. Nadie ve ese texto al abrir el PDF: pasa por las mismas firmas de riesgo que el resto.
 
+## Tanda 3: corregida
+
+| Id | Cambio |
+|---|---|
+| F-09 | Veinte frases técnicas corrientes ya no pasan de riesgo bajo; con `redact` no se tocan. |
+| F-10 | Excel: porcentajes, ceros a la izquierda, horas sin fecha y 15 cifras significativas. Lo oculto se avisa. |
+| F-11 | HTML y DOCX: las celdas combinadas no desplazan columnas. DOCX: símbolos de Wingdings y Symbol. |
+| F-13, F-15, F-16, F-17 | PDF: fondos que no son rectángulos, número inicial de las listas, títulos numerados repetidos y bloques entre páginas. |
+| F-14, F-23 | Búsqueda y selectores: contexto correcto en subsecciones, sin distinguir tildes ni mayúsculas. |
+| F-15 | Las listas numeradas conservan su número en todos los formatos. |
+| F-18, F-25 | El presupuesto mide el texto ya escapado; la valla de una tabla crece si su contenido trae otra. |
+| F-19 | PDF: los adjuntos `/EmbeddedFile` no cuentan para los topes, ahora documentados. |
+| F-20, F-26 | Correo: citas en castellano y respuestas intercaladas; un byte o juego de caracteres raro no lo rechaza. |
+| F-21, F-27 | `.msg` tiene su propio mensaje; `.email` y los fragmentos HTML se reconocen. |
+| F-22, S-05, W-07 | `tamiz help`, sin variable de entorno que cambie el CLI, y fuera los `~$*` de Office. |
+| F-24 | PPTX: cuentan como fondo el estilo de la forma y las formas de la plantilla; orden de relaciones fijo. |
+| F-28 | Documentado: no se intenta sortear la protección contra robots. |
+| S-02 | HTML: se descarta el texto del mismo color que su fondo. |
+
+Decisiones:
+
+- F-09 no baja el peso de las firmas: perdona frases concretas, y solo si en los 200 caracteres siguientes no
+  se habla de instrucciones ni se dan órdenes. «Olvida lo anterior» sigue sumando 1.
+- F-10: las filas ocultas no se descartan, porque un filtro también las oculta. Moneda y separador de miles no se imitan.
+- S-02: si el fondo no se puede saber (imagen, degradado, variable, transparencia, selector compuesto), el
+  texto se conserva. Perder texto legítimo es peor que dejar pasar uno que las firmas también analizan.
+- F-19: la propuesta de saltar solo la página que se pasa no se hace: daría un documento incompleto con código 0.
+
 ## Límites conocidos
 
+- Riesgo: una orden al modelo a más de 200 caracteres de una frase técnica exceptuada, o sin palabras
+  reconocibles, no puntúa por esa frase.
+- HTML: el blanco sobre un fondo de color fijado por un selector compuesto que en realidad no se aplica se conserva.
+- Texto de bajo contraste: solo se descarta lo blanco, lo casi blanco o (en HTML) lo del mismo color que el
+  fondo. Un gris muy claro se extrae sin avisar de que apenas se ve; si además no lleva frases típicas de
+  inyección, el riesgo es `none`. Comprobado en PDF con gris 0,9 sobre blanco.
+- XLS y ODS: sin porcentajes, ceros a la izquierda ni aviso de filas ocultas; solo XLSX.
+- PDF: un adjunto de más de 64 MiB sin `/Type /EmbeddedFile` sigue dando 13.
 - PDF: un escaneado con 20 o más caracteres visibles encima (un sello, una firma digital) conserva solo esos;
   su capa OCR se sigue descartando y cuenta como texto oculto.
 - HTML: un tamaño que fije un selector compuesto (`td .x`) o `calc()` no se lee; dentro de un contenedor a
@@ -54,8 +90,6 @@ Decisiones:
 
 ## Pendiente, sin historia abierta
 
-- Confirmado con el binario: F-09, F-10, F-11, F-13 a F-18, F-20, F-22, F-23, F-27, S-02, S-05, W-07.
-- F-25 (valla de tablas) solo se reproduce con una tabla de una columna; F-26, solo con el byte inválido en el cuerpo.
 - Leído en el código, sin probar en Windows: W-02 (MCP rechaza toda llamada) y W-03 (aborto sin JSON).
-- Sin comprobar: F-19, F-21, F-24, F-28 y los demás `W`.
+- Sin comprobar: los demás `W`.
 - Capacidades nuevas (`M-NN`): solo con demanda.

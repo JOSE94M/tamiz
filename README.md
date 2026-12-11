@@ -64,7 +64,8 @@ del contenido renderizado, igual que para el mismo contenido leído de un archiv
 
 `--query` usa BM25 local para elegir párrafos, elementos de lista o filas de
 tabla relevantes y los devuelve en su orden original. `--section` y `--pages`
-reducen antes el conjunto buscado. Sin `--max-tokens`, la búsqueda usa 2000;
+reducen antes el conjunto buscado. Ni `--query` ni los títulos de `--section` y
+`--sheet` distinguen mayúsculas ni tildes. Sin `--max-tokens`, la búsqueda usa 2000;
 si no hay coincidencias, stdout queda vacío y stderr recibe un aviso JSON
 `NO_MATCH` con código 0. El análisis de inyección sigue cubriendo el documento
 completo antes de buscar.
@@ -81,8 +82,14 @@ Formato `auto`: una tabla sola → CSV; si pesa ≥ 70 % y tiene celdas anidadas
 → JSON; en otro caso, Markdown con las tablas como bloques csv. `--format csv`
 devuelve solo la tabla, sin el texto que la rodee.
 
+`--max-tokens` mide el contenido ya escapado dentro del sobre, pero no la etiqueta
+del propio sobre. En Excel, porcentajes, ceros a la izquierda y horas salen como se
+ven; los demás formatos (moneda, miles, decimales fijos) dan el valor guardado. Una
+celda combinada ocupa todas sus columnas, y su valor se repite en cada fila que abarca.
+
 Una ruta que existe tal cual se lee aunque contenga `[`, `*` o `?`; si no
-existe, se trata como patrón. El texto que no es UTF-8 ni UTF-16 se lee como
+existe, se trata como patrón y se saltan los temporales de Office (`~$*`). Para un
+fichero que se llame como un subcomando: `tamiz ./web`. El texto que no es UTF-8 ni UTF-16 se lee como
 Windows-1252.
 
 ## Cuánto ahorra
@@ -109,7 +116,9 @@ En un PDF leído entero no hay ahorro frente a `pdftotext`: está en leer solo l
 
 Al agotar la memoria o el tamaño devuelve 13; al agotar el tiempo, 14. Un lote que agota su tiempo no
 devuelve resultados parciales: divídelo o sube el límite. Cada proceso usa un núcleo, y los límites son por
-proceso: lanzar muchos a la vez suma su consumo. Como referencia, un JSON de 100 MB necesita 1,3 GB. El tope de memoria del sistema solo está probado en Linux.
+proceso: lanzar muchos a la vez suma su consumo.
+En PDF hay además topes fijos de contenido descomprimido, que también dan 13: 8 MiB por página, 64 MiB por
+flujo y 256 MiB por documento (los adjuntos no cuentan). Como referencia, un JSON de 100 MB necesita 1,3 GB. El tope de memoria del sistema solo está probado en Linux.
 
 ## Leer una página web
 
@@ -124,6 +133,8 @@ quita lo oculto, analiza el riesgo y la devuelve siempre en su sobre, con el ori
 - Rechaza con código 2 las direcciones privadas, locales o reservadas, los puertos no
   estándar y las URL con credenciales. Lo comprueba de nuevo en cada redirección (tres
   como máximo) y nunca pasa de HTTPS a HTTP.
+- Un 403 o una página vacía en un sitio con protección contra robots significa que no está disponible
+  por esta vía: descárgala con el navegador. tamiz no intenta sortear esa protección.
 - Verifica el certificado con las autoridades de Mozilla incluidas en el binario, no
   con las del sistema.
 - Límites fijos: 8 MiB de contenido, 32 KiB de cabeceras y 10 s de red.
@@ -221,13 +232,15 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
 
 1. **Texto oculto eliminado:** caracteres invisibles (ancho cero, bidi,
    etiquetas Unicode), `w:vanish` y texto blanco en Word, `display:none` y
-   similares en HTML, comentarios, fuente < 1 pt, texto fuera de página o del
-   color del fondo en PDF, hojas ocultas. Se cuenta como señal de riesgo.
+   similares en HTML, texto del color de su fondo en HTML, comentarios, fuente < 1 pt, texto fuera de página o del
+   color del fondo en PDF, hojas ocultas. Se cuenta como señal de riesgo. Las filas y
+   columnas ocultas de Excel se conservan (un filtro también oculta filas), pero cuentan igual.
 2. **Firmas con puntuación** (inglés y español): secuestro de rol,
    delimitadores de modelos, exfiltración y cargas ofuscadas. Antes de buscar
    se normaliza el texto (anchura completa, homoglifos, letras espaciadas) y
    se analiza el documento unido (frases partidas entre celdas o párrafos).
-   `--on-injection tag|redact|block`.
+   El vocabulario técnico corriente («bypass validation rules», «descarta lo anterior, el
+   error era otro») no llega a riesgo medio. `--on-injection tag|redact|block`.
 3. **Sobre** `<untrusted_document id=… source=… risk=…>` con el contenido
    escapado: el documento no puede fabricar la etiqueta de cierre. El id es un
    hash del contenido (no aleatorio) para no romper la caché de prompts.
@@ -252,6 +265,6 @@ cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
 
 - El conteo de tokens usa o200k (aproximación; el tokenizador de Claude no es público).
 - PDF: detecta tablas sencillas por alineación en una página (mínimo tres filas). `tamiz factura.pdf --table 0 --format csv` extrae la primera. No une tablas entre páginas y las columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima.
-- DOCX: listas anidadas aplanadas; no lee cabeceras, pies ni notas.
+- DOCX: listas anidadas aplanadas, también en su numeración; no lee cabeceras, pies ni notas.
 - Sin OCR integrado: con código 10, pasar antes `ocrmypdf`. La capa OCR de un
   escaneado se lee (`ocr_layer` en `probe`); puede no coincidir con la imagen.

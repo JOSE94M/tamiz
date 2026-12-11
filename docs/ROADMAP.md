@@ -598,7 +598,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-16 · SQLite | Cerrada, 2026-12-10. Fusionada en `master` (`1d57785`, PR #7) tras revisión independiente. `tamiz db ARCHIVO`: tablas, columnas y filas con filtros sencillos, sin SQL. [Contrato, decisiones y medidas](DB.md). | Actualizar `rusqlite` (trae SQLite) con `cargo update` y `cargo audit`. SQL, recuentos, vistas y MCP: solo con demanda e historia propia. |
 | R-17 · Diff | Cerrada, 2026-12-11. Fusionada en `master` (`eb9f847`, PR #12). `tamiz diff ANTES DESPUÉS [--key]`: cambios por sección y tabla, con presupuesto y riesgo de ambos. Revisión independiente con cinco hallazgos corregidos o documentados. [Contrato, límites y medidas](DIFF.md). | Probar con parejas reales de DOCX, XLSX y PDF. MCP: solo con demanda. |
 
-**Revisión externa desde Windows, 2026-12-11:** tandas 1 y 2 corregidas; lo pendiente y los límites, en [REVISION.md](REVISION.md).
+**Revisión externa desde Windows, 2026-12-11:** tandas 1, 2 y 3 corregidas; queda lo propio de Windows. Detalle y límites, en [REVISION.md](REVISION.md).
 
 **Auditoría de consumo y fugas, 2026-12-10:** resultados, fallo corregido y riesgos en [AUDITORIA.md](AUDITORIA.md).
 

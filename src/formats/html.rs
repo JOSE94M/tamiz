@@ -157,13 +157,31 @@ impl Sel {
         Sel::parse(&dots[..dots.len().min(2)].join("."))
     }
 
-    /// Su parte más específica, para buscar las reglas de un elemento.
+    /// Identifica el selector. `\0` no puede aparecer en un nombre HTML.
     fn key(&self) -> String {
-        match (&self.id, &self.class, &self.tag) {
-            (Some(i), ..) => format!("#{i}"),
-            (_, Some(c), _) => format!(".{c}"),
-            (.., t) => t.clone().unwrap_or_default(),
+        let tag = self.tag.as_deref().unwrap_or("");
+        match (&self.id, &self.class) {
+            (Some(i), _) => format!("{tag}\0#{i}"),
+            (_, Some(c)) => format!("{tag}\0.{c}"),
+            _ => tag.to_string(),
         }
+    }
+
+    /// Claves de todos los selectores que casan con un elemento.
+    fn keys_of(el: &ElementRef) -> Vec<String> {
+        let v = el.value();
+        let tag = v.name().to_ascii_lowercase();
+        let mut keys = vec![tag.clone()];
+        let id = v.attr("id").map(|i| format!("#{}", i.to_ascii_lowercase()));
+        let classes = v.attr("class").unwrap_or("").split_whitespace();
+        for part in classes
+            .map(|c| format!(".{}", c.to_ascii_lowercase()))
+            .chain(id)
+        {
+            keys.push(format!("\0{part}"));
+            keys.push(format!("{tag}\0{part}"));
+        }
+        keys
     }
 
     /// Especificidad, comparable como un solo número.
@@ -191,11 +209,13 @@ impl Sel {
 #[derive(Default)]
 struct Css {
     hide: Vec<Sel>,
-    /// Por la clave de su selector, en orden de hoja.
-    looks: HashMap<String, Vec<(Sel, Look, usize)>>,
+    /// Lo que fija cada selector, por su clave: una entrada por propiedad (en
+    /// el orden de `Look`) con el número de la regla que la gana. Fundir las
+    /// reglas repetidas evita que el coste sea reglas × elementos.
+    looks: HashMap<String, (u8, [(usize, Look); 3])>,
     /// Reglas de selectores compuestos (`.a .b`), por su última parte: no se
-    /// sabe si se aplican, así que el color o el fondo que fijan es incierto.
-    maybe: HashMap<String, Vec<(Sel, Look)>>,
+    /// sabe si se aplican, así que el (color, fondo) que fijan es incierto.
+    maybe: HashMap<String, (bool, bool)>,
     n_rules: usize,
     seen: Seen,
 }
@@ -248,6 +268,25 @@ struct Look {
     font: Option<(Size, bool)>,
     color: Option<(Paint, bool)>,
     bg: Option<(Paint, bool)>,
+}
+
+impl Look {
+    /// Añade una regla posterior del mismo selector: gana salvo frente a `!important`.
+    fn merge_into(self, kept: &mut [(usize, Look); 3], order: usize) {
+        let wins = |new: Option<bool>, old: Option<bool>| {
+            new.is_some_and(|important| important || old != Some(true))
+        };
+        let [font, color, bg] = kept;
+        if wins(self.font.map(|v| v.1), font.1.font.map(|v| v.1)) {
+            (font.0, font.1.font) = (order, self.font);
+        }
+        if wins(self.color.map(|v| v.1), color.1.color.map(|v| v.1)) {
+            (color.0, color.1.color) = (order, self.color);
+        }
+        if wins(self.bg.map(|v| v.1), bg.1.bg.map(|v| v.1)) {
+            (bg.0, bg.1.bg) = (order, self.bg);
+        }
+    }
 }
 
 impl Css {
@@ -312,11 +351,17 @@ impl Css {
                     self.hide.push(clone_sel(&s));
                 }
                 if has_look {
-                    let rules = self.looks.entry(s.key()).or_default();
-                    rules.push((s, p.look, self.n_rules));
+                    let rule = self.looks.entry(s.key()).or_default();
+                    rule.0 = s.weight();
+                    p.look.merge_into(&mut rule.1, self.n_rules);
                 }
             } else if has_look && let Some(s) = Sel::last_of(part) {
-                self.maybe.entry(s.key()).or_default().push((s, p.look));
+                let shows = |p: Option<(Paint, bool)>| {
+                    p.is_some_and(|(p, _)| !matches!(p, Paint::Rgb(c) if near_white(c)))
+                };
+                let maybe = self.maybe.entry(s.key()).or_default();
+                maybe.0 |= shows(p.look.color);
+                maybe.1 |= shows(p.look.bg) && p.look.bg.is_some_and(|b| b.0 != Paint::Clear);
             }
         }
     }
@@ -342,21 +387,11 @@ impl Css {
             let v = e.value();
             let parent = e.parent().and_then(|p| looks.get(&p.id()).copied());
             let parent = parent.unwrap_or(start);
-            let keys: Vec<String> = std::iter::once(v.name().to_ascii_lowercase())
-                .chain(v.attr("id").map(|i| format!("#{}", i.to_ascii_lowercase())))
-                .chain(
-                    v.attr("class")
-                        .unwrap_or("")
-                        .split_whitespace()
-                        .map(|c| format!(".{}", c.to_ascii_lowercase())),
-                )
-                .collect();
+            let keys = Sel::keys_of(&e);
             // (especificidad, orden) de cada regla; la más alta gana.
             let mut rules = vec![((0, 0), hints(&e)), ((u8::MAX, 0), inline_look(&e))];
-            for (s, look, order) in keys.iter().filter_map(|k| self.looks.get(k)).flatten() {
-                if s.matches(&e) {
-                    rules.push(((s.weight(), *order), *look));
-                }
+            for (weight, looks) in keys.iter().filter_map(|k| self.looks.get(k)) {
+                rules.extend(looks.iter().map(|(order, l)| ((*weight, *order), *l)));
             }
             let size = match winner(&rules, |l| l.font) {
                 Some(Size::Px(n)) => n,
@@ -375,17 +410,12 @@ impl Css {
             let mut bg = winner(&rules, |l| l.bg)
                 .filter(|b| *b != Paint::Clear)
                 .unwrap_or(parent.2);
-            for (s, look) in keys.iter().filter_map(|k| self.maybe.get(k)).flatten() {
-                let visible = |p: Option<(Paint, bool)>| {
-                    p.is_some_and(|(p, _)| !matches!(p, Paint::Rgb(c) if near_white(c)))
-                };
-                if (visible(look.color) || visible(look.bg)) && s.matches(&e) {
-                    if visible(look.color) {
-                        color = Paint::Unknown;
-                    }
-                    if visible(look.bg) && look.bg.is_some_and(|b| b.0 != Paint::Clear) {
-                        bg = Paint::Unknown;
-                    }
+            for (color_unknown, bg_unknown) in keys.iter().filter_map(|k| self.maybe.get(k)) {
+                if *color_unknown {
+                    color = Paint::Unknown;
+                }
+                if *bg_unknown {
+                    bg = Paint::Unknown;
                 }
             }
             if v.name() == "html" {
@@ -1654,6 +1684,30 @@ mod tests {
             assert!(format!("{b:?}").contains("Texto"), "{css} {body}");
             assert_eq!(h, 0, "{css} {body}");
         }
+    }
+
+    #[test]
+    fn repeated_rules_merge_following_the_cascade() {
+        for (css, seen) in [
+            (".z{color:#fff}.z{color:#000}", true),
+            (".z{color:#000}.z{color:#fff}", false),
+            (".z{color:#fff!important}.z{color:#000}", false),
+            (".z{color:#fff}.z{font-size:13px}", false),
+            (".z{color:#000}p{color:#fff}", true),
+            ("p.z{color:#fff}.z{color:#000}", false),
+        ] {
+            let (b, _) = blocks(&format!("<style>{css}</style><p class='z'>Texto</p>"));
+            assert_eq!(format!("{b:?}").contains("Texto"), seen, "{css}");
+        }
+        // 20 000 reglas iguales × 20 000 elementos: antes, 11 s en release.
+        let css = ".a .z{color:#123}.z{color:#fff}".repeat(10_000);
+        let html = format!(
+            "<style>{css}</style>{}",
+            "<p class='z'>x</p>".repeat(20_000)
+        );
+        let start = std::time::Instant::now();
+        blocks(&html);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 
     #[test]
