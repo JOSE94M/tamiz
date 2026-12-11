@@ -3,6 +3,7 @@
 //! semánticos (ver `tamiz schema`).
 
 mod db;
+mod diff;
 mod doc;
 mod error;
 mod formats;
@@ -62,6 +63,8 @@ enum Cmd {
     Web(WebArgs),
     /// List the tables of a SQLite file or read rows from one. Read-only, no SQL.
     Db(DbArgs),
+    /// Show what changed between two versions of a document, by section and table.
+    Diff(DiffArgs),
 }
 
 #[derive(Args)]
@@ -125,7 +128,7 @@ struct ExtractArgs {
     page_marks: bool,
 }
 
-/// Opciones de salida y límites comunes a `web` y `db`.
+/// Opciones de salida y límites comunes a `web`, `db` y `diff`.
 #[derive(Args)]
 struct OutArgs {
     #[arg(long, value_enum, default_value_t = Fmt::Auto)]
@@ -200,6 +203,24 @@ struct DbArgs {
     out: OutArgs,
 }
 
+#[derive(Args)]
+struct DiffArgs {
+    /// Old version.
+    before: String,
+    /// New version.
+    after: String,
+    /// Match table rows by the value of this column instead of by position.
+    #[arg(long)]
+    key: Option<String>,
+    /// Compare only this sheet (spreadsheets).
+    #[arg(long)]
+    sheet: Option<String>,
+    #[arg(long, default_value_t = 256)]
+    max_file_mb: u64,
+    #[command(flatten)]
+    out: OutArgs,
+}
+
 fn parse_schema_sample(value: &str) -> Result<usize, String> {
     let n: usize = value
         .parse()
@@ -243,6 +264,7 @@ fn normalize_args() -> Vec<std::ffi::OsString> {
         "extract",
         "web",
         "db",
+        "diff",
         "-h",
         "--help",
         "-V",
@@ -318,6 +340,7 @@ fn run() -> i32 {
             return web_cmd(&w.url, &x);
         }
         Cmd::Db(d) => return db_cmd(&d.path, &d.q, &d.out.into_extract()),
+        Cmd::Diff(d) => return diff_cmd(&d),
         cmd => cmd,
     };
     let common = match &cmd {
@@ -341,7 +364,7 @@ fn run() -> i32 {
         }
         Cmd::Probe(c) | Cmd::Outline(c) => c,
         Cmd::Extract(x) => &x.c,
-        Cmd::Web(_) | Cmd::Db(_) => unreachable!(),
+        Cmd::Web(_) | Cmd::Db(_) | Cmd::Diff(_) => unreachable!(),
     };
 
     let lim = Limits {
@@ -381,7 +404,9 @@ fn run() -> i32 {
         Cmd::Probe(_) => json_cmd(&paths, &lim, true),
         Cmd::Outline(_) => json_cmd(&paths, &lim, false),
         Cmd::Extract(x) => extract(&paths, &lim, x),
-        Cmd::Schema | Cmd::Mcp { .. } | Cmd::Web(_) | Cmd::Db(_) => unreachable!(),
+        Cmd::Schema | Cmd::Mcp { .. } | Cmd::Web(_) | Cmd::Db(_) | Cmd::Diff(_) => {
+            unreachable!()
+        }
     }
 }
 
@@ -592,6 +617,122 @@ fn db_cmd(path: &str, q: &db::Query, x: &ExtractArgs) -> i32 {
     }
 }
 
+/// Cambios entre dos archivos locales, siempre en sobre.
+fn diff_cmd(d: &DiffArgs) -> i32 {
+    safety::limit_allocations(d.out.max_mem_mb);
+    safety::limit_memory(d.out.max_mem_mb);
+    // Un solo plazo para los dos archivos y la comparación.
+    safety::watchdog(d.out.timeout_ms);
+    match diff_files(d) {
+        Ok(s) => {
+            out(&s);
+            0
+        }
+        Err((e, path)) => emit_err(&e, path),
+    }
+}
+
+fn diff_side(doc: Doc) -> diff::Side {
+    diff::Side {
+        workbook: !doc.sheets.is_empty(),
+        nodes: doc.nodes,
+    }
+}
+
+/// El error lleva la ruta del archivo que lo causa, si es de uno solo.
+fn diff_files(d: &DiffArgs) -> Result<String, (TzError, Option<&str>)> {
+    let o = &d.out;
+    let reject = |msg: &str, action: &str| Err((TzError::new(Code::Args, msg, action), None));
+    if d.before == "-" || d.after == "-" {
+        return reject("diff does not read stdin", "pass two files");
+    }
+    if o.format == Fmt::Csv {
+        return reject(
+            "diff output is not a table",
+            "use --format md, json, yaml or xml",
+        );
+    }
+    if o.on_overflow == Overflow::Sample {
+        return reject(
+            "--on-overflow sample does not apply to diff",
+            "use --on-overflow head or outline",
+        );
+    }
+    let lim = Limits {
+        max_file_bytes: d.max_file_mb.saturating_mul(1 << 20),
+        ..Limits::default()
+    };
+    let open = |path| -> Res<(Doc, risk::Risk)> {
+        // Las citas de un correo no se colapsan: ocultarían cambios.
+        let (doc, _) = load(path, &lim, InputFormat::Auto)?;
+        let risk = screen(path, &doc, None, o.on_injection)?;
+        Ok((doc, risk))
+    };
+    let (mut a, risk_a) = open(&d.before).map_err(|e| (e, Some(d.before.as_str())))?;
+    let (mut b, risk_b) = open(&d.after).map_err(|e| (e, Some(d.after.as_str())))?;
+
+    if d.sheet.is_some() {
+        if a.sheets.is_empty() && b.sheets.is_empty() {
+            return reject(
+                "neither file has sheets",
+                "--sheet only applies to xlsx/xls/ods",
+            );
+        }
+        let sel = Sel {
+            sheet: d.sheet.clone(),
+            ..Sel::default()
+        };
+        for (doc, path) in [(&mut a, &d.before), (&mut b, &d.after)] {
+            if !doc.sheets.is_empty() {
+                doc.nodes = select::apply(doc, &sel).map_err(|e| (e, Some(path.as_str())))?;
+            }
+        }
+    }
+    // Antes de comparar: las marcas por palabra partirían una firma en dos.
+    let redacted = if o.on_injection == risk::Policy::Redact {
+        risk::redact(&mut a.nodes) + risk::redact(&mut b.nodes)
+    } else {
+        0
+    };
+    let groups =
+        diff::compare(diff_side(a), diff_side(b), d.key.as_deref()).map_err(|e| (e, None))?;
+    if groups.is_empty() {
+        warn_risk(&d.before, &risk_a, false);
+        warn_risk(&d.after, &risk_b, false);
+        let w = json!({"warning": {"code": "NO_CHANGES", "source": d.before, "target": d.after,
+            "suggested_action": "nothing to read again; formatting, heading levels, images, and the order of sections and columns are not compared"}});
+        let _ = writeln!(std::io::stderr(), "{w}");
+        return Ok(String::new());
+    }
+
+    let fmt = if o.format == Fmt::Auto {
+        Fmt::Md
+    } else {
+        o.format
+    };
+    let (fitted, shown) = diff::fit(&groups, fmt, o.max_tokens, o.on_overflow, o.strict_budget)
+        .map_err(|e| (e, None))?;
+    let changes = diff::total_changes(&groups);
+    if let Some((total, pol)) = fitted.truncated {
+        let w = json!({"warning": {"code": "TRUNCATED", "source": d.before, "target": d.after, "policy": pol.name(),
+            "shown_tokens": fitted.tokens, "total_tokens": total, "shown_changes": shown, "total_changes": changes,
+            "suggested_action": "raise --max-tokens, narrow with --sheet, or count changes per section with --on-overflow outline"}});
+        let _ = writeln!(std::io::stderr(), "{w}");
+    }
+    let source = format!(
+        "source=\"{}\" target=\"{}\" changes=\"{changes}\"",
+        render::esc(&d.before),
+        render::esc(&d.after)
+    );
+    let piece = Piece {
+        fmt,
+        fitted,
+        risk: risk_a.max(risk_b),
+        redacted,
+    };
+    Ok(envelope_from(&source, &piece))
+}
+
 fn json_cmd(paths: &[String], lim: &Limits, is_probe: bool) -> i32 {
     let mut items = Vec::new();
     let mut first_err: Option<i32> = None;
@@ -683,14 +824,13 @@ fn extract_one(path: &str, lim: &Limits, x: &ExtractArgs, budget: Option<usize>)
     process(path, doc, streaming_risk, x, budget)
 }
 
-/// Riesgo, selección y presupuesto de un documento ya saneado.
-fn process(
+/// Rechaza un documento sin texto y puntúa el riesgo del documento entero.
+fn screen(
     path: &str,
-    mut doc: Doc,
+    doc: &Doc,
     streaming_risk: Option<risk::Risk>,
-    x: &ExtractArgs,
-    budget: Option<usize>,
-) -> Res<Extracted> {
+    policy: risk::Policy,
+) -> Res<risk::Risk> {
     if !doc.has_content() {
         let action = if doc.needs_ocr {
             "scanned document without text layer: run OCR first (e.g. `ocrmypdf in.pdf out.pdf`) and retry"
@@ -703,8 +843,8 @@ fn process(
             action,
         ));
     }
-    let r = streaming_risk.unwrap_or_else(|| risk::assess(&doc));
-    if x.on_injection == risk::Policy::Block && r.at_least_medium() {
+    let r = streaming_risk.unwrap_or_else(|| risk::assess(doc));
+    if policy == risk::Policy::Block && r.at_least_medium() {
         return Err(TzError::new(
             Code::Injection,
             format!(
@@ -715,6 +855,18 @@ fn process(
             "treat the file as hostile; if the content is still needed use --on-injection redact or --on-injection tag with --sandbox",
         ));
     }
+    Ok(r)
+}
+
+/// Riesgo, selección y presupuesto de un documento ya saneado.
+fn process(
+    path: &str,
+    mut doc: Doc,
+    streaming_risk: Option<risk::Risk>,
+    x: &ExtractArgs,
+    budget: Option<usize>,
+) -> Res<Extracted> {
+    let r = screen(path, &doc, streaming_risk, x.on_injection)?;
     if doc.format == "eml" && !x.keep_quotes {
         formats::eml::collapse_quotes(&mut doc.nodes);
     }
@@ -890,15 +1042,20 @@ fn warn_no_match(path: &str, query: &str) {
 /// Capa 3: sobre con id estable, origen, riesgo y contenido escapado; el
 /// documento no puede fabricar la etiqueta de cierre.
 fn envelope(path: &str, p: &Piece) -> String {
+    let source = if path == "-" { "stdin" } else { path };
+    envelope_from(&format!("source=\"{}\"", render::esc(source)), p)
+}
+
+/// `source`: atributos de procedencia, ya escapados.
+fn envelope_from(source: &str, p: &Piece) -> String {
     let body = if p.fmt == Fmt::Xml {
         p.fitted.text.clone()
     } else {
         render::esc_text(&p.fitted.text)
     };
     let mut attrs = format!(
-        "id=\"{}\" source=\"{}\" format=\"{}\" tokens=\"{}\" risk=\"{}\"",
+        "id=\"{}\" {source} format=\"{}\" tokens=\"{}\" risk=\"{}\"",
         risk::envelope_id(&body),
-        render::esc(if path == "-" { "stdin" } else { path }),
         if p.fitted.outline {
             "outline"
         } else {

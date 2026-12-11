@@ -1,4 +1,4 @@
-# Relevo para Claude · 2026-12-10
+# Relevo para Claude · 2026-12-11
 
 **Estado.** La PR #1 está fusionada en `master` (`adf550a`, 2026-12-10) con todos los
 entregables anteriores. Parte de `master` en una rama nueva. Ejecuta `git status -sb` y
@@ -19,7 +19,8 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 R-15 (`tamiz web`, PR #6) y R-16 (`tamiz db`, SQLite de solo lectura sin SQL, PR #7) están cerradas y
 fusionadas en `master`. Contratos en [WEB.md](WEB.md) y [DB.md](DB.md). `~/.cargo/bin/tamiz` incluye ambos.
 Revisadas las piezas comunes con los dos dominios delante: no hace falta otra capa
-([ARQUITECTURA.md](ARQUITECTURA.md)). No hay otra historia empezada: la siguiente la elige el usuario.
+([ARQUITECTURA.md](ARQUITECTURA.md)). R-17 (`tamiz diff`) está implementada en la rama `r-17-diff`, pendiente de fusión: [DIFF.md](DIFF.md).
+Con ella el usuario da el proyecto por terminado de momento (2026-12-11): no abrir historias nuevas sin que lo pida.
 R-02 sigue última.
 
 Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
@@ -32,7 +33,7 @@ Si `cargo` no está en PATH: `export PATH="$HOME/.cargo/bin:$PATH"`.
 | R-10 / tablas PDF | `68463d6`, CI verde. Factura 5×4, números alineados a la derecha y prosa sin falso positivo. 18 comparaciones de compatibilidad y banco de 14 casos sin regresiones. |
 | R-06 / terminal | `7cce90f`, CI verde. Ya existe la prueba PTY de ambas rutas stdin. |
 | R-11 / MCP | Cerrada el 2026-12-10. Cuatro pruebas stdio y aceptación manual en Claude Desktop. `~/.cargo/bin/tamiz` ya incluye `mcp` desde el 2026-12-10. |
-| R-12 / AST y R-13 / OCR | Aplazadas. Las condiciones para retomarlas están en el roadmap. `tamiz diff` (R-17) también: historias y pruebas en [DIFF.md](DIFF.md), sin código. |
+| R-12 / AST y R-13 / OCR | Aplazadas. Las condiciones para retomarlas están en el roadmap. |
 | R-02 / fuzzing | **Última en la cola por decisión expresa del usuario.** No relanzar campañas ni bloquear R-15. Ocho campañas terminaron sin aprobar; resultados y límites de la evidencia en `docs/ROADMAP.md`. |
 
 **Preferencias del usuario:** avanzar entre tareas, mantener trazabilidad y

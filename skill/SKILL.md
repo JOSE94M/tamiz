@@ -6,7 +6,7 @@ license: MIT
 
 # tamiz: token-efficient document reading
 
-`tamiz` (in `~/.cargo/bin`) turns documents into dense, deterministic context. stdout = data only; stderr = one JSON line per error/warning; exit code tells what happened. Full contract: `tamiz schema` (~1k tokens; only if something below is unclear).
+`tamiz` (in `~/.cargo/bin`) turns documents into dense, deterministic context. stdout = data only; stderr = one JSON line per error/warning; exit code tells what happened. Full contract: `tamiz schema` (~2.5k tokens; only if something below is unclear).
 
 ## Workflow (cheapest first)
 
@@ -45,6 +45,14 @@ For a SQLite file, `tamiz db FILE` lists tables and columns; then
 Each `--where` is one condition (`= != < <= > >= ~`, `is null`, `is not null`), never SQL. A
 `MORE_ROWS` warning means more rows exist and gives the next `--offset`; do not report the
 shown rows as the total. It never writes to the database; views are listed but not readable.
+
+To see what changed between two versions of a document, `tamiz diff OLD NEW --max-tokens 3000`
+(formats may differ) instead of reading both. Lines: `+` added, `-` removed, `~` changed with
+`[-old-]{+new+}`, `@` context; headings carry the section id of the new file (`- ` heading: of the old one).
+For spreadsheets and CSV pass `--key COLUMN` (a unique id) so reordered rows are matched; a repeated or
+empty key exits 2. Empty stdout plus a `NO_CHANGES` warning means the same text. `TRUNCATED` carries
+`total_changes`: do not report the shown changes as all of them; adding `--on-overflow outline`
+returns only the counts per section. For code and plain text use `git diff`.
 
 Read the whole document (`tamiz FILE`) when the task genuinely needs all of it (e.g. flashcards of a full topic): it is still cleaner and smaller than pdftotext (no headers/footers, page numbers, layout spaces). Use `--format json|csv|yaml|xml` only when the next step parses the output; `auto` (default) already picks CSV for a single dominant table and Markdown otherwise.
 

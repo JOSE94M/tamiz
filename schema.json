@@ -83,11 +83,27 @@
       },
       "reads": "ordinary tables only (views and virtual tables are listed, not read: exit 4); max 8 MiB of text per call",
       "out": "always in the `<untrusted_document>` envelope, one table. Listing columns: name,kind(table|view|virtual table),columns. NULL -> NULL, blob -> [blob N bytes]. risk covers the rows read, not the whole database. MORE_ROWS warning carries next_offset"
+    },
+    "diff": {
+      "args": "OLD NEW (two local files, formats may differ; no stdin, no globs)",
+      "flags": {
+        "--key": {"type": "string", "desc": "match table rows by this column (case-insensitive name), ignoring row order; empty or repeated values exit 2. Without it whole rows are compared in order"},
+        "--sheet": {"type": "string", "desc": "compare only this sheet; applied to the files that have sheets"},
+        "--format": {"enum": ["auto", "md", "json", "yaml", "xml"], "default": "auto", "auto": "md"},
+        "--max-tokens": {"type": "int", "desc": "hard ceiling; cuts between whole changes; falls back to outline if the first one does not fit"},
+        "--on-overflow": {"enum": ["head", "outline"], "default": "head", "desc": "outline=change counts per section and table; only applies when --max-tokens is exceeded"},
+        "--strict-budget": "as extract", "--on-injection": "as extract; redact runs on both files before comparing",
+        "--max-file-mb": {"type": "int", "default": 256, "desc": "per file"},
+        "--timeout-ms": {"type": "int", "default": 30000, "desc": "both files and the comparison"},
+        "--max-mem-mb": {"type": "int", "default": 2048}
+      },
+      "compares": "extracted text only; formatting, images, whitespace, heading numbers and section order are ignored; values compare as text (10 != 10.0); moved paragraphs show as removed and added",
+      "out": "always in the `<untrusted_document>` envelope with source (old), target (new) and changes (total even if truncated); risk is the higher of both whole files. One heading per changed section (`# ID title`; `# + ID title` new; `# - ID title` removed, ID from the old file) and a ```diff block. Lines: `+ `added, `- `removed, `~ `changed with [-old-]{+new+}, `@ `context (`table N: header`). Rows are CSV; with --key, changed cells are `KEY: column [-old-]{+new+}; ...`. No changes: empty stdout and a NO_CHANGES warning"
     }
   },
   "stderr": {
     "error": "{\"error\":{code,exit,message,suggested_action,path?}}",
-    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|NO_MATCH|MORE_ROWS,...}} (exit stays 0)"
+    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|NO_MATCH|MORE_ROWS|NO_CHANGES,...}} (exit stays 0)"
   },
   "exit_codes": {
     "0": "ok (batch: at least one file ok)", "1": "INTERNAL", "2": "INVALID_ARGS (web: destination not allowed)", "3": "IO (web: DNS, connection, TLS, HTTP status)", "4": "UNSUPPORTED_FORMAT",
