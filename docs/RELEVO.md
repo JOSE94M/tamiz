@@ -19,7 +19,7 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 R-15 (`tamiz web`, PR #6) y R-16 (`tamiz db`, SQLite de solo lectura sin SQL, PR #7) están cerradas y
 fusionadas en `master`. Contratos en [WEB.md](WEB.md) y [DB.md](DB.md). `~/.cargo/bin/tamiz` incluye ambos.
 Revisadas las piezas comunes con los dos dominios delante: no hace falta otra capa
-([ARQUITECTURA.md](ARQUITECTURA.md)). R-17 (`tamiz diff`) está implementada en la rama `r-17-diff`, pendiente de fusión: [DIFF.md](DIFF.md).
+([ARQUITECTURA.md](ARQUITECTURA.md)). R-17 (`tamiz diff`) está implementada y fusionada en `master` (`eb9f847`, PR #12): [DIFF.md](DIFF.md).
 Con ella el usuario da el proyecto por terminado de momento (2026-12-11): no abrir historias nuevas sin que lo pida.
 R-02 sigue última.
 

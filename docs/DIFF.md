@@ -1,6 +1,6 @@
 # R-17: `tamiz diff`
 
-Estado: **implementada el 2026-12-11** (H1 a H4) en `r-17-diff`. Código en `src/diff.rs` y `src/diff/`; pruebas
+Estado: **implementada el 2026-12-11** (H1 a H4) y fusionada en `master` (`eb9f847`, PR #12). Código en `src/diff.rs` y `src/diff/`; pruebas
 en `tests/diff.rs`.
 
 ## Cuándo usarlo
@@ -154,7 +154,7 @@ Como usuario, quiero que comparar un archivo ajeno no pueda engañar al agente n
       documento, pero a la vez que el código: no se vieron en rojo antes.
 - [x] Revisión independiente de H4 con el binario.
 - [x] README, `schema.json`, `skill/SKILL.md` y `docs/ARQUITECTURA.md` al día.
-- [ ] Una rama y una PR para las cuatro historias; fusionar requiere autorización.
+- [x] Una rama y una PR para las cuatro historias; fusionada con autorización (PR #12).
 
 ## Decisiones
 
