@@ -1,0 +1,46 @@
+# R-13 · OCR embebido: resultado de la prueba
+
+Fecha: 2026-12-11. **Decisión: viable, con un lector propio en Rust. Aún no está en tamiz**:
+faltan las comprobaciones del final y la orden de incorporarlo.
+
+## Qué se ha comparado
+
+Examen: 30 páginas de apuntes en castellano (8507 palabras), limpias a 200 ppp y
+estropeadas a propósito (gris, giro de 0,4–0,6°, 75 % de tamaño, desenfoque, ruido, JPEG 55).
+La verdad es el texto del propio PDF. No hay escaneados auténticos en la muestra.
+
+| Lector | Palabras, limpias | Palabras, estropeadas | Con tilde o ñ (limpias) | Memoria |
+|---|---|---|---|---|
+| `ocrs` con sus modelos | 72,4 % | 78,1 % | 0 % | 480–580 MB |
+| Detección de `ocrs` + PP-OCRv5 latino | 96,9 % | 93,8 % | 95,7 % | ~225 MB |
+| **Propio** | 96,1 % | **97,0 %** | **97,2 %** | **59 MB** |
+
+Además, 142 líneas reales de rúbricas en imagen: 1,25 % de letras erróneas el propio y
+1,22 % el latino. Esa verdad se corrigió partiendo de la salida del latino: puede favorecerle.
+
+`ocrs` queda descartado: su alfabeto no tiene tildes ni eñe.
+
+## El lector propio
+
+- Busca líneas por contraste con el fondo local, endereza cada una y la lee con una red
+  convolucional de 1 013 705 parámetros (CTC). Para leer, 207 líneas de Rust y una sola dependencia, `image`.
+- Entrenado con líneas inventadas: vocabulario en castellano y 133 tipos de letra del equipo,
+  10 000 pasos, 30 minutos en una RTX 5060. Los documentos del examen no se usaron para entrenar.
+- Pesos: 4 MB. Tiempo: 0,57 s de media por página y 1,7 s la peor, con 2 hilos.
+- Determinismo: 20 ejecuciones idénticas, y las 30 páginas iguales compilando con
+  `target-cpu=x86-64-v3`. Falta otra CPU física.
+- Suavizado de 0,25 antes de leer: corrige la confusión «u»/«v» en letra muy nítida. Elegido con las páginas
+  impares; en las pares, 96,9 % limpias y 97,4 % estropeadas. En las rúbricas empeora un poco (1,11 → 1,25 %).
+
+Licencias: el modelo latino es Apache-2.0 y `ocrs`, MIT/Apache-2.0; el propio no incluye nada de ellos.
+Antes de publicar los pesos hay que revisar las licencias de los 133 tipos de letra usados.
+
+## Segunda vuelta
+
+1. Entrenar con letra más nítida para no necesitar el suavizado; más pasos y más idiomas.
+2. Cinco escaneados auténticos, fotos de móvil y una segunda CPU.
+3. Entradas hostiles: imágenes gigantes, miles de líneas, descompresión (error 13).
+4. Si todo pasa: `--ocr` explícito, nunca automático; `--ocr-threads` (2 por defecto), tope de
+   páginas y salida 10 sin la opción. El texto leído debe pasar por la misma revisión de riesgo.
+
+Código, pesos y examen: `~/PROYECTOS/tamiz-modelos/lector` (local, fuera del repositorio).

@@ -8,7 +8,7 @@ use crate::error::{Res, TzError};
 use crate::safety::{Limits, Zip, read_entry};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SLIDES: usize = 5000;
 const MAX_DEPTH: usize = 128;
@@ -43,6 +43,7 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     );
     doc.pages = ids.len() as u32;
+    let mut seen_images = BTreeSet::new();
     for (i, id) in ids.iter().enumerate() {
         let page = i as u32 + 1;
         let rid = id
@@ -68,6 +69,17 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         let (bg_dark, inherited) = surroundings(z, lim, &slide, &srels)?;
         let mut unseen = Unseen::default();
         let mut blocks = slide_blocks(&slide, size, bg_dark, inherited, &mut unseen);
+        let mut images = Vec::new();
+        if let Some(c) = slide.child("cSld") {
+            let whole = (size.0 as f64 * size.1 as f64).max(1.0);
+            if let Some(target) = c.child("bg").and_then(|b| picture(b, &srels)) {
+                images.push((target, 1.0));
+            }
+            if let Some(tree) = c.child("spTree") {
+                pictures(&tree.kids, size, 1.0 / whole, &srels, &mut images);
+            }
+        }
+        doc.add_images(page, images, &mut seen_images);
         let notes = srels.values().find(|r| r.kind.ends_with("/notesSlide"));
         if let Some(n) = notes
             && let Some(nb) = read_entry(z, &n.target, lim)?
@@ -458,6 +470,44 @@ fn rect_of(sh: &El) -> Option<(i64, i64, i64, i64)> {
 fn off_slide(r: (i64, i64, i64, i64), size: (i64, i64)) -> bool {
     let (x, y, cx, cy) = r;
     x >= size.0 || y >= size.1 || x.saturating_add(cx) <= 0 || y.saturating_add(cy) <= 0
+}
+
+/// Archivo de la imagen que rellena un elemento, sin entrar en sus hijos de dibujo.
+fn picture(e: &El, rels: &BTreeMap<String, Rel>) -> Option<String> {
+    let holder = e.child("spPr").or_else(|| e.child("bgPr")).unwrap_or(e);
+    let fill = e.child("blipFill").or_else(|| holder.child("blipFill"))?;
+    Some(rels.get(fill.child("blip")?.attr("embed")?)?.target.clone())
+}
+
+/// Imágenes de la diapositiva con su área por `scale`. `size`: zona donde
+/// comprobar si se ven; los grupos cambian de coordenadas, y ahí no se comprueba.
+fn pictures(
+    kids: &[El],
+    size: (i64, i64),
+    scale: f64,
+    rels: &BTreeMap<String, Rel>,
+    out: &mut Vec<(String, f64)>,
+) {
+    for sh in kids {
+        let rect = rect_of(sh);
+        if rect.is_some_and(|r| off_slide(r, size)) {
+            continue;
+        }
+        let area = rect.map_or(0.0, |r| r.2 as f64 * r.3 as f64);
+        if sh.name == "grpSp" {
+            let inner = xfrm_of(sh)
+                .and_then(|x| x.child("chExt"))
+                .map_or(0.0, |e| num(e, "cx", 0) as f64 * num(e, "cy", 0) as f64);
+            let scale = if area > 0.0 && inner > 0.0 {
+                scale * area / inner
+            } else {
+                scale
+            };
+            pictures(&sh.kids, (i64::MAX, i64::MAX), scale, rels, out);
+        } else if let Some(target) = picture(sh, rels) {
+            out.push((target, area * scale));
+        }
+    }
 }
 
 fn slide_blocks(
@@ -852,6 +902,46 @@ mod tests {
             assert_eq!((d.nodes.len(), d.hidden, d.faint), (1, 0, faint), "{color}");
             assert_eq!(d.faint_pages.len() as u32, faint);
         }
+    }
+
+    #[test]
+    fn unread_images_are_reported_once() {
+        let pic = |x: i64, cx: i64, cy: i64| {
+            format!(
+                "<p:pic><p:blipFill><a:blip r:embed=\"r1\"/></p:blipFill><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:spPr></p:pic>"
+            )
+        };
+        let pages = |first: &str, second: &str| {
+            let slides = [
+                ("slides/slide1.xml", slide_xml("", first), None),
+                ("slides/slide2.xml", slide_xml("", second), None),
+            ];
+            let mut buf = build(&slides, &[0, 1]);
+            let mut w = zip::ZipWriter::new_append(std::io::Cursor::new(&mut buf)).unwrap();
+            for n in 1..=2 {
+                w.start_file(
+                    format!("ppt/slides/_rels/slide{n}.xml.rels"),
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                write!(w, "<Relationships><Relationship Id=\"r1\" Type=\"x/image\" Target=\"../media/a.png\"/></Relationships>").unwrap();
+            }
+            w.finish().unwrap();
+            let lim = Limits::default();
+            parse(&mut open_zip(&buf, &lim).unwrap(), &lim)
+                .unwrap()
+                .image_pages
+        };
+        let big = pic(0, 5_000_000, 3_000_000);
+        let logo = pic(0, 900_000, 500_000);
+        assert_eq!(pages(&logo, &big), [2]);
+        assert_eq!(pages(&big, &big), [1]);
+        assert!(pages(&pic(20_000_000, 5_000_000, 3_000_000), "").is_empty());
+        // Un grupo amplía a sus hijos: el logotipo ocupa aquí toda la diapositiva.
+        let group = format!(
+            "<p:grpSp><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9000000\" cy=\"5000000\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"900000\" cy=\"500000\"/></a:xfrm></p:grpSpPr>{logo}</p:grpSp>"
+        );
+        assert_eq!(pages("", &group), [2]);
     }
 
     #[test]

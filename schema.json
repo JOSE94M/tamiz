@@ -13,7 +13,7 @@
         "mime": "string", "format": "string", "bytes": "int", "tokens_est": "int (o200k BPE of md rendering)",
         "pages": "int (0=not paginated)", "sections": "int", "tables": "int", "sheets": "[string]",
         "attachments": "EML only: [[name,mime,encoded MIME body bytes]]",
-        "text_ratio": "0..1", "table_ratio": "0..1", "needs_ocr": "bool", "ocr_layer": "true only if some page is a scan whose text comes from its invisible OCR layer (absent otherwise)", "encrypted": "bool",
+        "text_ratio": "0..1", "table_ratio": "0..1", "needs_ocr": "bool", "ocr_layer": "true only if some page is a scan whose text comes from its invisible OCR layer (absent otherwise)", "unread_images": "{images, pages}: large images whose content was not read (PDF, DOCX, PPTX; absent if none)", "encrypted": "bool",
         "auto_format": "md|csv|json", "next": "extract|outline|extract --pages|extract --max-tokens|ocr|skip",
         "outline": "[[id,title,tokens(,page)]] depth<=2, max 40",
         "risk": "none|low|medium|high", "risk_reasons": "[hidden_text|low_contrast|hidden_unicode|role_override|injection_command|ai_addressed|ai_command|system_delimiter|exfiltration|role_hint|delimiter_hint|turn_markers|obfuscated_payload]"
@@ -104,7 +104,7 @@
   },
   "stderr": {
     "error": "{\"error\":{code,exit,message,suggested_action,path?}}",
-    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|NO_MATCH|MORE_ROWS|NO_CHANGES,...}} (exit stays 0)"
+    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|LOW_CONTRAST|UNREAD_IMAGES|NO_MATCH|MORE_ROWS|NO_CHANGES,...}} (exit stays 0)"
   },
   "exit_codes": {
     "0": "ok (batch: at least one file ok)", "1": "INTERNAL", "2": "INVALID_ARGS (web: destination not allowed)", "3": "IO (web: DNS, connection, TLS, HTTP status)", "4": "UNSUPPORTED_FORMAT",

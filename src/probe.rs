@@ -150,6 +150,9 @@ pub fn probe(path: &str, bytes: u64, doc: &Doc) -> Value {
     if doc.ocr_layer {
         v["ocr_layer"] = json!(true);
     }
+    if doc.images > 0 {
+        v["unread_images"] = json!({"images": doc.images, "pages": doc.image_pages});
+    }
     if doc.format == "eml" {
         v["attachments"] = json!(doc.attachments);
     }

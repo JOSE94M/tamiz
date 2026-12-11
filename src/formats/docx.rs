@@ -7,7 +7,10 @@ use crate::error::{Res, TzError};
 use crate::safety::{Limits, Zip, read_entry};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+
+/// Un A4 en EMU²: Word no guarda en qué página cae cada imagen.
+const PAGE_AREA: f64 = 7_560_310.0 * 10_692_130.0;
 
 pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
     let xml = read_entry(z, "word/document.xml", lim)?
@@ -24,10 +27,7 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         "docx",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     );
-    let (nodes, hidden, faint) = parse_document(&xml, &styles, &numbering)?;
-    doc.nodes = nodes;
-    doc.hidden = hidden;
-    doc.faint = faint;
+    parse_document(&xml, &styles, &numbering, &mut doc)?;
     Ok(doc)
 }
 
@@ -663,7 +663,8 @@ fn parse_document(
     xml: &[u8],
     styles: &HashMap<String, Style>,
     numbering: &Numbering,
-) -> Res<(Vec<Node>, u32, u32)> {
+    doc: &mut Doc,
+) -> Res<()> {
     let mut r = Reader::from_reader(xml);
     let mut cx = Ctx {
         styles,
@@ -681,6 +682,9 @@ fn parse_document(
     let (mut del, mut skip, mut ppr_change) = (0u32, 0u32, 0u32);
     let mut num_id: Option<String> = None;
     let mut ilvl = 0u8;
+    // Parte de la página que ocupa el dibujo en curso.
+    let mut share = 0.0;
+    let mut seen_images = BTreeSet::new();
 
     loop {
         let ev = r.read_event().map_err(xml_err)?;
@@ -739,6 +743,17 @@ fn parse_document(
             let e = e.unwrap();
             match name.as_str() {
                 "del" => del += 1,
+                "extent" => {
+                    let side = |k| attr(e, k).and_then(|v| v.parse::<f64>().ok());
+                    share = side("cx").unwrap_or(0.0) * side("cy").unwrap_or(0.0) / PAGE_AREA;
+                }
+                // `imagedata` es la forma antigua (VML), sin un tamaño fácil de leer.
+                "blip" | "imagedata" if del == 0 => {
+                    if let Some(id) = attr(e, "embed").or_else(|| attr(e, "id")) {
+                        let share = if name == "blip" { share } else { 1.0 };
+                        doc.add_images(0, vec![(id, share)], &mut seen_images);
+                    }
+                }
                 "p" => paras.push(Para {
                     cell_fill: tables.last().and_then(|t| t.cell_fill.clone()),
                     ..Para::default()
@@ -925,7 +940,8 @@ fn parse_document(
         }
     }
     cx.flush_list();
-    Ok((cx.nodes, cx.hidden, cx.faint))
+    (doc.nodes, doc.hidden, doc.faint) = (cx.nodes, cx.hidden, cx.faint);
+    Ok(())
 }
 
 fn cur_run(paras: &mut [Para]) -> Option<&mut Run> {
@@ -1103,6 +1119,21 @@ mod tests {
             ));
             assert_eq!((d.nodes.len(), d.hidden, d.faint), (1, 0, faint), "{rpr}");
         }
+    }
+
+    #[test]
+    fn unread_images_are_counted() {
+        let pic = |id: &str, cx: u32, cy: u32| {
+            format!(
+                "<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><a:blip r:embed=\"{id}\"/></wp:inline></w:drawing></w:r></w:p>"
+            )
+        };
+        let big = pic("rId5", 5_000_000, 2_500_000);
+        assert_eq!(run(&big).images, 1);
+        assert_eq!(run(&format!("{big}{big}")).images, 1);
+        assert_eq!(run(&pic("rId5", 900_000, 400_000)).images, 0);
+        assert_eq!(run(&format!("<w:del>{big}</w:del>")).images, 0);
+        assert_eq!(run("<w:p><w:r><w:pict><v:shape><v:imagedata r:id=\"rId7\"/></v:shape></w:pict></w:r></w:p>").images, 1);
     }
 
     #[test]
