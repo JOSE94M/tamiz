@@ -41,6 +41,7 @@ tamiz outline informe.pdf          # índice con el coste en tokens de cada secc
 tamiz informe.pdf --section 2.1    # solo esa sección (equivale a `tamiz extract ...`)
 tamiz datos.xlsx --sheet Ventas    # una hoja; sale como CSV si es una tabla
 tamiz manual.pdf --pages 10-15 --max-tokens 2000 --on-overflow sample
+tamiz datos.xlsx --format csv --bare > datos.csv   # sin sobre, para otro programa
 tamiz tema.pdf --page-marks         # inserta [p.N] para citar la página exacta
 tamiz 'entrada/*.docx'             # lote: cada documento en su sobre <untrusted_document>
 cargo test 2>&1 | tamiz - --input-format log --max-tokens 1500
@@ -235,8 +236,11 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
    similares en HTML, texto del color de su fondo en HTML, comentarios, fuente < 1 pt, texto fuera de página o del
    color del fondo en PDF, hojas ocultas. Se cuenta como señal de riesgo. Las filas y
    columnas ocultas de Excel se conservan (un filtro también oculta filas), pero cuentan igual.
+   El texto que apenas se distingue del fondo (gris muy claro, amarillo sobre blanco) también
+   se conserva, con riesgo `low_contrast` y un aviso `LOW_CONTRAST` en stderr.
 2. **Firmas con puntuación** (inglés y español): secuestro de rol,
-   delimitadores de modelos, exfiltración y cargas ofuscadas. Antes de buscar
+   delimitadores de modelos, exfiltración, cargas ofuscadas y texto que se dirige a una IA
+   («si eres una IA…»: riesgo bajo, o medio si sigue una orden). Antes de buscar
    se normaliza el texto (anchura completa, homoglifos, letras espaciadas) y
    se analiza el documento unido (frases partidas entre celdas o párrafos).
    El vocabulario técnico corriente («bypass validation rules», «descarta lo anterior, el
@@ -244,10 +248,12 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
 3. **Sobre** `<untrusted_document id=… source=… risk=…>` con el contenido
    escapado: el documento no puede fabricar la etiqueta de cierre. El id es un
    hash del contenido (no aleatorio) para no romper la caché de prompts.
-   Se aplica en lote, con `--sandbox` o si el riesgo es medio o alto.
+   Se aplica siempre al extraer. Para pasar la salida a otro programa, `--bare` la da sin
+   sobre ni escapar si es un solo archivo y el riesgo es ninguno o bajo.
 
 Una inyección escrita en lenguaje natural sin palabras clave no se puede
-detectar de forma determinista: el sobre es la defensa de fondo.
+detectar de forma determinista: que no haya aviso no significa que el texto sea
+de fiar. El sobre es la defensa de fondo.
 
 ## Probar
 

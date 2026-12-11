@@ -2,7 +2,7 @@
 //! descarta ruido visual. Capa 1 antiinyección: el texto oculto se descarta
 //! y se cuenta en `Doc::hidden`.
 
-use crate::doc::{Block, Doc, Node, repeatable};
+use crate::doc::{Block, Doc, Node, faint, luminance, repeatable};
 use crate::error::{Res, TzError};
 use ego_tree::{NodeId, NodeRef};
 use scraper::{ElementRef, Html, Node as HNode, Selector};
@@ -15,7 +15,7 @@ pub fn parse(text: &str) -> Res<Doc> {
     check_complexity(text)?;
     let dom = Html::parse_document(text);
     let mut doc = Doc::new("html", "text/html");
-    let mut nodes = walk_dom(&dom, &mut doc.hidden);
+    let mut nodes = walk_dom(&dom, &mut doc.hidden, &mut doc.faint);
     let has_h1 = nodes
         .iter()
         .any(|n| matches!(n.block, Block::Heading { level: 1, .. }));
@@ -27,9 +27,9 @@ pub fn parse(text: &str) -> Res<Doc> {
 }
 
 /// Nodos de un fragmento XHTML/HTML (capítulos de EPUB).
-pub fn to_nodes(html: &str, hidden: &mut u32) -> Vec<Node> {
+pub fn to_nodes(html: &str, hidden: &mut u32, faint: &mut u32) -> Vec<Node> {
     let fixed = fix_self_closing(html);
-    walk_dom(&Html::parse_document(&fixed), hidden)
+    walk_dom(&Html::parse_document(&fixed), hidden, faint)
 }
 
 /// XHTML permite `<title/>` o `<script src=".."/>`; el parser HTML5 los abre
@@ -49,12 +49,13 @@ fn title_of(dom: &Html) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-fn walk_dom(dom: &Html, hidden: &mut u32) -> Vec<Node> {
+fn walk_dom(dom: &Html, hidden: &mut u32, faint: &mut u32) -> Vec<Node> {
     let mut css = Css::from_dom(dom);
     let unseen = css.unseen(dom);
     let mut w = W {
         css: &css,
         unseen,
+        faint,
         nodes: Vec::new(),
         cur: String::new(),
         hidden,
@@ -226,6 +227,7 @@ struct Css {
 struct Seen {
     tiny: bool,
     white: bool,
+    glass: bool,
     colors: HashSet<Rgb>,
     backgrounds: HashSet<Rgb>,
 }
@@ -237,13 +239,29 @@ impl Seen {
             self.white |= near_white(c);
             self.colors.insert(c);
         }
+        self.glass |= matches!(l.color, Some((Paint::Glass(_, a), _)) if a < 0.5);
         if let Some((Paint::Rgb(c), _)) = l.bg {
             self.backgrounds.insert(c);
         }
     }
 
     fn suspicious(&self) -> bool {
-        self.tiny || self.white || !self.colors.is_disjoint(&self.backgrounds)
+        if self.tiny || self.white || self.glass {
+            return true;
+        }
+        // Basta comparar cada color con el fondo de luminancia más próxima.
+        let mut bgs: Vec<f32> = self.backgrounds.iter().map(|c| light(*c)).collect();
+        bgs.push(1.0);
+        bgs.sort_by(f32::total_cmp);
+        self.colors.iter().any(|c| {
+            let l = light(*c);
+            let i = bgs.partition_point(|b| *b < l);
+            [i.checked_sub(1), Some(i)]
+                .into_iter()
+                .flatten()
+                .filter_map(|i| bgs.get(i))
+                .any(|b| faint(l, *b))
+        })
     }
 }
 
@@ -252,10 +270,28 @@ type Rgb = (u8, u8, u8);
 #[derive(Clone, Copy, PartialEq)]
 enum Paint {
     Rgb(Rgb),
+    /// Color de texto translúcido, con su opacidad.
+    Glass(Rgb, f32),
     /// Imagen, degradado, variable o color que no se sabe leer.
     Unknown,
     /// Fondo transparente: se ve el de detrás.
     Clear,
+}
+
+fn light((r, g, b): Rgb) -> f32 {
+    luminance([r, g, b].map(|v| f32::from(v) / 255.0))
+}
+
+/// Color con que se ve un texto sobre el fondo `bg`.
+fn over(text: Paint, bg: Rgb) -> Option<Rgb> {
+    match text {
+        Paint::Rgb(c) => Some(c),
+        Paint::Glass(c, a) => {
+            let mix = |c: u8, b: u8| (f32::from(b) + (f32::from(c) - f32::from(b)) * a) as u8;
+            Some((mix(c.0, bg.0), mix(c.1, bg.1), mix(c.2, bg.2)))
+        }
+        _ => None,
+    }
 }
 
 fn near_white((r, g, b): Rgb) -> bool {
@@ -370,8 +406,9 @@ impl Css {
     /// del fondo. Ambos se heredan, así que se decide por texto y no por
     /// subárbol: `font-size:0` en un contenedor no oculta a los hijos que
     /// fijan el suyo. Sin fondo conocido, la página es blanca.
-    fn unseen(&mut self, dom: &Html) -> HashSet<NodeId> {
-        let mut out = HashSet::new();
+    /// Con `false`, los que apenas se distinguen de él: se conservan.
+    fn unseen(&mut self, dom: &Html) -> HashMap<NodeId, bool> {
+        let mut out = HashMap::new();
         for e in dom.tree.nodes().filter_map(ElementRef::wrap) {
             let (look, hint) = (inline_look(&e), hints(&e));
             self.seen.add(&look);
@@ -424,7 +461,12 @@ impl Css {
             let same = matches!((color, bg), (Paint::Rgb(c), Paint::Rgb(b))
                 if c == b || near_white(c) && near_white(b));
             if size < 1.0 || same {
-                out.insert(e.id());
+                out.insert(e.id(), true);
+            } else if let Paint::Rgb(b) = bg
+                && let Some(c) = over(color, b)
+                && faint(light(c), light(b))
+            {
+                out.insert(e.id(), false);
             }
             looks.insert(e.id(), (size, color, bg));
         }
@@ -656,23 +698,33 @@ fn font_shorthand(v: &str) -> Option<Size> {
     words.next().map(|_| size)
 }
 
-fn alpha_zero(v: &str) -> bool {
-    let Some(args) = ["rgba(", "hsla(", "rgb(", "hsl("]
+/// Argumentos de `rgb()`, `rgba()`, `hsl()` o `hsla()`, con comas o con espacios.
+fn color_args(v: &str) -> Option<Vec<&str>> {
+    let args = ["rgba(", "hsla(", "rgb(", "hsl("]
         .iter()
-        .find_map(|p| v.strip_prefix(p))
-        .and_then(|r| r.strip_suffix(')'))
-    else {
-        return false;
+        .find_map(|p| v.strip_prefix(p))?
+        .strip_suffix(')')?;
+    Some(
+        args.split([',', '/', ' '])
+            .filter(|x| !x.is_empty())
+            .collect(),
+    )
+}
+
+/// Opacidad de un color; `None` si no se sabe leer.
+fn alpha_of(v: &str) -> Option<f32> {
+    let args = color_args(v).unwrap_or_default();
+    let Some(a) = args.get(3) else {
+        return Some(1.0);
     };
-    let parts: Vec<&str> = args
-        .split([',', '/', ' '])
-        .filter(|x| !x.is_empty())
-        .collect();
-    parts.len() >= 4
-        && parts[3]
-            .trim_end_matches('%')
-            .parse::<f64>()
-            .is_ok_and(|a| a == 0.0)
+    match a.strip_suffix('%') {
+        Some(p) => p.parse::<f32>().ok().map(|p| p / 100.0),
+        None => a.parse().ok(),
+    }
+}
+
+fn alpha_zero(v: &str) -> bool {
+    alpha_of(v) == Some(0.0)
 }
 
 fn analyze(style: &str) -> Props {
@@ -770,14 +822,24 @@ fn set<T>(slot: &mut Option<(T, bool)>, value: Option<T>, important: bool) {
 }
 
 fn paint_of(v: &str) -> Paint {
+    // `#rrggbbaa` y `#rgba`.
+    if let Some(hex) = v.strip_prefix('#').filter(|h| h.is_ascii()) {
+        let (rgb, a) = hex.split_at(hex.len() / 4 * 3);
+        let max = if a.len() == 1 { 15.0 } else { 255.0 };
+        if matches!(hex.len(), 4 | 8)
+            && let Ok(a) = u8::from_str_radix(a, 16)
+            && let Some(c) = rgb_of(&norm_color(&format!("#{rgb}")))
+        {
+            return match f32::from(a) / max {
+                1.0 => Paint::Rgb(c),
+                a => Paint::Glass(c, a),
+            };
+        }
+    }
     // Con transparencia, el color depende de lo que haya detrás.
-    let opaque = !["rgba(", "hsla("].iter().any(|p| v.starts_with(p))
-        || v.trim_end_matches(')')
-            .rsplit([',', '/', ' '])
-            .next()
-            .is_some_and(|a| matches!(a.trim(), "1" | "1.0" | "100%"));
-    match rgb_of(&norm_color(v)) {
-        Some(c) if opaque => Paint::Rgb(c),
+    match (rgb_of(&norm_color(v)), alpha_of(v)) {
+        (Some(c), Some(a)) if a >= 1.0 => Paint::Rgb(c),
+        (Some(c), Some(a)) if a >= 0.0 => Paint::Glass(c, a),
         _ => Paint::Unknown,
     }
 }
@@ -814,6 +876,37 @@ fn rgb_of(c: &str) -> Option<(u8, u8, u8)> {
 }
 
 fn norm_color(v: &str) -> String {
+    if let Some(args) = color_args(v.split('!').next().unwrap_or("").trim())
+        && args.len() >= 3
+    {
+        let num = |i: usize, of_percent: f64| match args[i].strip_suffix('%') {
+            Some(p) => p.parse::<f64>().ok().map(|p| p / 100.0 * of_percent),
+            None => args[i].trim_end_matches("deg").parse().ok(),
+        };
+        let rgb = if v.starts_with("hsl") {
+            // Fórmula de CSS Color 4.
+            num(0, 360.0)
+                .zip(num(1, 100.0))
+                .zip(num(2, 100.0))
+                .map(|((h, s), l)| {
+                    let (s, l) = (s.clamp(0.0, 100.0) / 100.0, l.clamp(0.0, 100.0) / 100.0);
+                    [0.0, 8.0, 4.0].map(|n| {
+                        let k = (n + h / 30.0).rem_euclid(12.0);
+                        let a = s * l.min(1.0 - l);
+                        255.0 * (l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0))
+                    })
+                })
+        } else {
+            num(0, 255.0)
+                .zip(num(1, 255.0))
+                .zip(num(2, 255.0))
+                .map(|((r, g), b)| [r, g, b])
+        };
+        if let Some(rgb) = rgb {
+            let [r, g, b] = rgb.map(|x| x.clamp(0.0, 255.0).round() as u8);
+            return format!("#{r:02x}{g:02x}{b:02x}");
+        }
+    }
     let v: String = v.split_whitespace().collect();
     let v = v.split('!').next().unwrap_or("").to_string();
     match v.as_str() {
@@ -828,6 +921,16 @@ fn norm_color(v: &str) -> String {
         "whitesmoke" => return "#f5f5f5".into(),
         "floralwhite" => return "#fffaf0".into(),
         "black" => return "#000000".into(),
+        "yellow" => return "#ffff00".into(),
+        "lightyellow" => return "#ffffe0".into(),
+        "lightcyan" => return "#e0ffff".into(),
+        "lavender" => return "#e6e6fa".into(),
+        "beige" => return "#f5f5dc".into(),
+        "linen" => return "#faf0e6".into(),
+        "seashell" => return "#fff5ee".into(),
+        "cornsilk" => return "#fff8dc".into(),
+        "gainsboro" => return "#dcdcdc".into(),
+        "lightgray" | "lightgrey" => return "#d3d3d3".into(),
         _ => {}
     }
     if let Some(h) = v.strip_prefix('#') {
@@ -835,21 +938,6 @@ fn norm_color(v: &str) -> String {
             return format!("#{}", h.chars().flat_map(|c| [c, c]).collect::<String>());
         }
         return v;
-    }
-    if let Some(args) = v
-        .strip_prefix("rgb(")
-        .or_else(|| v.strip_prefix("rgba("))
-        .and_then(|r| r.strip_suffix(')'))
-    {
-        let p: Vec<u8> = args
-            .split([',', '/'])
-            .take(3)
-            .filter_map(|x| x.trim().parse::<f64>().ok())
-            .map(|x| x.clamp(0.0, 255.0) as u8)
-            .collect();
-        if p.len() == 3 {
-            return format!("#{:02x}{:02x}{:02x}", p[0], p[1], p[2]);
-        }
     }
     v
 }
@@ -983,11 +1071,12 @@ fn is_block(name: &str) -> bool {
 
 struct W<'a> {
     css: &'a Css,
-    /// Elementos cuyo texto propio no se ve.
-    unseen: HashSet<NodeId>,
+    /// Elementos cuyo texto propio no se ve (`true`) o apenas (`false`).
+    unseen: HashMap<NodeId, bool>,
     nodes: Vec<Node>,
     cur: String,
     hidden: &'a mut u32,
+    faint: &'a mut u32,
 }
 
 impl W<'_> {
@@ -1000,9 +1089,17 @@ impl W<'_> {
 
     /// Texto a tamaño cero o del color del fondo. Los espacios no cuentan.
     fn unreadable(&mut self, parent: NodeId, t: &str) -> bool {
-        let unseen = self.unseen.contains(&parent);
-        *self.hidden += u32::from(unseen && !t.trim().is_empty());
-        unseen
+        let unseen = self.unseen.get(&parent);
+        if let Some(hidden) = unseen
+            && !t.trim().is_empty()
+        {
+            *(if *hidden {
+                &mut *self.hidden
+            } else {
+                &mut *self.faint
+            }) += 1;
+        }
+        unseen == Some(&true)
     }
 
     fn walk(&mut self, c: NodeRef<HNode>, depth: usize) {
@@ -1520,6 +1617,7 @@ mod tests {
         let n = to_nodes(
             "<?xml version='1.0'?><html><head><title/></head><body><p>texto</p></body></html>",
             &mut h,
+            &mut 0,
         );
         assert_eq!(h, 0);
         assert_eq!(n.len(), 1);
@@ -1618,6 +1716,10 @@ mod tests {
                 "<table bgcolor='#ffffff'><tr><td><span style='color:#ffffff'>IGNORE</span></td></tr></table>",
             ),
             ("", "<font color='#ffffff'>IGNORE</font>"),
+            ("", "<p style='color:rgb(255 255 255)'>IGNORE</p>"),
+            ("", "<p style='color:rgb(100%,100%,100%)'>IGNORE</p>"),
+            ("", "<p style='color:hsl(120,50%,100%)'>IGNORE</p>"),
+            ("", "<p style='color:rgb(0 0 0 / 0)'>IGNORE</p>"),
             ("", "<font color='FFFFFF'>IGNORE</font>"),
             (
                 "",
@@ -1683,6 +1785,43 @@ mod tests {
             let (b, h) = blocks(&format!("<style>{css}</style>{body}"));
             assert!(format!("{b:?}").contains("Texto"), "{css} {body}");
             assert_eq!(h, 0, "{css} {body}");
+        }
+    }
+
+    #[test]
+    fn nearly_invisible_text_is_kept_and_reported() {
+        for (html, faint) in [
+            ("<p style='color:#e6e6e6'>Texto</p>", 1),
+            ("<p style='color:yellow'>Texto</p>", 1),
+            ("<p style='color:rgba(0,0,0,.08)'>Texto</p>", 1),
+            ("<p style='color:rgb(0 0 0 / 8%)'>Texto</p>", 1),
+            ("<p style='color:hsl(0, 0%, 90%)'>Texto</p>", 1),
+            ("<p style='color:hsl(240 100% 50%)'>Texto</p>", 0),
+            ("<p style='color:#00000014'>Texto</p>", 1),
+            (
+                "<div style='background:#222'><p style='color:#333'>Texto</p></div>",
+                1,
+            ),
+            (
+                "<style>.f{color:#e6e6e6}</style><table><tr><th>a</th></tr><tr><td class='f'>Texto</td></tr></table>",
+                1,
+            ),
+            ("<p style='color:#e6e6e6'>Texto <b>y más</b></p>", 2),
+            ("<p style='color:#ccc'>Texto</p>", 0),
+            ("<p style='color:rgba(0,0,0,.6)'>Texto</p>", 0),
+            (
+                "<div style='background:#222'><p style='color:#e6e6e6'>Texto</p></div>",
+                0,
+            ),
+            (
+                "<div style='background:url(x)'><p style='color:#e6e6e6'>Texto</p></div>",
+                0,
+            ),
+            ("<p style='color:#e6e6e6'> </p><p>Texto</p>", 0),
+        ] {
+            let d = parse(html).unwrap();
+            assert!(format!("{:?}", d.nodes).contains("Texto"), "{html}");
+            assert_eq!((d.hidden, d.faint), (0, faint), "{html}");
         }
     }
 

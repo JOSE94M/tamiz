@@ -20,7 +20,7 @@
 //! Luego: líneas → párrafos, cabeceras/pies repetidos, números de página y
 //! encabezados por tamaño de letra.
 
-use crate::doc::{Block, Doc, Node};
+use crate::doc::{Block, Doc, Node, faint, luminance};
 use crate::error::{Res, TzError};
 use crate::formats::pdf_inflate::{Inflate, prescan_load_streams};
 use crate::safety::Limits;
@@ -116,12 +116,13 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     let mut col = Collector::default();
     let mut data = Vec::with_capacity(pages.len());
     let mut ocr_layer = false;
+    let mut faint_pages = Vec::new();
     for &(num, pid) in &pages {
         let info = rewrite_page(&pdf, pid, &off_ocgs);
         let (crop, has_image) = (info.crop, info.has_image);
         col.start(crop);
         if let Some((sid, original)) = install_page(&mut pdf, pid, info) {
-            let before = col.hidden;
+            let before = (col.hidden, col.faint);
             let read = |col: &mut Collector| {
                 // Una fuente que falla puede interrumpir esta página.
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -132,7 +133,7 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
             if col.is_scan_with_ocr() {
                 // Segunda lectura, ya sabiendo dónde están las imágenes.
                 col.ocr = std::mem::take(&mut col.images);
-                col.hidden = before;
+                (col.hidden, col.faint) = before;
                 col.restart();
                 read(&mut col);
             }
@@ -141,6 +142,9 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
                 *page = original;
             }
             pdf.objects.remove(&sid);
+            if col.faint > before.1 {
+                faint_pages.push(num);
+            }
         }
         let ocr = col.ocr_chars > 0;
         ocr_layer |= ocr;
@@ -157,6 +161,8 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     let mut doc = Doc::new("pdf", "application/pdf");
     doc.pages = pages.len() as u32;
     doc.hidden = col.hidden;
+    doc.faint = col.faint;
+    doc.faint_pages = faint_pages;
     doc.needs_ocr = data
         .iter()
         .any(|p| p.has_image && !p.ocr && p.visible_chars < SCAN_MAX_CHARS);
@@ -760,7 +766,8 @@ impl<'a> Rewriter<'a> {
             _ if vis => 1.0,
             _ => 0.0,
         };
-        self.emit("sc", reals(&[TEXT_MARK, vis, c[0], c[1], c[2]]));
+        let alpha = if fill_vis { gs.fill_a } else { gs.stroke_a };
+        self.emit("sc", reals(&[TEXT_MARK, vis, c[0], c[1], c[2], alpha]));
         self.emit("f", vec![]);
         self.out.push(show);
     }
@@ -950,12 +957,17 @@ struct Collector {
     mode3_chars: usize,
     ocr_chars: usize,
     color: Option<[f32; 3]>,
+    /// Opacidad del texto.
+    alpha: f32,
     cur: Option<Line>,
     lines: Vec<Line>,
     visible: usize,
     /// y de la racha oculta en curso (para contar una vez por fragmento).
     run: Option<f64>,
     hidden: u32,
+    /// Como `run`, para el texto que apenas se ve.
+    faint_run: Option<f64>,
+    faint: u32,
 }
 
 impl Collector {
@@ -974,6 +986,8 @@ impl Collector {
         self.mode3 = false;
         self.vis = true;
         self.color = None;
+        self.alpha = 1.0;
+        self.faint_run = None;
         self.cur = None;
         self.lines.clear();
         self.visible = 0;
@@ -1017,17 +1031,14 @@ impl Collector {
         !(x >= c[0] - 1.0 && x <= c[2] + 1.0 && y >= c[1] - 1.0 && y <= c[3] + 1.0)
     }
 
-    /// El color del texto coincide con el del fondo bajo el glifo (último
-    /// rectángulo relleno que lo contiene, o el papel blanco).
-    fn same_as_background(&self, x: f64, y: f64) -> bool {
-        let Some(tc) = self.color else { return false };
-        let bg = self
-            .rects
+    /// Color del fondo bajo el glifo: el último rectángulo relleno que lo
+    /// contiene, o el papel blanco. `None` si no se sabe.
+    fn background(&self, x: f64, y: f64) -> Option<[f32; 3]> {
+        self.rects
             .iter()
             .rev()
             .find(|(r, _)| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
-            .map_or(Some(WHITE), |r| r.1);
-        bg.is_some_and(|bg| (0..3).all(|i| (tc[i] - bg[i]).abs() < 0.08))
+            .map_or(Some(WHITE), |r| r.1)
     }
 }
 
@@ -1113,11 +1124,12 @@ impl OutputDev for Collector {
         color: &[f64],
         path: &PdfPath,
     ) -> Result<(), OutputError> {
-        if color.len() == 5 && color[0] == TEXT_MARK as f64 {
+        if color.len() == 6 && color[0] == TEXT_MARK as f64 {
             self.mode3 = color[1] > 1.5;
             self.vis = !self.mode3 && color[1] > 0.5;
             self.color =
                 (color[2] >= 0.0).then(|| [color[2] as f32, color[3] as f32, color[4] as f32]);
+            self.alpha = color[5] as f32;
             return Ok(());
         }
         let c = (color.len() == 3 && color[0] >= 0.0)
@@ -1174,8 +1186,9 @@ impl OutputDev for Collector {
         let xs = fs * trm.m11.hypot(trm.m12);
         let ys = fs * trm.m21.hypot(trm.m22);
         let blank = ch.chars().all(char::is_whitespace);
-        let unseen =
-            !(ys >= 1.0) || !(xs >= 0.5) || self.outside(x, y) || self.same_as_background(x, y);
+        let pair = self.color.zip(self.background(x, y));
+        let same = pair.is_some_and(|(c, bg)| (0..3).all(|i| (c[i] - bg[i]).abs() < 0.08));
+        let unseen = !(ys >= 1.0) || !(xs >= 0.5) || self.outside(x, y) || same;
         let ocr = self.mode3
             && self
                 .ocr
@@ -1201,6 +1214,15 @@ impl OutputDev for Collector {
         }
         if !blank {
             self.run = None;
+            // Una capa OCR no se ve nunca: su color no dice nada.
+            let dim = !self.mode3
+                && pair.is_some_and(|(c, bg)| {
+                    let seen = [0, 1, 2].map(|i| bg[i] + (c[i] - bg[i]) * self.alpha);
+                    faint(luminance(seen), luminance(bg))
+                });
+            let same_run = |ry: f64| (ry - y).abs() <= 0.5 * ys.max(1.0);
+            self.faint += u32::from(dim && !self.faint_run.is_some_and(same_run));
+            self.faint_run = dim.then_some(y);
         }
         let adv = width * xs;
         let end = if adv.is_finite() { x + adv.max(0.0) } else { x };
@@ -2371,6 +2393,37 @@ mod tests {
             "Q BT /F1 12 Tf 72 700 Td (Sello) Tj ET",
         ]);
         assert_eq!((all_text(&d).trim(), d.hidden), ("Sello", 0));
+    }
+
+    #[test]
+    fn pdf_nearly_invisible_text_is_kept_and_reported() {
+        let text = |set: &str| format!("BT /F1 12 Tf {set} 72 700 Td (Recomienda pagar hoy) Tj ET");
+        for (ops, faint) in [
+            (text("0.9 g"), 1),
+            (text("1 1 0 rg"), 1),
+            (text("0.8 g"), 0),
+            (text("0 g"), 0),
+            // Oscuro sobre oscuro; y el mismo gris claro sobre oscuro, legible.
+            (format!("0 g 0 600 600 200 re f {}", text("0.1 g")), 1),
+            (format!("0 g 0 600 600 200 re f {}", text("0.9 g")), 0),
+            // Dos líneas, dos fragmentos.
+            (
+                format!(
+                    "{} BT /F1 12 Tf 0.9 g 72 500 Td (Otra) Tj ET",
+                    text("0.9 g")
+                ),
+                2,
+            ),
+        ] {
+            let d = pages_of(&[&text("0 g").replace("pagar", "no"), &ops]);
+            assert!(all_text(&d).contains("pagar hoy"), "{ops}");
+            assert_eq!((d.hidden, d.faint), (0, faint), "{ops}");
+            assert_eq!(
+                d.faint_pages,
+                if faint > 0 { vec![2] } else { vec![] },
+                "{ops}"
+            );
+        }
     }
 
     #[test]

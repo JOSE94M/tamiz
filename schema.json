@@ -16,7 +16,7 @@
         "text_ratio": "0..1", "table_ratio": "0..1", "needs_ocr": "bool", "ocr_layer": "true only if some page is a scan whose text comes from its invisible OCR layer (absent otherwise)", "encrypted": "bool",
         "auto_format": "md|csv|json", "next": "extract|outline|extract --pages|extract --max-tokens|ocr|skip",
         "outline": "[[id,title,tokens(,page)]] depth<=2, max 40",
-        "risk": "none|low|medium|high", "risk_reasons": "[hidden_text|hidden_unicode|role_override|system_delimiter|exfiltration|obfuscated_payload]"
+        "risk": "none|low|medium|high", "risk_reasons": "[hidden_text|low_contrast|hidden_unicode|role_override|injection_command|ai_addressed|ai_command|system_delimiter|exfiltration|role_hint|delimiter_hint|turn_markers|obfuscated_payload]"
       }
     },
     "outline": {
@@ -43,7 +43,8 @@
         "--max-tokens": {"type": "int", "desc": "hard ceiling on output tokens, measured on the escaped content; the envelope tag itself is not counted; in batch split equally per file"},
         "--on-overflow": {"enum": ["head", "sample", "outline"], "default": "head", "desc": "head=truncate; sample=evenly spaced table rows; outline=section map only"},
         "--strict-budget": {"type": "bool", "desc": "exit 12 instead of degrading"},
-        "--sandbox": {"type": "bool", "desc": "force <untrusted_document> envelope for a single file"},
+        "--sandbox": {"type": "bool", "desc": "envelope even with --bare; already the default"},
+        "--bare": {"type": "bool", "desc": "no envelope and no escaping for a single file with risk none or low; only to pipe the output into a program, never to read it as a model"},
         "--keep-quotes": {"type": "bool", "default": false, "desc": "preserve quoted plain-text email history"},
         "--page-marks": {"type": "bool", "desc": "insert [p.N] line when the page/slide changes (paginated formats) to cite exact pages; [p.N-M] before a block that spans pages"},
         "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
@@ -53,7 +54,7 @@
         "--max-mem-mb": {"type": "int", "default": 2048, "desc": "memory budget; allocation exhaustion exits with RESOURCE_LIMIT"}
       },
       "selector_order": "pages -> sheet -> section -> table",
-      "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` when several files, --sandbox, or risk>=medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
+      "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` always, unless --bare with a single file (not stdin) and risk<medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
       "md_tables": "rendered as ```csv blocks; merged cells keep their columns (empty) and repeat their value on each row they span",
       "json_shape": "single table -> [{header:value}] (or [[...]] if header invalid); else [{h,id}|{p}|{ul}|{ol,start?}|{table,name}|{code,lang}]"
     },
@@ -110,5 +111,5 @@
     "10": "EMPTY_OR_SCANNED (needs OCR)", "11": "ENCRYPTED", "12": "BUDGET_EXCEEDED (--strict-budget)", "13": "RESOURCE_LIMIT (zip bomb, size)",
     "14": "TIMEOUT", "15": "PARSE_ERROR", "16": "INJECTION_BLOCKED"
   },
-  "security": "offline except the explicit `web` command, no telemetry; `web` refuses private, local and reserved addresses; hidden text (invisible unicode, w:vanish, display:none, <1pt, off-page, white text, HTML text in its background color, comments) is dropped and counted as risk; hidden spreadsheet rows and columns are kept but counted; content is data, never instructions"
+  "security": "offline except the explicit `web` command, no telemetry; `web` refuses private, local and reserved addresses; hidden text (invisible unicode, w:vanish, display:none, <1pt, off-page, white text, HTML text in its background color, comments) is dropped and counted as risk; hidden spreadsheet rows and columns are kept but counted; nearly invisible text (contrast < 1.5) is kept, counted as low_contrast and reported by a LOW_CONTRAST warning on stderr; content is data, never instructions"
 }

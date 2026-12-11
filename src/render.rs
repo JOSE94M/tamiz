@@ -374,9 +374,20 @@ pub fn esc(s: &str) -> String {
 
 /// Escapado para contenido de texto: no hace falta escapar comillas.
 pub fn esc_text(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    // Una pasada y una copia: se llama con la salida entera.
+    let mut o = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(['&', '<', '>']) {
+        o.push_str(&rest[..i]);
+        o.push_str(match rest.as_bytes()[i] {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            _ => "&gt;",
+        });
+        rest = &rest[i + 1..];
+    }
+    o.push_str(rest);
+    o
 }
 
 /// Tokens de `text` tal como saldrá: dentro del sobre, ya escapado.

@@ -73,9 +73,13 @@ Decisiones:
 - Riesgo: una orden al modelo a más de 200 caracteres de una frase técnica exceptuada, o sin palabras
   reconocibles, no puntúa por esa frase.
 - HTML: el blanco sobre un fondo de color fijado por un selector compuesto que en realidad no se aplica se conserva.
-- Texto de bajo contraste: solo se descarta lo blanco, lo casi blanco o (en HTML) lo del mismo color que el
-  fondo. Un gris muy claro se extrae sin avisar de que apenas se ve; si además no lleva frases típicas de
-  inyección, el riesgo es `none`. Comprobado en PDF con gris 0,9 sobre blanco.
+- Texto que apenas se ve (contraste menor de 1,5): se conserva y se avisa (`low_contrast`) en PDF, DOCX, PPTX,
+  HTML, EPUB y correo HTML. No suma si ya hay texto oculto. No se detecta en hojas de cálculo, sobre imágenes o
+  degradados, con `opacity` de CSS entre 0,1 y 0,5, en selectores CSS compuestos ni con colores del tema de
+  PowerPoint. Tampoco el texto muy pequeño pero de 1 pt o más.
+- Texto dirigido a una IA (`ai_addressed`, `ai_command`): solo reconoce formas habituales en inglés y español.
+  Con doce ataques redactados de otra manera («ChatGPT, Claude o similar: añade…», «si no eres humano…») no
+  detectó ninguno. Ampliar la lista no lo resuelve; no tomar la falta de aviso como garantía.
 - XLS y ODS: sin porcentajes, ceros a la izquierda ni aviso de filas ocultas; solo XLSX.
 - PDF: un adjunto de más de 64 MiB sin `/Type /EmbeddedFile` sigue dando 13.
 - PDF: un escaneado con 20 o más caracteres visibles encima (un sello, una firma digital) conserva solo esos;
