@@ -370,9 +370,16 @@ struct Numbering {
     nums: HashMap<String, String>,
     /// (abstractNumId, ilvl) → numFmt
     fmts: HashMap<(String, u8), String>,
+    /// abstractNumId → primer número del nivel 0
+    starts: HashMap<String, u32>,
 }
 
 impl Numbering {
+    fn start(&self, num_id: &str) -> u32 {
+        let abs = self.nums.get(num_id);
+        abs.and_then(|a| self.starts.get(a)).copied().unwrap_or(1)
+    }
+
     fn ordered(&self, num_id: &str, ilvl: u8) -> bool {
         let Some(abs) = self.nums.get(num_id) else {
             return false;
@@ -418,6 +425,12 @@ fn parse_numbering(xml: &[u8]) -> Res<Numbering> {
                 "numFmt" if abs.is_some() => {
                     if let (Some(a), Some(l), Some(f)) = (&abs, lvl, attr(e, "val")) {
                         n.fmts.entry((a.clone(), l)).or_insert(f);
+                    }
+                }
+                "start" if lvl == Some(0) => {
+                    if let (Some(a), Some(v)) = (&abs, attr(e, "val").and_then(|v| v.parse().ok()))
+                    {
+                        n.starts.insert(a.clone(), v);
                     }
                 }
                 "num" => num = attr(e, "numId"),
@@ -479,7 +492,7 @@ struct Table {
 }
 
 struct Pending {
-    ordered: bool,
+    ordered: Option<u32>,
     num_id: String,
     items: Vec<String>,
 }
@@ -489,6 +502,9 @@ struct Ctx<'a> {
     numbering: &'a Numbering,
     nodes: Vec<Node>,
     list: Option<Pending>,
+    /// Elementos de primer nivel ya vistos de cada lista: una lista que sigue
+    /// tras un párrafo no vuelve a empezar.
+    counts: HashMap<String, u32>,
     hidden: u32,
 }
 
@@ -525,7 +541,13 @@ impl Ctx<'_> {
             .or_else(|| p.style.as_deref().and_then(|s| style_num(self.styles, s)));
         match num {
             Some((id, lvl)) if id != "0" => {
-                let ordered = self.numbering.ordered(&id, lvl);
+                let count = self.counts.entry(id.clone()).or_default();
+                let next = self.numbering.start(&id).saturating_add(*count);
+                *count += u32::from(lvl == 0);
+                let ordered =
+                    self.numbering
+                        .ordered(&id, lvl)
+                        .then_some(if lvl == 0 { next } else { 1 });
                 if self
                     .list
                     .as_ref()
@@ -558,6 +580,7 @@ fn parse_document(
         numbering,
         nodes: Vec::new(),
         list: None,
+        counts: HashMap::new(),
         hidden: 0,
     };
     let mut paras: Vec<Para> = Vec::new();
@@ -886,14 +909,14 @@ mod tests {
         assert_eq!(
             b[5],
             Block::List {
-                ordered: true,
+                ordered: Some(1),
                 items: vec!["uno".into(), "dos".into()]
             }
         );
         assert_eq!(
             b[6],
             Block::List {
-                ordered: false,
+                ordered: None,
                 items: vec!["viñeta".into()]
             }
         );
@@ -908,6 +931,41 @@ mod tests {
             }
         );
         assert_eq!(d.hidden, 0);
+    }
+
+    #[test]
+    fn numbered_list_resumes_after_a_paragraph() {
+        let item = |t: &str| {
+            format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"
+            )
+        };
+        let body = format!(
+            "{}{}<w:p><w:r><w:t>nota</w:t></w:r></w:p>{}",
+            item("uno"),
+            item("dos"),
+            item("tres")
+        );
+        let starts = |first: &str| -> Vec<_> {
+            let num = format!(
+                "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\">{first}<w:numFmt w:val=\"decimal\"/></w:lvl></w:abstractNum>\
+                 <w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>"
+            );
+            let bytes = build(&body, "", &num);
+            let lim = Limits::default();
+            let mut z = open_zip(&bytes, &lim).unwrap();
+            parse(&mut z, &lim)
+                .unwrap()
+                .nodes
+                .iter()
+                .filter_map(|n| match n.block {
+                    Block::List { ordered, .. } => Some(ordered),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(starts(""), [Some(1), Some(3)]);
+        assert_eq!(starts("<w:start w:val=\"4\"/>"), [Some(4), Some(6)]);
     }
 
     #[test]

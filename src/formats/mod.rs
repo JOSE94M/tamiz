@@ -82,15 +82,22 @@ pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
     }
     if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
         // OOXML cifrado = contenedor OLE con el flujo "EncryptedPackage".
-        let needle: Vec<u8> = "EncryptedPackage"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        if bytes.windows(needle.len()).any(|w| w == needle.as_slice()) {
+        let has = |stream: &str| {
+            let name: Vec<u8> = stream.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            bytes.windows(name.len()).any(|w| w == name.as_slice())
+        };
+        if has("EncryptedPackage") {
             return Err(TzError::encrypted());
         }
         if ext == "xls" {
             return sheet::parse(bytes, SheetKind::Xls, lim);
+        }
+        if ext == "msg" || has("__substg1.0_") {
+            return Err(TzError::new(
+                Code::Unsupported,
+                "unsupported format: Outlook message (.msg)",
+                "save the message as .eml or .txt and retry",
+            ));
         }
         return Err(unsupported("legacy OLE document (.doc/.ppt)"));
     }
@@ -118,16 +125,32 @@ pub fn parse(path: &Path, bytes: &[u8], lim: &Limits) -> Res<Doc> {
         .collect::<String>()
         .to_ascii_lowercase();
     match ext.as_str() {
-        "html" | "htm" | "xhtml" => html::parse(&text),
+        "html" | "htm" | "xhtml" | "email" => html::parse(&text),
         "csv" => data::csv(&text, b','),
         "tsv" | "tab" => data::csv(&text, b'\t'),
         "json" => data::json(&text),
         "md" | "markdown" | "mdx" => text::parse(&text, true),
-        _ if lower_head.contains("<!doctype html") || lower_head.contains("<html") => {
+        _ if lower_head.contains("<!doctype html")
+            || lower_head.contains("<html")
+            || html_fragment(&lower_head) =>
+        {
             html::parse(&text)
         }
         _ => text::parse(&text, false),
     }
+}
+
+/// Un trozo de HTML sin cabecera (plantillas de correo): empieza por una de
+/// las etiquetas con las que se maqueta.
+fn html_fragment(lower: &str) -> bool {
+    let Some(rest) = lower.trim_start().strip_prefix('<') else {
+        return false;
+    };
+    let name = rest.split(|c: char| !c.is_ascii_alphanumeric()).next();
+    matches!(
+        name,
+        Some("table" | "div" | "p" | "body" | "head" | "center" | "style" | "span")
+    ) && rest.contains('>')
 }
 
 /// UTF-8 (con o sin BOM), UTF-16 con BOM, o Windows-1252 si no hay bytes NUL.

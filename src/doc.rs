@@ -9,7 +9,8 @@ pub enum Block {
     },
     Para(String),
     List {
-        ordered: bool,
+        /// Número del primer elemento; `None` si es de viñetas.
+        ordered: Option<u32>,
         items: Vec<String>,
     },
     /// `rows[0]` es la cabecera cuando existe. `name`: nombre de hoja o título.
@@ -28,6 +29,8 @@ pub struct Node {
     pub block: Block,
     /// Página (desde 1); 0 si el formato no es paginado.
     pub page: u32,
+    /// Última página del bloque: mayor que `page` si continúa tras un salto.
+    pub page_end: u32,
     /// Id jerárquico de sección ("3.2") solo en encabezados; vacío en el resto.
     pub sid: String,
 }
@@ -37,6 +40,7 @@ impl Node {
         Node {
             block,
             page: 0,
+            page_end: 0,
             sid: String::new(),
         }
     }
@@ -44,6 +48,7 @@ impl Node {
         Node {
             block,
             page,
+            page_end: page,
             sid: String::new(),
         }
     }

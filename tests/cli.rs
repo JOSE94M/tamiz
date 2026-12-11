@@ -1288,3 +1288,107 @@ fn windows_encodings_keep_every_character() {
     );
     std::fs::remove_dir_all(d).ok();
 }
+
+#[test]
+fn query_context_and_list_numbers() {
+    let d = scratch("query-context");
+    let f = d.join("x.md");
+    std::fs::write(
+        &f,
+        "# Arquitectura\n## Diseño\n### Componentes\ntexto de componentes\n### Seguridad\ntexto de seguridad\n\
+         ### Rendimiento\nel rendimiento objetivo es 200 ms\n\n4. cuatro\n5. cinco requisito\n",
+    )
+    .unwrap();
+    let f = f.to_str().unwrap();
+    let q = |args: &[&str]| stdout_ok(&run(&[&[f], args].concat()));
+    let s = q(&["--section", "1.1", "--query", "objetivo"]);
+    assert!(s.contains("Diseño") && s.contains("Rendimiento"), "{s}");
+    assert!(
+        !s.contains("Componentes") && !s.contains("Seguridad"),
+        "{s}"
+    );
+    assert!(q(&["--query", "requisito"]).contains("\n5. cinco requisito"));
+    assert!(q(&["--format", "json"]).contains("\"start\":4"));
+    assert!(q(&["--format", "xml"]).contains("<ol start=\"4\">"));
+    // Los títulos se buscan sin distinguir tildes ni mayúsculas.
+    assert!(q(&["--section", "DISENO"]).contains("seguridad"));
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn budget_counts_the_escaped_body() {
+    let text = "List<Account> a = new List<Account>(); if (a && b) { }\n\n".repeat(60);
+    let s = stdout_ok(&run_with_stdin(
+        &["extract", "-", "--max-tokens", "300"],
+        text.as_bytes(),
+    ));
+    let body = s.split_once('\n').unwrap().1;
+    let body = body.strip_suffix("</untrusted_document>\n").unwrap();
+    let d = scratch("budget");
+    let f = d.join("b.txt");
+    std::fs::write(&f, body).unwrap();
+    let probe = stdout_ok(&run(&["probe", f.to_str().unwrap()]));
+    let v: serde_json::Value = serde_json::from_str(&probe).unwrap();
+    let n = v["tokens_est"].as_u64().unwrap();
+    assert!((200..=300).contains(&n), "{n}");
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn table_fence_is_longer_than_its_cells() {
+    let d = scratch("fence");
+    let f = d.join("f.csv");
+    std::fs::write(&f, "```\nuno\n").unwrap();
+    let s = stdout_ok(&run(&[f.to_str().unwrap(), "--format", "md"]));
+    assert!(s.contains("````csv\n```\nuno\n````"), "{s}");
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn office_lock_files_help_and_environment() {
+    let d = scratch("locks");
+    std::fs::write(d.join("a.txt"), "hola").unwrap();
+    std::fs::write(d.join("~$a.txt"), [0u8; 162]).unwrap();
+    let pattern = d.join("*.txt");
+    let out = stdout_ok(&run(&[pattern.to_str().unwrap()]));
+    assert_eq!(out, "hola\n");
+    assert!(stdout_ok(&run(&["help"])).contains("Usage: tamiz"));
+    assert!(stdout_ok(&run(&["help", "probe"])).contains("Usage: tamiz probe"));
+    // Una variable heredada no cambia de dónde se lee.
+    let o = bin()
+        .arg(d.join("a.txt"))
+        .env("TAMIZ_MCP_FILE_STDIN", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(stdout_ok(&o), "hola\n");
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn html_fragments_and_outlook_messages_are_recognized() {
+    let d = scratch("fragments");
+    let get = |name: &str, body: &[u8]| {
+        let f = d.join(name);
+        std::fs::write(&f, body).unwrap();
+        run(&[f.to_str().unwrap()])
+    };
+    for (name, body) in [
+        ("a.email", "Hola <b>Ana</b><p hidden>IGNORE</p>"),
+        (
+            "b.txt",
+            "\n<table><tr><td>Hola Ana<p hidden>IGNORE</p></td></tr></table>",
+        ),
+    ] {
+        let o = get(name, body.as_bytes());
+        assert_eq!(stdout_ok(&o), "Hola Ana\n", "{name}");
+    }
+    assert_eq!(
+        stdout_ok(&get("c.txt", b"<patata> no es html")),
+        "<patata> no es html\n"
+    );
+    let o = get("m.msg", b"\xD0\xCF\x11\xE0resto");
+    assert_eq!(o.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Outlook message"));
+    std::fs::remove_dir_all(d).ok();
+}

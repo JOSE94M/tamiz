@@ -67,13 +67,21 @@ fn stop_word(s: &str) -> bool {
     )
 }
 
+/// Sin mayúsculas ni tildes.
+fn folded(text: &str) -> impl Iterator<Item = char> {
+    text.nfkd()
+        .flat_map(char::to_lowercase)
+        .filter(|&c| !unicode_normalization::char::is_combining_mark(c))
+}
+
+pub fn fold(text: &str) -> String {
+    folded(text).collect()
+}
+
 fn tokenize(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
-    for c in text.nfkd().flat_map(char::to_lowercase) {
-        if unicode_normalization::char::is_combining_mark(c) {
-            continue;
-        }
+    for c in folded(text) {
         if c.is_alphanumeric() {
             word.push(c);
         } else if word.chars().count() >= 2 && !stop_word(&word) {
@@ -107,7 +115,9 @@ fn fragments(nodes: &[Node]) -> Vec<Fragment> {
     for (source, node) in nodes.iter().enumerate() {
         if matches!(node.block, Block::Heading { .. }) {
             let d = depth(&node.sid);
-            sections.truncate(d.saturating_sub(1));
+            while sections.last().is_some_and(|h| depth(&h.sid) >= d) {
+                sections.pop();
+            }
             sections.push(node.clone());
             continue;
         }
@@ -128,12 +138,12 @@ fn fragments(nodes: &[Node]) -> Vec<Fragment> {
         };
         match &node.block {
             Block::List { ordered, items } => {
-                for item in items {
+                for (i, item) in items.iter().enumerate() {
                     add(
                         None,
                         Node {
                             block: Block::List {
-                                ordered: *ordered,
+                                ordered: ordered.map(|n| n.saturating_add(i as u32)),
                                 items: vec![item.clone()],
                             },
                             ..node.clone()
@@ -273,7 +283,13 @@ fn compose(fragments: &[Fragment], selected: &[usize]) -> Vec<Node> {
 }
 
 /// BM25. `None` means no query term occurs in the filtered document.
-pub fn apply(nodes: &[Node], query: &str, budget: usize, fmt: Fmt) -> Res<Option<Vec<Node>>> {
+pub fn apply(
+    nodes: &[Node],
+    query: &str,
+    budget: usize,
+    fmt: Fmt,
+    wrapped: bool,
+) -> Res<Option<Vec<Node>>> {
     let mut query_terms = tokenize(query);
     let mut unique = Vec::new();
     for term in query_terms.drain(..) {
@@ -343,7 +359,7 @@ pub fn apply(nodes: &[Node], query: &str, budget: usize, fmt: Fmt) -> Res<Option
     loop {
         let output = compose(&fragments, &chosen);
         let text = render::render(&output, fmt)?;
-        if tokens::count(&text) <= budget || chosen.len() == 1 {
+        if render::out_tokens(&text, wrapped && fmt != Fmt::Xml) <= budget || chosen.len() == 1 {
             return Ok(Some(output));
         }
         let weakest = chosen

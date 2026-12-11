@@ -82,7 +82,7 @@ pub fn json(text: &str) -> Res<Doc> {
             if !items.is_empty() && items.iter().all(|v| !v.is_object() && !v.is_array()) =>
         {
             Block::List {
-                ordered: false,
+                ordered: None,
                 items: items.iter().map(cell).collect(),
             }
         }
@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(
             blocks(&d),
             [Block::List {
-                ordered: false,
+                ordered: None,
                 items: vec!["uno".into(), "2".into(), String::new(), "false".into()]
             }]
         );

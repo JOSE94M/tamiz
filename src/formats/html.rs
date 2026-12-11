@@ -872,7 +872,10 @@ impl W<'_> {
                 self.collect_list(el, &mut items, 0);
                 if !items.is_empty() {
                     self.nodes.push(Node::new(Block::List {
-                        ordered: name == "ol",
+                        ordered: (name == "ol").then(|| {
+                            let start = el.value().attr("start");
+                            start.and_then(|s| s.trim().parse().ok()).unwrap_or(1)
+                        }),
                         items,
                     }));
                 }
@@ -1214,14 +1217,14 @@ mod tests {
         assert_eq!(
             b[3],
             Block::List {
-                ordered: false,
+                ordered: None,
                 items: vec!["a".into(), "b".into(), "c".into()]
             }
         );
         assert_eq!(
             b[4],
             Block::List {
-                ordered: true,
+                ordered: Some(1),
                 items: vec!["x".into()]
             }
         );
@@ -1447,7 +1450,7 @@ mod tests {
             },
             Block::Para("Hola".into()),
             Block::List {
-                ordered: false,
+                ordered: None,
                 items: vec!["Producto".into()],
             },
         ];

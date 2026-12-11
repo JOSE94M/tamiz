@@ -166,10 +166,10 @@ pub fn call(root: &Path, params: &Value) -> Result<Value, String> {
         let mut command = Command::new(exe);
         command
             .arg(cmd)
+            .arg("--mcp-child")
             .args(flags)
             .arg("--")
             .arg(path)
-            .env("TAMIZ_MCP_FILE_STDIN", "1")
             .stdin(file);
         execute(command)
     });

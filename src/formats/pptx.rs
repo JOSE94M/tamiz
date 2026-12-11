@@ -407,8 +407,8 @@ struct Item {
 
 struct Para {
     text: String,
-    /// `Some(ordered)` si es elemento de lista.
-    bullet: Option<bool>,
+    /// `Some` si es elemento de lista; dentro, su número inicial si va numerada.
+    bullet: Option<Option<u32>>,
 }
 
 fn xfrm_of(sh: &El) -> Option<&El> {
@@ -601,7 +601,7 @@ fn group(paras: Vec<Para>) -> Vec<Block> {
             None => out.push(Block::Para(p.text)),
             Some(ord) => {
                 if let Some(Block::List { ordered, items }) = out.last_mut()
-                    && *ordered == ord
+                    && ordered.is_some() == ord.is_some()
                 {
                     items.push(p.text);
                     continue;
@@ -648,10 +648,11 @@ fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, hidden: &mut u32) -> Vec<
         let ppr = p.child("pPr");
         let has = |n: &str| ppr.is_some_and(|q| q.child(n).is_some());
         let lvl = ppr.map_or(0, |q| num(q, "lvl", 0));
-        let bullet = if has("buAutoNum") {
-            Some(true)
+        let auto = ppr.and_then(|q| q.child("buAutoNum"));
+        let bullet = if let Some(auto) = auto {
+            Some(Some(num(auto, "startAt", 1).max(1) as u32))
         } else if has("buChar") || has("buBlip") || lvl > 0 || (body_ph && !has("buNone")) {
-            Some(false)
+            Some(None)
         } else {
             None
         };
@@ -816,7 +817,7 @@ mod tests {
                 (
                     1,
                     Block::List {
-                        ordered: false,
+                        ordered: None,
                         items: vec!["uno".into(), "dos".into()]
                     }
                 ),
@@ -839,11 +840,11 @@ mod tests {
             vec![
                 Block::Para("Hola & adios fin".into()),
                 Block::List {
-                    ordered: false,
+                    ordered: None,
                     items: vec!["a".into(), "b".into()]
                 },
                 Block::List {
-                    ordered: true,
+                    ordered: Some(1),
                     items: vec!["c".into(), "d".into()]
                 },
                 Block::Para("cierre".into()),

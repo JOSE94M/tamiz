@@ -30,11 +30,11 @@ fn text<'a>(part: &MessagePart<'a>, lim: &Limits) -> Res<Cow<'a, str>> {
     if !problems.is_empty() || !part.has_known_transfer_encoding() {
         return Err(malformed());
     }
+    // Una etiqueta desconocida se lee como UTF-8 o, si no lo es, Windows-1252.
     let charset = part
         .content_type()
         .and_then(|c| c.attribute("charset"))
-        .map(|c| Charset::from_label(c.as_bytes()).ok_or_else(malformed))
-        .transpose()?
+        .and_then(|c| Charset::from_label(c.as_bytes()))
         .unwrap_or_default();
     // Camino UTF-8 sin expansión. Para los demás charsets se reserva un límite
     // superior conservador: hasta cuatro bytes UTF-8 por byte de entrada.
@@ -47,54 +47,112 @@ fn text<'a>(part: &MessagePart<'a>, lim: &Limits) -> Res<Cow<'a, str>> {
         if (decoded.len() as u64).saturating_mul(4) > cap {
             return Err(limit());
         }
-        let (s, bad) = charset.decode_checked(&decoded);
-        if bad {
-            return Err(malformed());
-        }
-        Cow::Owned(s.into_owned())
+        // Un byte no válido no impide leer el resto.
+        Cow::Owned(if charset == Charset::Utf8 {
+            super::decode_text(&decoded).ok_or_else(malformed)?
+        } else {
+            charset.decode_checked(&decoded).0.into_owned()
+        })
     };
     lim.read_total.set(lim.read_total.get() + out.len() as u64);
     Ok(out)
 }
 
-fn thread_start(line: &str) -> bool {
-    line.eq_ignore_ascii_case("-----Original Message-----")
-        || (line.starts_with("El ") && line.ends_with(" escribió:"))
+/// Principio del historial citado en `lines[0]`.
+#[derive(PartialEq)]
+enum Quote {
+    No,
+    /// `>` o una atribución («El … escribió:»): la cita son las líneas con `>`.
+    Marked,
+    /// Separador de Outlook: todo lo que sigue es el mensaje anterior.
+    Rest,
+}
+
+fn quote_start(lines: &[&str]) -> Quote {
+    let l = lines[0].trim();
+    if l.starts_with('>') || attribution(l) {
+        return Quote::Marked;
+    }
+    let dashed = l
+        .strip_prefix("-----")
+        .and_then(|r| r.strip_suffix("-----"));
+    let separator = dashed.is_some_and(|t| {
+        ["original message", "mensaje original"].contains(&t.trim().to_lowercase().as_str())
+    });
+    // Outlook sin separador: `De:` seguido de `Enviado:` o `Enviado el:`.
+    let field = |l: &str, names: [&str; 2]| names.iter().any(|n| l.trim().starts_with(n));
+    let header = field(l, ["De: ", "From: "])
+        && lines
+            .get(1)
+            .is_some_and(|n| field(n, ["Enviado", "Sent:"]) && n.contains(':'));
+    if separator || header {
+        Quote::Rest
+    } else {
+        Quote::No
+    }
+}
+
+fn attribution(l: &str) -> bool {
+    l.starts_with("El ") && l.ends_with(" escribió:")
+}
+
+/// Líneas que ocupa la cita que empieza en `lines[0]`; 0 si no es una cita.
+/// `marked`: más adelante hay líneas con `>`.
+fn quote_len(lines: &[&str], marked: bool) -> usize {
+    match quote_start(lines) {
+        Quote::No => return 0,
+        Quote::Rest => return lines.len(),
+        Quote::Marked => {}
+    }
+    let mut n = 1;
+    while n < lines.len() {
+        // Entre la atribución y la cita puede haber líneas en blanco.
+        let blank = lines[n..]
+            .iter()
+            .take_while(|l| l.trim().is_empty())
+            .count();
+        let after_attribution = attribution(lines[n - 1].trim());
+        let next = if after_attribution { n + blank } else { n };
+        match lines.get(next..).filter(|r| !r.is_empty()).map(quote_start) {
+            Some(Quote::Marked) => n = next + 1,
+            Some(Quote::Rest) => return lines.len(),
+            // Atribución sin ninguna línea con `>`: el cliente no marca la
+            // cita, así que es el resto del mensaje.
+            _ if n == 1 && after_attribution && !marked => {
+                return lines.len();
+            }
+            _ => break,
+        }
+    }
+    n
 }
 
 fn plain_nodes(s: &str, nodes: &mut Vec<Node>) {
-    let mut lines = s.lines().peekable();
-    while let Some(line) = lines.next() {
-        let mut tail = thread_start(line.trim());
-        if tail || line.trim_start().starts_with('>') {
-            let mut quoted = line.to_owned();
-            while let Some(next) =
-                lines.next_if(|l| tail || l.trim_start().starts_with('>') || thread_start(l.trim()))
-            {
-                tail |= thread_start(next.trim());
-                quoted.push('\n');
-                quoted.push_str(next);
-            }
+    let lines: Vec<&str> = s.lines().collect();
+    let last = lines.iter().rposition(|l| l.trim_start().starts_with('>'));
+    let mut i = 0;
+    while i < lines.len() {
+        let n = quote_len(&lines[i..], last.is_some_and(|m| m > i));
+        if n > 0 {
             // Code preserva líneas hasta después de finalize y del análisis de riesgo.
             nodes.push(Node::new(Block::Code {
                 lang: None,
-                text: quoted,
+                text: lines[i..i + n].join("\n"),
             }));
-        } else if !line.trim().is_empty() {
-            nodes.push(Node::new(Block::Para(line.to_owned())));
+        } else if !lines[i].trim().is_empty() {
+            nodes.push(Node::new(Block::Para(lines[i].to_owned())));
         }
+        i += n.max(1);
     }
 }
 
 pub fn collapse_quotes(nodes: &mut [Node]) {
     for node in nodes {
-        if let Block::Code { lang: None, text } = &node.block
-            && text
-                .lines()
-                .next()
-                .is_some_and(|l| l.trim_start().starts_with('>') || thread_start(l.trim()))
-        {
-            node.block = Block::Para(format!("[cita: {} líneas]", text.lines().count()));
+        if let Block::Code { lang: None, text } = &node.block {
+            let lines: Vec<&str> = text.lines().collect();
+            if !lines.is_empty() && quote_start(&lines) != Quote::No {
+                node.block = Block::Para(format!("[cita: {} líneas]", lines.len()));
+            }
         }
     }
 }

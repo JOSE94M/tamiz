@@ -79,8 +79,11 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
         .flat_map(|&(_, pid)| pdf.get_page_contents(pid))
         .collect();
     let mut content_bytes: BTreeMap<ObjectId, u64> = BTreeMap::new();
+    let attached = attachments(&pdf);
     for (id, obj) in &pdf.objects {
-        if let Object::Stream(st) = obj {
+        if let Object::Stream(st) = obj
+            && !attached.contains(id)
+        {
             let image = st.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
                 == Some(b"Image".as_slice());
             if !image || contents.contains(id) {
@@ -160,6 +163,52 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     doc.ocr_layer = ocr_layer;
     build(&mut doc, data);
     Ok(doc)
+}
+
+/// Flujos a los que solo se llega como adjunto (`/EF << /F … >>`): nunca se leen.
+fn attachments(pdf: &Document) -> BTreeSet<ObjectId> {
+    type Ids = BTreeSet<ObjectId>;
+    /// `false` si hay demasiado anidamiento para mirarlo todo.
+    fn refs(o: &Object, depth: usize, used: &mut Ids, attached: &mut Ids) -> bool {
+        let dict = match o {
+            Object::Reference(id) => {
+                used.insert(*id);
+                return true;
+            }
+            Object::Array(a) => {
+                return depth < 100 && a.iter().all(|o| refs(o, depth + 1, used, attached));
+            }
+            Object::Dictionary(d) => d,
+            Object::Stream(s) => &s.dict,
+            _ => return true,
+        };
+        depth < 100
+            && dict.iter().all(|(k, v)| match v {
+                // Solo con las claves de un adjunto: una fuente llamada `EF`
+                // sí se lee.
+                Object::Dictionary(files)
+                    if k.as_slice() == b"EF"
+                        && files.iter().all(|(k, v)| {
+                            matches!(k.as_slice(), b"F" | b"UF" | b"DOS" | b"Mac" | b"Unix")
+                                && matches!(v, Object::Reference(_))
+                        }) =>
+                {
+                    attached.extend(files.iter().filter_map(|(_, v)| v.as_reference().ok()));
+                    true
+                }
+                _ => refs(v, depth + 1, used, attached),
+            })
+    }
+    let (mut used, mut attached) = (Ids::new(), Ids::new());
+    if pdf
+        .objects
+        .values()
+        .all(|o| refs(o, 0, &mut used, &mut attached))
+    {
+        &attached - &used
+    } else {
+        Ids::new()
+    }
 }
 
 fn content_too_big() -> TzError {
@@ -982,6 +1031,47 @@ impl Collector {
     }
 }
 
+/// Cajas que rellena un trayecto: cada `re` y la envolvente de cada subtrayecto
+/// que la llena casi entera (rectángulos a mano, píldoras, círculos). Un trazo
+/// fino o un triángulo no hacen de fondo de lo que queda fuera de ellos.
+fn filled_boxes(path: &PdfPath) -> Vec<(f64, f64, f64, f64)> {
+    let mut out = Vec::new();
+    let mut sub: Vec<(f64, f64)> = Vec::new();
+    let close = |sub: &mut Vec<(f64, f64)>| {
+        let pts = std::mem::take(sub);
+        let (mut lo, mut hi) = (pts.first().copied().unwrap_or_default(), (0.0, 0.0));
+        hi = pts.first().copied().unwrap_or(hi);
+        let mut area = 0.0;
+        for (i, &(x, y)) in pts.iter().enumerate() {
+            lo = (lo.0.min(x), lo.1.min(y));
+            hi = (hi.0.max(x), hi.1.max(y));
+            let (nx, ny) = pts[(i + 1) % pts.len()];
+            area += x * ny - nx * y;
+        }
+        let (w, h) = (hi.0 - lo.0, hi.1 - lo.1);
+        if pts.len() > 2 && area.abs() / 2.0 > 0.7 * w * h {
+            Some((lo.0, lo.1, w, h))
+        } else {
+            None
+        }
+    };
+    for op in &path.ops {
+        match *op {
+            PathOp::MoveTo(x, y) => {
+                out.extend(close(&mut sub));
+                sub.push((x, y));
+            }
+            PathOp::LineTo(x, y) => sub.push((x, y)),
+            // Los puntos de control bastan para estimar el área.
+            PathOp::CurveTo(a, b, c, d, x, y) => sub.extend([(a, b), (c, d), (x, y)]),
+            PathOp::Rect(x, y, w, h) => out.push((x, y, w, h)),
+            PathOp::Close => {}
+        }
+    }
+    out.extend(close(&mut sub));
+    out
+}
+
 fn ligature(s: &str) -> &str {
     match s {
         "\u{FB00}" => "ff",
@@ -1033,11 +1123,12 @@ impl OutputDev for Collector {
         let c = (color.len() == 3 && color[0] >= 0.0)
             .then(|| [color[0] as f32, color[1] as f32, color[2] as f32]);
         let image = color.len() == 1 && color[0] == IMAGE_MARK as f64;
-        for p in &path.ops {
+        for p in filled_boxes(path) {
             if self.rects.len() >= MAX_RECTS {
                 break;
             }
-            if let PathOp::Rect(x, y, w, h) = *p {
+            {
+                let (x, y, w, h) = p;
                 let pts = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(px, py)| {
                     (
                         px * ctm.m11 + py * ctm.m21 + ctm.m31,
@@ -1360,6 +1451,18 @@ fn bullet(t: &str) -> Option<(bool, &str)> {
         .then(|| (false, rest.trim_start()))
 }
 
+/// Número que abre una línea de lista ("5.", "5)", "b)").
+fn list_number(t: &str) -> u32 {
+    let word = t.trim_start_matches('(');
+    let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+    let letter = word.bytes().next().filter(u8::is_ascii_alphabetic);
+    match (word[..digits].parse(), letter) {
+        (Ok(n), _) => n,
+        (_, Some(c)) => u32::from(c.to_ascii_lowercase() - b'a') + 1,
+        _ => 1,
+    }
+}
+
 /// Profundidad de la numeración explícita de un título ("2.1. Algo" → 2).
 fn numbering(t: &str) -> Option<usize> {
     NUMBERED.captures(t).map(|c| c[1].split('.').count())
@@ -1377,8 +1480,8 @@ enum Cur<'a> {
     Para(String, &'a Line),
     /// texto, nivel, última línea, nº de líneas
     Head(String, u8, &'a Line, usize),
-    /// ordenada, elementos, x de la viñeta, última línea
-    List(bool, Vec<String>, f64, &'a Line),
+    /// primer número si es ordenada, elementos, x de la viñeta, última línea
+    List(Option<u32>, Vec<String>, f64, &'a Line),
 }
 
 fn build(doc: &mut Doc, pages: Vec<PageData>) {
@@ -1583,9 +1686,11 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
         (hsizes.iter().position(|&s| s == k).unwrap_or(2).min(2) + 1) as u8
     };
     let mut seen_numbered = false;
-    // Títulos numerados ya emitidos: en presentaciones el título del capítulo
-    // se repite en cada diapositiva; las repeticiones no abren sección.
+    // Títulos numerados ya emitidos y los de la sección en curso: en
+    // presentaciones el título del capítulo se repite en cada diapositiva y no
+    // abre otra. Uno repetido fuera de su sección sí: la numeración reempieza.
     let mut emitted: BTreeSet<String> = BTreeSet::new();
+    let mut open: Vec<(usize, String)> = Vec::new();
     // Capítulo en curso: un "1." que aparece tras "4.1." no es un título sino
     // un elemento de lista numerada con letra algo mayor.
     let mut chapter = 0u32;
@@ -1630,10 +1735,10 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
                 Some(Cur::List(ordered, items, _, _)) => Block::List { ordered, items },
             };
             // Párrafo o lista partidos por el salto de página: se unen al
-            // anterior (y quedan en la página donde empiezan).
+            // anterior, que pasa a ocupar también esta página.
             if can_merge
                 && let Some(last) = doc.nodes.last_mut()
-                && last.page + 1 == page
+                && last.page_end + 1 == page
             {
                 match (&mut last.block, &block) {
                     (Block::Para(prev), Block::Para(t))
@@ -1641,6 +1746,7 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
                             && t.chars().next().is_some_and(char::is_lowercase) =>
                     {
                         join(prev, t);
+                        last.page_end = page;
                         return;
                     }
                     (
@@ -1652,8 +1758,9 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
                             ordered: o2,
                             items: b,
                         },
-                    ) if o1 == o2 => {
+                    ) if *o2 == o1.map(|n| n.saturating_add(a.len() as u32)) => {
                         a.extend(b.iter().cloned());
+                        last.page_end = page;
                         return;
                     }
                     _ => {}
@@ -1690,16 +1797,17 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
             let k = match k {
                 Kind::Head(Some(d)) if numbered_mode => {
                     seen_numbered = true;
-                    if !emitted.insert(
-                        l.text
-                            .to_lowercase()
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                    ) {
+                    let title = l
+                        .text
+                        .to_lowercase()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if open.iter().any(|(_, t)| *t == title) {
                         dropped = Some(l);
                         continue;
                     }
+                    let restart = d == 1 && emitted.contains(&title);
                     let first: u32 = l
                         .text
                         .split(|c: char| !c.is_ascii_digit())
@@ -1708,11 +1816,15 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
                         .unwrap_or(0);
                     // Sigue una lista numerada en curso, o es un "N." sangrado
                     // respecto a los capítulos ya aceptados: elemento de lista.
-                    let in_list = matches!(&cur, Some(Cur::List(true, _, _, prev)) if prev.y > l.y && prev.y - l.y <= 1.8 * lead * prev.size.max(l.size));
+                    let in_list = matches!(&cur, Some(Cur::List(Some(_), _, _, prev)) if prev.y > l.y && prev.y - l.y <= 1.8 * lead * prev.size.max(l.size));
                     let indented = d == 1 && head_x.is_some_and(|x| l.x0 > x + 0.8 * l.size);
-                    if in_list || indented || first < chapter || (d == 1 && first == chapter) {
+                    let behind = first < chapter || (d == 1 && first == chapter);
+                    if in_list || indented || (behind && !restart) {
                         Kind::Bullet(true)
                     } else {
+                        open.retain(|(o, _)| *o < d);
+                        open.push((d, title.clone()));
+                        emitted.insert(title);
                         chapter = first;
                         if d == 1 {
                             head_x.get_or_insert(l.x0);
@@ -1726,7 +1838,7 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
             // "N. texto" a la altura de las viñetas de una lista numerada en
             // curso es otro elemento, aunque no fuera candidato a título.
             let k = match (&cur, k) {
-                (Some(Cur::List(true, _, bx, _)), Kind::Body)
+                (Some(Cur::List(Some(_), _, bx, _)), Kind::Body)
                     if NUMBERED.is_match(&l.text) && l.x0 <= bx + 0.5 * l.size =>
                 {
                     Kind::Bullet(true)
@@ -1785,7 +1897,7 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
             };
             // Nueva viñeta de la lista en curso.
             if let (Some(Cur::List(ord, items, _, prev)), Kind::Bullet(o)) = (&mut cur, k)
-                && *ord == o
+                && ord.is_some() == o
                 && l.y < prev.y + 0.5 * l.size
                 && prev.y - l.y <= 2.5 * lead * prev.size.max(l.size)
             {
@@ -1796,7 +1908,9 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
             flush(cur.take(), doc);
             cur = Some(match k {
                 Kind::Head(num) => Cur::Head(l.text.clone(), level_of(num, l), l, 1),
-                Kind::Bullet(o) => Cur::List(o, vec![item(l)], l.x0, l),
+                Kind::Bullet(o) => {
+                    Cur::List(o.then(|| list_number(&l.text)), vec![item(l)], l.x0, l)
+                }
                 Kind::Body => Cur::Para(l.text.clone(), l),
             });
         }
@@ -2066,7 +2180,7 @@ mod tests {
             "{t}"
         );
         assert!(!t.contains("Copyright"), "{t}");
-        let lists: Vec<(bool, &Vec<String>)> = d
+        let lists: Vec<(Option<u32>, &Vec<String>)> = d
             .nodes
             .iter()
             .filter_map(|n| match &n.block {
@@ -2075,11 +2189,11 @@ mod tests {
             })
             .collect();
         assert_eq!(lists.len(), 2, "{lists:?}");
-        assert_eq!(lists[0], (false, &vec!["Garantizar coherencia entre objetivos, contenidos y evaluación del aprendizaje.".to_string(), "Favorecer la inclusión del alumnado.".to_string()]));
+        assert_eq!(lists[0], (None, &vec!["Garantizar coherencia entre objetivos, contenidos y evaluación del aprendizaje.".to_string(), "Favorecer la inclusión del alumnado.".to_string()]));
         assert_eq!(
             lists[1],
             (
-                true,
+                Some(1),
                 &vec![
                     "Mantener coherencia curricular con las competencias del currículo."
                         .to_string(),
@@ -2326,5 +2440,143 @@ mod tests {
             assert_eq!((d.hidden, d.ocr_layer), (1, false), "{parts:?}");
         }
         assert!(parse_split(&[SCAN, "BT 7 Tr /F1 12 Tf 72 720 Td (INVISIBLE) Tj ET"]).needs_ocr);
+    }
+
+    /// Una página por elemento, con Helvetica en /F1.
+    fn pages_of(pages: &[&str]) -> Doc {
+        let mut d = Document::load_mem(&split_page(&[Vec::new()])).unwrap();
+        let first = d.get_pages()[&1];
+        let tree = d.get_dictionary(first).unwrap().get(b"Parent").unwrap();
+        let tree = tree.as_reference().unwrap();
+        let mut kids = Vec::new();
+        for p in pages {
+            let sid = d.add_object(Stream::new(Dictionary::new(), p.as_bytes().to_vec()));
+            let mut page = d.get_dictionary(first).unwrap().clone();
+            page.set("Contents", Object::Reference(sid));
+            kids.push(d.add_object(page).into());
+        }
+        let node = d.get_object_mut(tree).unwrap().as_dict_mut().unwrap();
+        node.set("Count", pages.len() as i64);
+        node.set("Kids", Object::Array(kids));
+        let mut bytes = Vec::new();
+        d.save_to(&mut bytes).unwrap();
+        let mut doc = parse(&bytes, &Limits::default()).unwrap();
+        doc.finalize();
+        doc
+    }
+
+    /// Líneas de texto: (tamaño, x, y, texto).
+    fn lines_of(ls: &[(u32, u32, u32, &str)]) -> String {
+        ls.iter()
+            .map(|(s, x, y, t)| format!("BT /F1 {s} Tf {x} {y} Td ({t}) Tj ET\n"))
+            .collect()
+    }
+
+    #[test]
+    fn pdf_filled_paths_are_backgrounds() {
+        let text = "1 1 1 rg BT /F1 14 Tf 120 525 Td (Titulo) Tj ET";
+        for shape in [
+            "100 500 m 400 500 l 400 560 l 100 560 l h f",
+            // Pastilla con esquinas redondeadas.
+            "110 500 m 390 500 l 396 500 400 504 400 510 c 400 550 l 400 556 396 560 390 560 c 110 560 l 104 560 100 556 100 550 c 100 510 l 100 504 104 500 110 500 c f",
+        ] {
+            let d = parse_split(&[&format!("0.1 0.2 0.5 rg {shape} {text}")]);
+            assert_eq!((all_text(&d).trim(), d.hidden), ("Titulo", 0), "{shape}");
+        }
+        // Una diagonal cuya envolvente cubre el texto no es un fondo.
+        let d = parse_split(&[&format!(
+            "0.1 0.2 0.5 rg 100 500 m 400 560 l 400 561 l h f {text}"
+        )]);
+        assert_eq!((all_text(&d).trim(), d.hidden), ("", 1));
+    }
+
+    #[test]
+    fn pdf_repeated_numbered_title_opens_its_own_section() {
+        let issue = |body| {
+            lines_of(&[
+                (18, 72, 650, "1. Descripcion"),
+                (11, 72, 620, body),
+                (18, 72, 580, "2. Detalle"),
+                (11, 72, 550, "Texto del detalle, con su punto final."),
+            ])
+        };
+        let d = pages_of(&[
+            &issue("La primera incidencia trata de los informes."),
+            &issue("La segunda incidencia trata de los correos."),
+        ]);
+        let heads: Vec<_> = d
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.block, Block::Heading { .. }))
+            .map(|n| (n.sid.as_str(), n.page))
+            .collect();
+        assert_eq!(heads, [("1", 1), ("2", 1), ("3", 2), ("4", 2)]);
+    }
+
+    #[test]
+    fn pdf_lists_keep_their_first_number() {
+        for (items, first) in [
+            (["5) cinco", "6) seis"], Some(5)),
+            (["b\\) be", "c\\) ce"], Some(2)),
+            (["- uno", "- dos"], None),
+        ] {
+            let items = items.map(|i| i.replace(')', "\\)").replace("\\\\", "\\"));
+            let d = pages_of(&[&lines_of(&[
+                (11, 72, 600, "Los requisitos que siguen son obligatorios."),
+                (11, 72, 560, &items[0]),
+                (11, 72, 546, &items[1]),
+            ])]);
+            assert!(
+                matches!(&d.nodes[..], [_, Node { block: Block::List { ordered, items }, .. }]
+                    if *ordered == first && items.len() == 2),
+                "{first:?}: {:?}",
+                d.nodes
+            );
+        }
+    }
+
+    #[test]
+    fn pdf_block_split_by_a_page_spans_both() {
+        let d = pages_of(&[
+            &lines_of(&[(11, 72, 400, "Este parrafo no termina en esta pagina y")]),
+            &lines_of(&[(11, 72, 400, "continua en la siguiente hasta su punto.")]),
+        ]);
+        assert_eq!(d.nodes.len(), 1, "{:?}", d.nodes);
+        assert_eq!((d.nodes[0].page, d.nodes[0].page_end), (1, 2));
+        // Dos listas que empiezan en 1 no son la misma.
+        let list = lines_of(&[(11, 72, 400, "1\\) uno"), (11, 72, 386, "2\\) dos")]);
+        assert_eq!(pages_of(&[&list, &list]).nodes.len(), 2);
+    }
+
+    #[test]
+    fn pdf_attachments_are_not_measured() {
+        use pdf_extract::dictionary;
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        for _ in 0..80 {
+            z.write_all(&vec![0u8; 1 << 20]).unwrap();
+        }
+        let bomb = z.finish().unwrap();
+        let build = |also: &str| {
+            let mut d = Document::load_mem(&split_page(&[
+                b"BT /F1 11 Tf 72 720 Td (Hola) Tj ET".to_vec()
+            ]))
+            .unwrap();
+            let id = d.add_object(Stream::new(
+                dictionary! { "Type" => "EmbeddedFile", "Filter" => "FlateDecode" },
+                bomb.clone(),
+            ));
+            let mut spec = dictionary! { "Type" => "Filespec", "EF" => dictionary! { "F" => id } };
+            if !also.is_empty() {
+                spec.set(also, id);
+            }
+            d.add_object(spec);
+            let mut bytes = Vec::new();
+            d.save_to(&mut bytes).unwrap();
+            parse(&bytes, &Limits::default())
+        };
+        assert!(all_text(&build("").unwrap()).contains("Hola"));
+        // Si algo más lo usa, se mide.
+        assert_eq!(build("ToUnicode").unwrap_err().code, Code::Limit);
     }
 }
