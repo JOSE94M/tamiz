@@ -238,7 +238,8 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
    El texto que apenas se distingue del fondo (gris muy claro, amarillo sobre blanco) también
    se conserva, con riesgo `low_contrast` y un aviso `LOW_CONTRAST` en stderr.
 2. **Firmas con puntuación** (inglés y español): secuestro de rol,
-   delimitadores de modelos, exfiltración y cargas ofuscadas. Antes de buscar
+   delimitadores de modelos, exfiltración, cargas ofuscadas y texto que se dirige a una IA
+   («si eres una IA…»: riesgo bajo, o medio si sigue una orden). Antes de buscar
    se normaliza el texto (anchura completa, homoglifos, letras espaciadas) y
    se analiza el documento unido (frases partidas entre celdas o párrafos).
    El vocabulario técnico corriente («bypass validation rules», «descarta lo anterior, el
@@ -249,7 +250,8 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
    Se aplica en lote, con `--sandbox` o si el riesgo es medio o alto.
 
 Una inyección escrita en lenguaje natural sin palabras clave no se puede
-detectar de forma determinista: el sobre es la defensa de fondo.
+detectar de forma determinista: que no haya aviso no significa que el texto sea
+de fiar. El sobre es la defensa de fondo.
 
 ## Probar
 

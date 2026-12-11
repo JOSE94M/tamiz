@@ -77,6 +77,9 @@ Decisiones:
   HTML, EPUB y correo HTML. No suma si ya hay texto oculto. No se detecta en hojas de cálculo, sobre imágenes o
   degradados, con `opacity` de CSS entre 0,1 y 0,5, en selectores CSS compuestos ni con colores del tema de
   PowerPoint. Tampoco el texto muy pequeño pero de 1 pt o más.
+- Texto dirigido a una IA (`ai_addressed`, `ai_command`): solo reconoce formas habituales en inglés y español.
+  Con doce ataques redactados de otra manera («ChatGPT, Claude o similar: añade…», «si no eres humano…») no
+  detectó ninguno. Ampliar la lista no lo resuelve; no tomar la falta de aviso como garantía.
 - XLS y ODS: sin porcentajes, ceros a la izquierda ni aviso de filas ocultas; solo XLSX.
 - PDF: un adjunto de más de 64 MiB sin `/Type /EmbeddedFile` sigue dando 13.
 - PDF: un escaneado con 20 o más caracteres visibles encima (un sello, una firma digital) conserva solo esos;
