@@ -171,11 +171,15 @@ fn pdf_table_selection_over_stdio_matches_expected_csv() {
     let outline: Value =
         serde_json::from_str(replies[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(outline["tables"][0][0], 0);
+    let text = replies[2]["result"]["content"][0]["text"].as_str().unwrap();
+    let (tag, rest) = text.split_once('\n').unwrap();
+    assert!(tag.starts_with("<untrusted_document "), "{tag}");
     assert_eq!(
-        replies[2]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .trim_end(),
-        "Item,Units,Price,Total\nPen,2,3,6\nBook,1,12,12\nPaper,4,2,8\nClip,6,1,6"
+        rest.trim_end(),
+        "Item,Units,Price,Total\nPen,2,3,6\nBook,1,12,12\nPaper,4,2,8\nClip,6,1,6\n</untrusted_document>"
     );
+    // El cliente MCP es un modelo: no puede pedir la salida sin sobre.
+    let bare = json!({"path":"r10_invoice.pdf", "bare":true});
+    let replies = session(&root, &[call(1, "tamiz_extract", bare)]);
+    assert!(replies[1]["error"]["code"] == -32602 || replies[1]["result"]["isError"] == true);
 }

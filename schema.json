@@ -43,7 +43,8 @@
         "--max-tokens": {"type": "int", "desc": "hard ceiling on output tokens, measured on the escaped content; the envelope tag itself is not counted; in batch split equally per file"},
         "--on-overflow": {"enum": ["head", "sample", "outline"], "default": "head", "desc": "head=truncate; sample=evenly spaced table rows; outline=section map only"},
         "--strict-budget": {"type": "bool", "desc": "exit 12 instead of degrading"},
-        "--sandbox": {"type": "bool", "desc": "force <untrusted_document> envelope for a single file"},
+        "--sandbox": {"type": "bool", "desc": "envelope even with --bare; already the default"},
+        "--bare": {"type": "bool", "desc": "no envelope and no escaping for a single file with risk none or low; only to pipe the output into a program, never to read it as a model"},
         "--keep-quotes": {"type": "bool", "default": false, "desc": "preserve quoted plain-text email history"},
         "--page-marks": {"type": "bool", "desc": "insert [p.N] line when the page/slide changes (paginated formats) to cite exact pages; [p.N-M] before a block that spans pages"},
         "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
@@ -53,7 +54,7 @@
         "--max-mem-mb": {"type": "int", "default": 2048, "desc": "memory budget; allocation exhaustion exits with RESOURCE_LIMIT"}
       },
       "selector_order": "pages -> sheet -> section -> table",
-      "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` when several files, --sandbox, or risk>=medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
+      "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` always, unless --bare with a single file (not stdin) and risk<medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
       "md_tables": "rendered as ```csv blocks; merged cells keep their columns (empty) and repeat their value on each row they span",
       "json_shape": "single table -> [{header:value}] (or [[...]] if header invalid); else [{h,id}|{p}|{ul}|{ol,start?}|{table,name}|{code,lang}]"
     },

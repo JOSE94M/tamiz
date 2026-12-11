@@ -59,8 +59,8 @@ futuras de esta guía requieren historias propias antes de entrar al contrato.
   el plazo produce 14. Los límites deben cubrir también estructuras intermedias,
   no solo bytes leídos.
 - El flujo de extracción conserva el orden: límites → eliminación de contenido
-  oculto → análisis de riesgo → selección/filtros y presupuesto → sobre cuando
-  corresponda. No se rebaja el análisis de riesgo a las filas, fragmentos o
+  oculto → análisis de riesgo → selección/filtros y presupuesto → sobre,
+  siempre (solo `--bare` lo quita, con riesgo menor de medio). No se rebaja el análisis de riesgo a las filas, fragmentos o
   páginas que sobreviven al filtro.
 - No depender de memoria libre del host para variar el resultado. Los límites
   automáticos del entorno solo pueden reducir el techo efectivo, nunca elevar
