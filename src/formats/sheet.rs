@@ -3,10 +3,11 @@
 use super::SheetKind;
 use crate::doc::{Block, Doc, Node, clean_inline};
 use crate::error::{Res, TzError};
-use crate::safety::{Limits, open_zip, read_entry_str};
+use crate::safety::{Limits, Zip, open_zip, read_entry_str};
 use calamine::{Data, ExcelDateTime, Ods, Range, Reader, Sheet, SheetVisible, Xls, Xlsx};
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader as XmlReader, XmlVersion};
+use std::collections::HashMap;
 use std::io::Cursor;
 
 /// Celdas totales (alto × ancho de cada hoja visible) permitidas.
@@ -21,11 +22,13 @@ pub fn parse(bytes: &[u8], kind: SheetKind, lim: &Limits) -> Res<Doc> {
         SheetKind::Xls => ("xls", "application/vnd.ms-excel"),
         SheetKind::Ods => ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
     };
-    if kind == SheetKind::Xlsx {
-        check_xlsx_extent(bytes, lim)?;
-    }
+    let looks = if kind == SheetKind::Xlsx {
+        scan_xlsx(bytes, lim)?
+    } else {
+        HashMap::new()
+    };
     let mut doc = Doc::new(format, mime);
-    let sheets = read(bytes, kind, &mut doc)?;
+    let sheets = read(bytes, kind, &looks, &mut doc)?;
     for (name, rows) in sheets {
         // Mismo texto que verá `--sheet` tras finalize (sin invisibles ni espacios dobles).
         let name = clean_inline(&name);
@@ -43,79 +46,239 @@ pub fn parse(bytes: &[u8], kind: SheetKind, lim: &Limits) -> Res<Doc> {
 }
 
 /// Abre el libro según `kind` y devuelve las hojas visibles no vacías.
-fn read(bytes: &[u8], kind: SheetKind, doc: &mut Doc) -> Res<Vec<(String, Vec<Vec<String>>)>> {
+fn read(
+    bytes: &[u8],
+    kind: SheetKind,
+    looks: &HashMap<String, SheetLook>,
+    doc: &mut Doc,
+) -> Res<Vec<(String, Vec<Vec<String>>)>> {
     match kind {
         SheetKind::Xlsx => {
             let mut book: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).map_err(open_err)?;
-            read_book(&mut book, doc)
+            read_book(&mut book, looks, doc)
         }
         SheetKind::Xls => {
             let mut book: Xls<_> = Xls::new(Cursor::new(bytes)).map_err(open_err)?;
-            read_book(&mut book, doc)
+            read_book(&mut book, looks, doc)
         }
         SheetKind::Ods => {
             let mut book: Ods<_> = Ods::new(Cursor::new(bytes)).map_err(open_err)?;
-            read_book(&mut book, doc)
+            read_book(&mut book, looks, doc)
         }
     }
 }
 
+/// Lo que calamine no cuenta de una hoja.
+#[derive(Default)]
+struct SheetLook {
+    /// (fila, columna) desde 0, en orden, de las celdas cuyo formato cambia el
+    /// valor que se lee.
+    shown: Vec<(u32, u32, Show)>,
+    /// Hay filas o columnas ocultas.
+    hidden: bool,
+}
+
+/// Formatos de número que cambian lo que dice el valor guardado.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Show {
+    /// `0.21` → `21%`
+    Percent,
+    /// `8001` con `00000` → `08001`
+    Digits(u8),
+}
+
 /// Antes de que calamine reserve la matriz densa de cada hoja, mira el `<dimension>` y la
 /// referencia `r` de cada celda de `xl/worksheets/*.xml`. Un rango mayor que MAX_CELLS se rechaza.
-fn check_xlsx_extent(bytes: &[u8], lim: &Limits) -> Res<()> {
+/// De paso anota, por nombre de hoja, los formatos y lo oculto.
+fn scan_xlsx(bytes: &[u8], lim: &Limits) -> Res<HashMap<String, SheetLook>> {
     let mut z = open_zip(bytes, lim)?;
+    let styles = read_entry_str(&mut z, "xl/styles.xml", lim)?.unwrap_or_default();
+    let formats = cell_formats(&styles);
+    let names = sheet_parts(&mut z, lim)?;
     let parts: Vec<String> = z
         .file_names()
         .filter_map(Result::ok)
         .map(|n| n.into_owned())
         .filter(|n| n.starts_with("xl/worksheets/") && n.ends_with(".xml"))
         .collect();
+    let mut out = HashMap::new();
     for part in parts {
         let Some(xml) = read_entry_str(&mut z, &part, lim)? else {
             continue;
         };
-        let (rows, cols) = extent(&xml);
+        let (rows, cols, look) = scan_sheet(&xml, &formats);
         if rows.saturating_mul(cols) > MAX_CELLS as u64 {
             return Err(TzError::limit(format!(
                 "sheet '{part}' spans {rows} rows x {cols} columns (max {MAX_CELLS} cells)"
             )));
         }
+        if let Some(name) = names.get(&part) {
+            out.insert(name.clone(), look);
+        }
     }
-    Ok(())
+    Ok(out)
 }
 
-/// Máxima fila y columna declaradas en `<dimension>` o usadas por alguna celda `<c r>`.
-fn extent(xml: &str) -> (u64, u64) {
+/// Atributo por su nombre local.
+fn attr(e: &BytesStart, key: &str) -> Option<String> {
+    e.attributes()
+        .flatten()
+        .find(|a| a.key.local_name().as_ref() == key)
+        .and_then(|a| a.normalized_value(XmlVersion::Implicit1_0).ok())
+        .map(|v| v.into_owned())
+}
+
+/// Recorre las etiquetas de apertura de un XML; lo mal formado corta la lectura.
+fn each_tag(xml: &str, mut f: impl FnMut(&str, &BytesStart)) {
     let mut reader = XmlReader::from_str(xml);
-    let (mut rows, mut cols) = (0u64, 0u64);
     while let Ok(ev) = reader.read_event() {
         match ev {
-            Event::Start(e) | Event::Empty(e) => {
-                let tag = e.local_name();
-                let wanted = match tag.as_ref() {
-                    "dimension" => "ref",
-                    "c" => "r",
-                    _ => continue,
-                };
-                for attr in e.attributes().flatten() {
-                    if attr.key.local_name().as_ref() != wanted {
-                        continue;
-                    }
-                    if let Ok(v) = attr.normalized_value(XmlVersion::Implicit1_0) {
-                        for part in v.split(':') {
-                            if let Some((r, c)) = parse_ref(part) {
-                                rows = rows.max(r);
-                                cols = cols.max(c);
-                            }
-                        }
-                    }
-                }
-            }
+            Event::Start(e) | Event::Empty(e) => f(e.local_name().as_ref(), &e),
             Event::Eof => break,
             _ => {}
         }
     }
-    (rows, cols)
+}
+
+/// Fichero de cada hoja → su nombre.
+fn sheet_parts(z: &mut Zip, lim: &Limits) -> Res<HashMap<String, String>> {
+    let mut read = |p: &str| Ok(read_entry_str(z, p, lim)?.unwrap_or_default());
+    let (book, rels) = (
+        read("xl/workbook.xml")?,
+        read("xl/_rels/workbook.xml.rels")?,
+    );
+    let mut targets = HashMap::new();
+    each_tag(&rels, |tag, e| {
+        if tag == "Relationship"
+            && let (Some(id), Some(t)) = (attr(e, "Id"), attr(e, "Target"))
+        {
+            let part = match t.strip_prefix('/') {
+                Some(t) => t.to_string(),
+                None => format!("xl/{t}"),
+            };
+            targets.insert(id, part);
+        }
+    });
+    let mut names = HashMap::new();
+    each_tag(&book, |tag, e| {
+        // `r:id`, no `sheetId`.
+        if tag == "sheet"
+            && let (Some(name), Some(id)) = (attr(e, "name"), attr(e, "id"))
+            && let Some(part) = targets.get(&id)
+        {
+            names.insert(part.clone(), name);
+        }
+    });
+    Ok(names)
+}
+
+/// Formato de cada índice de estilo de celda (`s`).
+fn cell_formats(styles: &str) -> Vec<Option<Show>> {
+    let mut custom: HashMap<String, Option<Show>> = HashMap::new();
+    let mut out = Vec::new();
+    let mut in_cells = false;
+    each_tag(styles, |tag, e| match tag {
+        "numFmt" => {
+            if let (Some(id), Some(code)) = (attr(e, "numFmtId"), attr(e, "formatCode")) {
+                custom.insert(id, show_of(&code));
+            }
+        }
+        "cellXfs" => in_cells = true,
+        "cellStyles" | "dxfs" => in_cells = false,
+        "xf" if in_cells => {
+            let id = attr(e, "numFmtId").unwrap_or_default();
+            out.push(match (custom.get(&id), id.as_str()) {
+                (Some(show), _) => *show,
+                (None, "9" | "10") => Some(Show::Percent),
+                _ => None,
+            });
+        }
+        _ => {}
+    });
+    out
+}
+
+/// Primera sección de un código de formato.
+fn show_of(code: &str) -> Option<Show> {
+    let mut bare = String::new();
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ';' => break,
+            '"' => {
+                chars.by_ref().find(|&c| c == '"');
+            }
+            '[' => {
+                chars.by_ref().find(|&c| c == ']');
+            }
+            '\\' | '_' | '*' => {
+                chars.next();
+                // Un literal entre los dígitos (`000\-000`) no se sabe imitar.
+                bare.push(if c == '_' { ' ' } else { '-' });
+            }
+            c => bare.push(c),
+        }
+    }
+    let bare = bare.trim();
+    if bare.contains('%') {
+        Some(Show::Percent)
+    } else if (2..=30).contains(&bare.len()) && bare.bytes().all(|b| b == b'0') {
+        Some(Show::Digits(bare.len() as u8))
+    } else {
+        None
+    }
+}
+
+/// Máxima fila y columna declaradas en `<dimension>` o usadas por alguna celda `<c r>`,
+/// y el aspecto de la hoja.
+fn scan_sheet(xml: &str, formats: &[Option<Show>]) -> (u64, u64, SheetLook) {
+    let (mut rows, mut cols) = (0u64, 0u64);
+    let mut look = SheetLook::default();
+    let any_format = formats.iter().any(Option::is_some);
+    let hides = |e: &BytesStart| attr(e, "hidden").is_some_and(|v| v == "1" || v == "true");
+    each_tag(xml, |tag, e| {
+        let wanted = match tag {
+            "dimension" => "ref",
+            "c" => "r",
+            "row" | "col" => {
+                look.hidden |= hides(e);
+                return;
+            }
+            _ => return,
+        };
+        let (mut at, mut style) = (None, None);
+        // Todos los `r`, con prefijo o sin él: calamine podría leer cualquiera.
+        for a in e.attributes().flatten() {
+            let name = a.key.local_name();
+            let name = name.as_ref();
+            if name != wanted && name != "s" {
+                continue;
+            }
+            let Ok(v) = a.normalized_value(XmlVersion::Implicit1_0) else {
+                continue;
+            };
+            if name == "s" {
+                style = v.parse::<usize>().ok();
+                continue;
+            }
+            for (r, c) in v.split(':').filter_map(parse_ref) {
+                rows = rows.max(r);
+                cols = cols.max(c);
+                at = Some((r, c));
+            }
+        }
+        if any_format
+            && tag == "c"
+            && let Some((r, c)) = at
+            && let Some(show) = style.and_then(|s| *formats.get(s)?)
+            && let (Ok(r), Ok(c)) = (u32::try_from(r), u32::try_from(c))
+            && r > 0
+        {
+            look.shown.push((r - 1, c - 1, show));
+        }
+    });
+    look.shown.sort_by_key(|&(r, c, _)| (r, c));
+    (rows, cols, look)
 }
 
 /// "AB12" -> (fila 12, columna 28). `None` si no es una referencia de celda.
@@ -141,7 +304,11 @@ fn open_err(e: impl std::fmt::Debug) -> TzError {
     TzError::parse(format!("spreadsheet: {e:?}"))
 }
 
-fn read_book<'a, R>(book: &mut R, doc: &mut Doc) -> Res<Vec<(String, Vec<Vec<String>>)>>
+fn read_book<'a, R>(
+    book: &mut R,
+    looks: &HashMap<String, SheetLook>,
+    doc: &mut Doc,
+) -> Res<Vec<(String, Vec<Vec<String>>)>>
 where
     R: Reader<Cursor<&'a [u8]>>,
 {
@@ -163,18 +330,34 @@ where
                 "workbook has more than {MAX_CELLS} cells"
             )));
         }
-        let rows = trim(range_rows(&range));
+        let look = looks.get(&meta.name);
+        let rows = trim(range_rows(&range, look.map_or(&[], |l| &l.shown)));
         if !rows.is_empty() {
+            // Un filtro también oculta filas, así que no se descartan: se avisa.
+            doc.hidden += u32::from(look.is_some_and(|l| l.hidden));
             out.push((meta.name, rows));
         }
     }
     Ok(out)
 }
 
-fn range_rows(range: &Range<Data>) -> Vec<Vec<String>> {
+fn range_rows(range: &Range<Data>, shown: &[(u32, u32, Show)]) -> Vec<Vec<String>> {
+    let (top, left) = range.start().unwrap_or((0, 0));
+    let mut shown = shown.iter().peekable();
     range
         .rows()
-        .map(|r| r.iter().map(cell_text).collect())
+        .zip(top..)
+        .map(|(cells, r)| {
+            cells
+                .iter()
+                .zip(left..)
+                .map(|(d, c)| {
+                    while shown.next_if(|s| (s.0, s.1) < (r, c)).is_some() {}
+                    let show = shown.peek().filter(|s| (s.0, s.1) == (r, c));
+                    cell_text(d, show.map(|s| s.2))
+                })
+                .collect()
+        })
         .collect()
 }
 
@@ -198,7 +381,19 @@ fn trim(mut rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
     rows
 }
 
-fn cell_text(d: &Data) -> String {
+fn cell_text(d: &Data, show: Option<Show>) -> String {
+    let number = match d {
+        Data::Int(i) => Some(*i as f64),
+        Data::Float(f) => Some(*f),
+        _ => None,
+    };
+    match (show, number) {
+        (Some(Show::Percent), Some(n)) => return format!("{}%", float_text(n * 100.0)),
+        (Some(Show::Digits(w)), Some(n)) if n >= 0.0 && n.fract() == 0.0 => {
+            return format!("{:0>1$}", float_text(n), usize::from(w));
+        }
+        _ => {}
+    }
     match d {
         Data::Empty => String::new(),
         Data::Int(i) => i.to_string(),
@@ -211,8 +406,10 @@ fn cell_text(d: &Data) -> String {
     }
 }
 
-/// Enteros sin ".0"; el resto con la representación más corta de Rust (sin notación exponencial).
+/// Enteros sin ".0"; el resto con 15 cifras significativas, las que guarda Excel
+/// (`0.1+0.2` es `0.3`), y sin notación exponencial.
 fn float_text(f: f64) -> String {
+    let f = format!("{f:.14e}").parse().unwrap_or(f);
     if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e18 {
         (f as i64).to_string()
     } else {
@@ -231,6 +428,14 @@ fn datetime_text(dt: &ExcelDateTime) -> String {
         return format!("PT{}H{}M{}S", secs / 3600, (secs % 3600) / 60, secs % 60);
     }
     let (y, mo, d, h, mi, s, ms) = dt.to_ymd_hms_milli();
+    // Menos de un día no es una fecha: es una hora.
+    if v < 1.0 {
+        return match (s, ms) {
+            (0, 0) => format!("{h:02}:{mi:02}"),
+            (_, 0) => format!("{h:02}:{mi:02}:{s:02}"),
+            _ => format!("{h:02}:{mi:02}:{s:02}.{ms:03}"),
+        };
+    }
     let date = format!("{y:04}-{mo:02}-{d:02}");
     match (h, mi, s, ms) {
         (0, 0, 0, 0) => date,
@@ -252,10 +457,10 @@ mod tests {
         assert_eq!(float_text(-0.0), "0");
         assert_eq!(float_text(2.5), "2.5");
         assert_eq!(
-            cell_text(&Data::Error(calamine::CellErrorType::Div0)),
+            cell_text(&Data::Error(calamine::CellErrorType::Div0), None),
             "#ERR"
         );
-        assert_eq!(cell_text(&Data::Bool(false)), "false");
+        assert_eq!(cell_text(&Data::Bool(false), None), "false");
     }
 
     #[test]
@@ -330,8 +535,77 @@ mod tests {
         assert_eq!(parse_ref("A"), None);
         assert_eq!(parse_ref("1A"), None);
         let xml = r#"<worksheet><dimension ref="A1:C3"/><sheetData><row><c r="B7"/></row></sheetData></worksheet>"#;
+        let extent = |xml| {
+            let (rows, cols, _) = scan_sheet(xml, &[]);
+            (rows, cols)
+        };
         assert_eq!(extent(xml), (7, 3));
         assert_eq!(extent("<worksheet/>"), (0, 0));
+        assert_eq!(extent(r#"<c x:r="A1" r="C9"/>"#), (9, 3));
+    }
+
+    #[test]
+    fn number_formats() {
+        for (code, show) in [
+            ("0%", Some(Show::Percent)),
+            ("0.00%;[Red]-0.00%", Some(Show::Percent)),
+            ("00000", Some(Show::Digits(5))),
+            ("[$-C0A]00000", Some(Show::Digits(5))),
+            ("0", None),
+            ("#,##0.00\\ \"€\"", None),
+            ("000\\-000", None),
+            ("0\"%\"", None),
+            ("General", None),
+        ] {
+            assert_eq!(show_of(code), show, "{code}");
+        }
+    }
+
+    #[test]
+    fn values_read_as_shown() {
+        use std::io::Write;
+        let mut buf = Vec::new();
+        let mut w = zip::ZipWriter::new(Cursor::new(&mut buf));
+        for (path, xml) in [
+            (
+                "_rels/.rels",
+                r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<workbook xmlns:r="r"><sheets><sheet name="Datos" sheetId="7" r:id="rId3"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/styles.xml",
+                r#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="00000"/><numFmt numFmtId="165" formatCode="hh:mm"/></numFmts>
+                   <cellStyleXfs><xf numFmtId="9"/></cellStyleXfs>
+                   <cellXfs><xf numFmtId="0"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<worksheet><sheetData>
+                   <row r="2"><c r="B2" s="1"><v>0.21</v></c><c r="C2" s="2"><v>8001</v></c><c r="D2"><v>0.30000000000000004</v></c></row>
+                   <row r="3" hidden="1"><c r="B3" s="3"><v>0.39583333333333331</v></c><c r="D3" s="1"><v>0.125</v></c></row>
+                   </sheetData></worksheet>"#,
+            ),
+        ] {
+            w.start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(xml.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        let doc = parse(&buf, SheetKind::Xlsx, &Limits::default()).unwrap();
+        let Block::Table { rows, .. } = &doc.nodes[1].block else {
+            panic!("expected table")
+        };
+        assert_eq!(rows[0], ["21%", "08001", "0.3"]);
+        assert_eq!(rows[1], ["09:30", "", "12.5%"]);
+        // La fila oculta se conserva y se avisa.
+        assert_eq!(doc.hidden, 1);
     }
 
     #[test]

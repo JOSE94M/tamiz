@@ -24,6 +24,16 @@ pub enum Block {
     },
 }
 
+/// Valor de una celda combinada en las demás filas que ocupa: se repite para
+/// que cada fila se entienda sola, salvo que sea largo.
+pub fn repeatable(value: &str) -> String {
+    if value.chars().count() <= 200 {
+        value.to_owned()
+    } else {
+        String::new()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub block: Block,
