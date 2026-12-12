@@ -93,3 +93,17 @@ Las 60 páginas del examen dan la misma salida byte a byte que sin topes.
 Falta un tope de páginas por documento, que corresponde a tamiz al incorporarlo.
 
 Código, pesos y examen: `~/PROYECTOS/tamiz-modelos/lector` (local, fuera del repositorio).
+
+## Dentro de tamiz (R-13, 2026-12-12)
+
+`extract --ocr` con el lector v1 y los topes de arriba; el de páginas es `--ocr-max-images` (20 por archivo).
+
+**Calibración del filtro** con los 30 PDF del máster que tienen imágenes sin leer (442 líneas distintas, puntuadas a mano):
+con el corte del prototipo (confianza > 0,6), las portadas fotográficas daban basura como `\ A e / " p N N / o yo Z (`
+y un dibujo de fórmulas daba `+b a+b a+b / / % N / %`. Por encima de 0,9 apenas queda basura, y las rúbricas,
+diagramas y lemas se conservan. Las líneas que sobrevivían sin ser texto eran todas símbolos sueltos: se descartan
+también las líneas sin una palabra de 3 letras ni un número de 2 cifras. Resultado: lemas de portada («Universidad
+Europea Ve más allá»), una rúbrica completa y dos diagramas legibles; ninguna línea de basura.
+
+**Coste real** (este equipo, 2 hilos): un tema con portada y contraportada pasa de 0,06 s a 1,4 s (80 MB) y otro de
+0,10 s a 2,7 s (134 MB): las portadas fotográficas son lo más caro. Por eso nunca va por defecto.

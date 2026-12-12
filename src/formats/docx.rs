@@ -27,7 +27,43 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         "docx",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     );
-    parse_document(&xml, &styles, &numbering, &mut doc)?;
+    // `--ocr`: lee la imagen de una relación (`r:embed`). Unas relaciones rotas solo
+    // dejan las imágenes sin leer, como sin `--ocr`.
+    let rels = match lim.ocr_max {
+        0 => None,
+        _ => read_entry(z, "word/_rels/document.xml.rels", lim)?
+            .and_then(|b| super::pptx::parse_rels(&b, "word").ok()),
+    }
+    .unwrap_or_default();
+    // Por destino: dos relaciones a la misma imagen la leen una vez.
+    let mut tried = std::collections::BTreeMap::<_, bool>::new();
+    let mut ocr = |id: &str, share: f64| -> Option<String> {
+        if share < crate::doc::IMAGE_SHARE {
+            return None;
+        }
+        let target = &rels.get(id)?.target;
+        if let Some(&ok) = tried.get(target) {
+            return ok.then(String::new);
+        }
+        let read = crate::ocr::read_image(lim, 0, || {
+            let b = read_entry(z, target, lim)
+                .map_err(|e| e.msg)?
+                .ok_or("image part missing")?;
+            crate::ocr::decode(&b)
+        });
+        match read {
+            crate::ocr::Read::Text(lines) => {
+                tried.insert(target.clone(), true);
+                Some(crate::ocr::block(0, &lines))
+            }
+            crate::ocr::Read::Failed => {
+                tried.insert(target.clone(), false);
+                None
+            }
+            crate::ocr::Read::Skipped => None,
+        }
+    };
+    parse_document(&xml, &styles, &numbering, &mut doc, &mut ocr)?;
     Ok(doc)
 }
 
@@ -496,6 +532,8 @@ struct Para {
     fill: Option<String>,
     /// Sombreado de la celda que lo contiene.
     cell_fill: Option<String>,
+    /// Texto de sus imágenes leídas con `--ocr`, que va detrás.
+    ocr: Vec<String>,
 }
 
 #[derive(Default)]
@@ -659,11 +697,13 @@ impl Ctx<'_> {
     }
 }
 
+/// `ocr`: texto de una imagen leída (vacío si ya salió), o `None` si queda sin leer.
 fn parse_document(
     xml: &[u8],
     styles: &HashMap<String, Style>,
     numbering: &Numbering,
     doc: &mut Doc,
+    ocr: &mut dyn FnMut(&str, f64) -> Option<String>,
 ) -> Res<()> {
     let mut r = Reader::from_reader(xml);
     let mut cx = Ctx {
@@ -751,7 +791,15 @@ fn parse_document(
                 "blip" | "imagedata" if del == 0 => {
                     if let Some(id) = attr(e, "embed").or_else(|| attr(e, "id")) {
                         let share = if name == "blip" { share } else { 1.0 };
-                        doc.add_images(0, vec![(id, share)], &mut seen_images);
+                        if let Some(t) = ocr(&id, share) {
+                            match paras.last_mut() {
+                                Some(p) if !t.is_empty() => p.ocr.push(t),
+                                None if !t.is_empty() => cx.push(Block::Para(t)),
+                                _ => {}
+                            }
+                        } else {
+                            doc.add_images(0, vec![(id, share)], &mut seen_images);
+                        }
                     }
                 }
                 "p" => paras.push(Para {
@@ -888,17 +936,21 @@ fn parse_document(
                     }
                 }
                 "p" => {
-                    if let Some(p) = paras.pop() {
+                    if let Some(mut p) = paras.pop() {
+                        let read = std::mem::take(&mut p.ocr);
                         match tables.first_mut() {
                             Some(t) => {
                                 let s = p.text.trim().to_string();
-                                if !s.is_empty()
-                                    && let Some(c) = t.cell.as_mut()
-                                {
-                                    c.push(s);
+                                if let Some(c) = t.cell.as_mut() {
+                                    c.extend(
+                                        std::iter::once(s).chain(read).filter(|s| !s.is_empty()),
+                                    );
                                 }
                             }
-                            None => cx.emit(p),
+                            None => {
+                                cx.emit(p);
+                                read.into_iter().for_each(|t| cx.push(Block::Para(t)));
+                            }
                         }
                     }
                 }

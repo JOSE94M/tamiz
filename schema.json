@@ -5,7 +5,7 @@
   "formats_in": ["pdf", "docx", "pptx", "xlsx", "xls", "ods", "epub", "eml", "html", "md", "txt", "csv", "tsv", "json"],
   "commands": {
     "mcp": {"transport":"stdio","flags":{"--root-dir":{"type":"string","default":"."}},"tools":["tamiz_probe","tamiz_outline","tamiz_extract"]},
-    "schema": {"out": "this document, plus `models`: [{role, name?, version?, source:embedded|config, format?, status:ok|unavailable|not_configured, message?}] (sha256 checked)"},
+    "schema": {"out": "this document, plus `models`: [{role:detector_lineal|detector_contexto|ocr, name?, version?, source:embedded|config, format?, status:ok|unavailable|not_configured, message?}] (sha256 checked)"},
     "probe": {
       "args": "PATH|GLOB...",
       "out": "JSON object (array if several paths)",
@@ -14,7 +14,7 @@
         "pages": "int (0=not paginated)", "sections": "int", "tables": "int", "sheets": "[string]",
         "attachments": "EML only: [[name,mime,encoded MIME body bytes]]",
         "text_ratio": "0..1", "table_ratio": "0..1", "needs_ocr": "bool", "ocr_layer": "true only if some page is a scan whose text comes from its invisible OCR layer (absent otherwise)", "unread_images": "{images, pages}: large images whose content was not read (PDF, DOCX, PPTX; absent if none)", "encrypted": "bool",
-        "auto_format": "md|csv|json", "next": "extract|outline|extract --pages|extract --max-tokens|ocr|skip",
+        "auto_format": "md|csv|json", "next": "extract|outline|extract --pages|extract --max-tokens|ocr|skip (ocr: retry with `extract --ocr`)",
         "outline": "[[id,title,tokens(,page)]] depth<=2, max 40",
         "risk": "none|low|medium|high", "risk_reasons": "[hidden_text|low_contrast|hidden_unicode|role_override|injection_command|ai_addressed|ai_command|system_delimiter|exfiltration|role_hint|delimiter_hint|turn_markers|obfuscated_payload|ai_command_model]",
         "detector": "models that raised ai_command_model: p6n (linear only, weight 1) or p6n+m5 (with the context model, weight 3); absent otherwise"
@@ -47,6 +47,9 @@
         "--sandbox": {"type": "bool", "desc": "envelope even with --bare; already the default"},
         "--bare": {"type": "bool", "desc": "no envelope and no escaping for a single file with risk none or low; only to pipe the output into a program, never to read it as a model"},
         "--keep-quotes": {"type": "bool", "default": false, "desc": "preserve quoted plain-text email history"},
+        "--ocr": {"type": "bool", "desc": "read the text of detected images (PDF, DOCX, PPTX, scanned pages) with the local reader, model role `ocr` (exit 2 if none); the text goes where the image was, as `[imagen p.N, OCR] lines`, and is screened for risk like any text; low-confidence lines are dropped; ~0.03 s per image plus ~0.05 s per line of text; an image over the pixel, ink or text limits, with no legible text, or in an unsupported format (JBIG2, CCITT, JPEG 2000, EMF, PDF filters other than Flate/LZW/ASCII85/DCT), stays in UNREAD_IMAGES; the same image is read once; with --pages only those pages are read"},
+        "--ocr-max-images": {"type": "int", "default": 20, "desc": "with --ocr: images read per file at most; the rest stay in UNREAD_IMAGES"},
+        "--ocr-threads": {"type": "int", "default": 2, "range": "1..64", "desc": "with --ocr: reader threads; the output does not depend on them"},
         "--page-marks": {"type": "bool", "desc": "insert [p.N] line when the page/slide changes (paginated formats) to cite exact pages; [p.N-M] before a block that spans pages"},
         "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
         "--max-file-mb": {"type": "int", "default": 256},

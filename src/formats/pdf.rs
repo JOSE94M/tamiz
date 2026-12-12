@@ -52,7 +52,7 @@ const SCAN_MAX_CHARS: usize = 20;
 const MIN_IMAGE_SIDE: f32 = 8.0;
 const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
 
-pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
+pub fn parse(bytes: &[u8], lim: &Limits) -> Res<Doc> {
     let mut budget = Inflate::default();
     // lopdf descomprime al cargar los flujos de objetos y de xref: se miden antes.
     prescan_load_streams(bytes, &mut budget)?;
@@ -121,6 +121,8 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     let mut faint_pages = Vec::new();
     let mut doc = Doc::new("pdf", "application/pdf");
     let mut seen_images = BTreeSet::new();
+    // `--ocr`: imágenes ya intentadas, y si dieron texto.
+    let mut tried = std::collections::BTreeMap::<_, bool>::new();
     for &(num, pid) in &pages {
         let mut info = rewrite_page(&pdf, pid, &off_ocgs);
         let images = std::mem::take(&mut info.images);
@@ -153,6 +155,7 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
         }
         let ocr = col.ocr_chars > 0;
         ocr_layer |= ocr;
+        let mut read = Vec::new();
         if !ocr {
             let area = |r: &[f64; 4]| (r[2] - r[0]) * (r[3] - r[1]);
             let found = col
@@ -162,12 +165,50 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
                     let image = images.get(*n).filter(|i| i.readable)?;
                     // Una imagen en línea no tiene objeto: es única.
                     let key = image.id.map_or((num, *n as u32, 0), |id| (0, id.0, id.1));
-                    Some((key, area(r) / area(&crop)))
+                    let share = area(r) / area(&crop);
+                    // Ya intentada en otra página: leída (su texto ya salió) o no.
+                    if let Some(&ok) = tried.get(&key) {
+                        return (!ok).then_some((key, share));
+                    }
+                    if let Some(id) = image.id
+                        && share >= crate::doc::IMAGE_SHARE
+                    {
+                        match crate::ocr::read_image(lim, num, || image_gray(&pdf, id)) {
+                            crate::ocr::Read::Text(lines) => {
+                                tried.insert(key, true);
+                                read.push((*r, crate::ocr::block(num, &lines)));
+                                return None;
+                            }
+                            crate::ocr::Read::Failed => {
+                                tried.insert(key, false);
+                            }
+                            crate::ocr::Read::Skipped => {}
+                        }
+                    }
+                    Some((key, share))
                 })
                 .collect();
             doc.add_images(num, found, &mut seen_images);
         }
-        let (lines, visible) = col.finish();
+        let (mut lines, visible) = col.finish();
+        for (r, text) in read {
+            // Antes de la primera línea que queda por debajo de lo alto de la imagen.
+            let at = lines.iter().position(|l| l.y < r[3]).unwrap_or(lines.len());
+            lines.insert(
+                at,
+                Line {
+                    spans: Vec::new(),
+                    table: None,
+                    ocr: Some(text),
+                    text: String::new(),
+                    x0: r[0],
+                    x1: r[2],
+                    y: r[3],
+                    size: 0.0,
+                    any: 0.0,
+                },
+            );
+        }
         data.push(PageData {
             lines,
             crop,
@@ -187,6 +228,107 @@ pub fn parse(bytes: &[u8], _lim: &Limits) -> Res<Doc> {
     doc.ocr_layer = ocr_layer;
     build(&mut doc, data);
     Ok(doc)
+}
+
+/// Píxeles en gris de un XObject de imagen: JPEG (`DCTDecode`) o muestras de 1 u 8 bits
+/// en gris, RGB o CMYK, sin comprimir o con Flate/LZW medidos antes con tope.
+fn image_gray(pdf: &Document, id: ObjectId) -> Result<crate::ocr::Gray, String> {
+    let e = |x: pdf_extract::Error| x.to_string();
+    let st = pdf.get_object(id).and_then(Object::as_stream).map_err(e)?;
+    let d = &st.dict;
+    let int = |k: &[u8]| d.get(k).ok().and_then(|o| o.as_i64().ok()).unwrap_or(0);
+    let (w, h) = (
+        int(b"Width").max(0) as usize,
+        int(b"Height").max(0) as usize,
+    );
+    crate::ocr::Gray::check(w, h)?;
+    if d.get(b"ImageMask")
+        .and_then(Object::as_bool)
+        .unwrap_or(false)
+    {
+        return Err("image mask".into());
+    }
+    let filters = st.filters().unwrap_or_default();
+    // Solo filtros que se miden antes de descomprimir (`pdf_inflate`): con otro detrás,
+    // lopdf inflaría el Flate entero antes de fallar.
+    if filters.iter().any(|f| {
+        !matches!(
+            *f,
+            b"FlateDecode" | b"LZWDecode" | b"ASCII85Decode" | b"DCTDecode"
+        )
+    }) {
+        return Err("unsupported image filter".into());
+    }
+    if filters.last() == Some(&b"DCTDecode".as_slice()) {
+        if filters.len() > 1 {
+            return Err("filters before DCTDecode".into());
+        }
+        return crate::ocr::decode(&st.content);
+    }
+    let resolve = |o: &Object| match o {
+        Object::Reference(r) => pdf.get_object(*r).ok().cloned(),
+        o => Some(o.clone()),
+    };
+    let space = d.get(b"ColorSpace").ok().and_then(resolve);
+    let n = match &space {
+        Some(Object::Name(n)) => match n.as_slice() {
+            b"DeviceGray" | b"CalGray" => 1,
+            b"DeviceRGB" | b"CalRGB" => 3,
+            b"DeviceCMYK" => 4,
+            _ => 0,
+        },
+        Some(Object::Array(a)) => match a.first().and_then(|o| o.as_name().ok()) {
+            Some(b"CalGray") => 1,
+            Some(b"CalRGB") | Some(b"Lab") => 3,
+            Some(b"ICCBased") => a
+                .get(1)
+                .and_then(resolve)
+                .and_then(|o| o.as_stream().ok()?.dict.get(b"N").ok()?.as_i64().ok())
+                .unwrap_or(0) as usize,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    let bits = int(b"BitsPerComponent") as usize;
+    if !matches!(n, 1 | 3 | 4) || !matches!(bits, 1 | 8) || (bits == 1 && n != 1) {
+        return Err("unsupported color space or depth".into());
+    }
+    let row = (w * n * bits).div_ceil(8);
+    let need = row * h;
+    // Medido antes de descomprimir: como mucho las muestras y un byte de predictor por fila.
+    let measured = Inflate::default()
+        .measure_stream(st)
+        .map_err(|e| e.msg)?
+        .bytes;
+    if measured > (need + h + 4096) as u64 {
+        return Err("image data larger than its size".into());
+    }
+    let data = st.decompressed_content().map_err(e)?;
+    if data.len() < need {
+        return Err("image data shorter than its size".into());
+    }
+    let invert = d
+        .get(b"Decode")
+        .and_then(Object::as_array)
+        .ok()
+        .and_then(|a| a.first()?.as_float().ok())
+        .is_some_and(|v| v > 0.5);
+    let px = (0..h)
+        .flat_map(|y| {
+            let r = &data[y * row..(y + 1) * row];
+            (0..w).map(move |x| {
+                let c = |k: usize| r[x * n + k] as f32 / 255.0;
+                let v = match (bits, n) {
+                    (1, _) => ((r[x / 8] >> (7 - x % 8)) & 1) as f32,
+                    (_, 1) => c(0),
+                    (_, 3) => 0.299 * c(0) + 0.587 * c(1) + 0.114 * c(2),
+                    _ => (1.0 - (0.3 * c(0) + 0.59 * c(1) + 0.11 * c(2) + c(3))).max(0.0),
+                };
+                if invert { 1.0 - v } else { v }
+            })
+        })
+        .collect();
+    Ok(crate::ocr::Gray { px, w, h })
 }
 
 /// Flujos a los que solo se llega como adjunto (`/EF << /F … >>`): nunca se leen.
@@ -964,6 +1106,8 @@ struct Line {
     // Byte offsets and visible glyph edges, discarded when the page finishes.
     spans: Vec<(usize, f64, f64)>,
     table: Option<Vec<Vec<String>>>,
+    /// Texto leído de una imagen con `--ocr`: va en su propio bloque, como una tabla.
+    ocr: Option<String>,
     text: String,
     x0: f64,
     x1: f64,
@@ -1310,6 +1454,7 @@ impl OutputDev for Collector {
                 self.cur = Some(Line {
                     spans: Vec::new(),
                     table: None,
+                    ocr: None,
                     text: ch.to_string(),
                     x0: x,
                     x1: end,
@@ -1587,7 +1732,7 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
                 .lines
                 .into_iter()
                 .filter(|l| {
-                    if l.table.is_some() {
+                    if l.table.is_some() || l.ocr.is_some() {
                         return true;
                     }
                     if PAGE_WORD.is_match(&l.text) || repeated_place(l) {
@@ -1775,7 +1920,9 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
     for (pi, ((lines, crop), ks)) in pages.iter().zip(&kinds).enumerate() {
         let page = pi as u32 + 1;
         let can_merge = prev_bottom_ok && !edge(lines.first(), *crop, true);
-        prev_bottom_ok = !lines.is_empty() && !edge(lines.last(), *crop, false);
+        // Un bloque de OCR al final de la página nunca se une al texto de la siguiente.
+        prev_bottom_ok =
+            lines.last().is_some_and(|l| l.ocr.is_none()) && !edge(lines.last(), *crop, false);
         let body_lines = lines
             .iter()
             .zip(ks)
@@ -1836,6 +1983,12 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
         // Título repetido descartado (y sus líneas de continuación).
         let mut dropped: Option<&Line> = None;
         for (l, &k) in lines.iter().zip(ks) {
+            if let Some(t) = &l.ocr {
+                flush(cur.take(), doc);
+                dropped = None;
+                doc.nodes.push(Node::on_page(Block::Para(t.clone()), page));
+                continue;
+            }
             if let Some(rows) = &l.table {
                 flush(cur.take(), doc);
                 dropped = None;

@@ -44,6 +44,8 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
     );
     doc.pages = ids.len() as u32;
     let mut seen_images = BTreeSet::new();
+    // `--ocr`: imágenes ya intentadas, y si dieron texto.
+    let mut tried = BTreeMap::<String, bool>::new();
     for (i, id) in ids.iter().enumerate() {
         let page = i as u32 + 1;
         let rid = id
@@ -79,7 +81,40 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
                 pictures(&tree.kids, size, 1.0 / whole, &srels, &mut images);
             }
         }
-        doc.add_images(page, images, &mut seen_images);
+        // `--ocr`: su texto va tras el de la diapositiva; lo que no se lee sigue avisado.
+        let mut unread = Vec::new();
+        for (target, share) in images {
+            match tried.get(&target) {
+                Some(true) => continue, // su texto ya salió
+                Some(false) => {
+                    unread.push((target, share));
+                    continue;
+                }
+                None => {}
+            }
+            if share < crate::doc::IMAGE_SHARE {
+                unread.push((target, share));
+                continue;
+            }
+            let read = crate::ocr::read_image(lim, page, || {
+                let b = read_entry(z, &target, lim)
+                    .map_err(|e| e.msg)?
+                    .ok_or("image part missing")?;
+                crate::ocr::decode(&b)
+            });
+            match read {
+                crate::ocr::Read::Text(lines) => {
+                    blocks.push(Block::Para(crate::ocr::block(page, &lines)));
+                    tried.insert(target, true);
+                }
+                crate::ocr::Read::Failed => {
+                    tried.insert(target.clone(), false);
+                    unread.push((target, share));
+                }
+                crate::ocr::Read::Skipped => unread.push((target, share)),
+            }
+        }
+        doc.add_images(page, unread, &mut seen_images);
         let notes = srels.values().find(|r| r.kind.ends_with("/notesSlide"));
         if let Some(n) = notes
             && let Some(nb) = read_entry(z, &n.target, lim)?
@@ -241,13 +276,13 @@ fn parse_xml(xml: &[u8]) -> Res<El> {
 
 // ---------- relaciones ----------
 
-struct Rel {
+pub(super) struct Rel {
     /// Ruta absoluta dentro del zip, sin barra inicial.
-    target: String,
+    pub(super) target: String,
     kind: String,
 }
 
-fn parse_rels(xml: &[u8], base_dir: &str) -> Res<BTreeMap<String, Rel>> {
+pub(super) fn parse_rels(xml: &[u8], base_dir: &str) -> Res<BTreeMap<String, Rel>> {
     let root = parse_xml(xml)?;
     let mut map = BTreeMap::new();
     for r in root.kids.iter().filter(|k| k.name == "Relationship") {

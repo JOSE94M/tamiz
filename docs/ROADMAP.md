@@ -66,7 +66,7 @@ HTML son los siguientes candidatos: perfilar antes de abrir una historia.
 | 1. Blindar y abaratar | R-03 tokenizador · R-04 descompresión PDF · R-05 OOM determinista · R-14 firmas | Agujeros conocidos y coste fijo de cada llamada. |
 | 2. Capacidades documentales | R-06 stdin · R-07 `--query` BM25 · R-08 `--schema-only` | Cerrar primero la base reutilizable para la dirección de producto. |
 | 3. Integración y formatos | R-11 MCP · R-09 correo · R-10 tablas PDF | Reordenables según uso real; conservar el pipeline y medir. |
-| 4. Investigación / aplazadas | R-13 OCR embebido · R-12 AST de código | No bloquean doc/web/db; revisar demanda y coste antes de iniciar. |
+| 4. Investigación / aplazadas | R-12 AST de código (R-13 OCR, implementada) | No bloquean doc/web/db; revisar demanda y coste antes de iniciar. |
 | Siguiente rumbo | R-15 lectura web → R-16 SQLite de solo lectura → `tamiz diff` | Contratos en [WEB.md](WEB.md) y [DB.md](DB.md); diff en [DIFF.md](DIFF.md). |
 
 Descartado (y por qué): OCR mediante `ocrmypdf`/`tesseract` externos (rompe
@@ -555,7 +555,18 @@ Coste medido (2026-12-12): ~0,03 s fijos por imagen más ~0,04–0,05 s por lín
 cuestan centésimas, una página llena de texto 0,7–0,8 s. En un diagrama sin texto el lector **inventó 3 líneas de
 basura**: antes de integrarlo, descartar las líneas de poca confianza.
 
-Falta antes de implementar: filtro de confianza, 4–5 escaneos o fotos reales, otra CPU y orden expresa del usuario.
+**Implementada el 2026-12-12** (rama `r-13-ocr`, por orden expresa): `src/ocr.rs` y `src/ocr/` (red, escala y
+líneas portadas del prototipo), modelo solo por configuración (rol `ocr`, `lector-v1`; los pesos no van en el binario
+porque su origen está sin publicar). PDF: imágenes JPEG y Flate/LZW (gris, RGB, CMYK, ICC; 1 y 8 bits), medidas antes de
+descomprimir; el texto entra en el orden de lectura por la altura de la imagen. DOCX: tras su párrafo, o en su celda.
+PPTX: tras el texto de la diapositiva. Un fallo o pánico del lector, o una lectura sin texto, deja la imagen en
+`UNREAD_IMAGES`. Revisión de seguridad con siete hallazgos, todos corregidos con test: filtros PDF no medibles
+(Flate + RunLength inflaba 1 GB), tope de columnas por línea (8192) y por imagen (400 000), lectura vacía que quitaba
+el aviso, OCR unido al texto de la página siguiente, relaciones DOCX rotas, imagen repetida leída dos veces.
+Filtro calibrado con 30 PDF reales del máster (442 líneas): confianza > 0,9 y al menos una palabra de 3 letras o un
+número de 2 cifras; quita los trazos de dibujos (`+b a+b / %`) y conserva rúbricas, diagramas y portadas. Coste real:
+de 0,06 a 1,4 s y de 0,10 a 2,7 s en dos temas con portada fotográfica (80 y 134 MB). Tests: `tests/ocr.rs`
+(los que leen necesitan `TAMIZ_TEST_OCR`). Falta: otra CPU, escaneos de verdad (fotos de móvil), y JBIG2/CCITT/JPEG 2000.
 
 ---
 
@@ -642,7 +653,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-10 · Tablas PDF | Implementada y verificada el 2026-12-08 en `r-10-tablas-pdf`. `r10_pdf_geometry`: factura 5×4 con CSV exacto, tabla sin bordes alineada a la derecha y prosa en dos columnas sin falso positivo. | Compatibilidad: 18 comparaciones de stdout, stderr y código de salida idénticas en seis PDFs anteriores. Pasaron fmt, Clippy, suite completa y banco release (14 casos, 0 regresiones). Alcance: una página, 2 a 30 columnas; no une tablas entre páginas. |
 | R-11 · MCP | Cerrada, 2026-12-10. Implementada en `e01faa2`, con cuatro pruebas stdio y banco de 14 casos sin regresiones. Aceptación manual en Claude Desktop Linux 18.57950.2 sobre `0a3f44e` (véase abajo). | Mantener las pruebas stdio. Repetir la aceptación manual solo si cambia el protocolo o `mcp.rs`. |
 | R-12 · AST de código | Aplazada. Hay propuesta para `outline`, `--symbol` y `--skeleton`, no un compromiso de implementación. | Retomar solo con demanda demostrada y una evaluación del coste de incorporar gramáticas. |
-| R-13 · OCR embebido | Prueba hecha, 2026-12-11/12: **viable con un lector propio en Rust** (pesos de 4 MB, 59 MB de memoria, 96–97 % de palabras; topes probados). Sin incorporar. [Medidas y decisión](research/ocr.md). | Diseño decidido el 2026-12-12 (tarjeta R-13): `--ocr` solo sobre las imágenes ya detectadas, con topes, modelo por configuración. Faltan escaneos reales, otra CPU y orden expresa. |
+| R-13 · OCR embebido | Implementada, 2026-12-12, rama `r-13-ocr`: `--ocr`, `--ocr-max-images`, `--ocr-threads`; PDF, DOCX y PPTX; modelo solo por configuración (rol `ocr`); filtro calibrado en 30 PDF reales. [Medidas](research/ocr.md). | Otra CPU, fotos de móvil y formatos JBIG2/CCITT/JPEG 2000. Si los pesos se pueden publicar, embeberlos. |
 | R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
 | R-15 · Lectura web | Cerrada, 2026-12-10. `tamiz web URL`: política, transporte y subcomando, probados con el binario real en una red aislada y en CI. [Contrato, decisiones y medidas](WEB.md). | Mantener `scripts/test_web_net.sh` en verde. Actualizar `webpki-roots` y `rustls` con `cargo update` periódico y `cargo audit`. |
 | R-16 · SQLite | Cerrada, 2026-12-10. Fusionada en `master` (`1d57785`, PR #7) tras revisión independiente. `tamiz db ARCHIVO`: tablas, columnas y filas con filtros sencillos, sin SQL. [Contrato, decisiones y medidas](DB.md). | Actualizar `rusqlite` (trae SQLite) con `cargo update` y `cargo audit`. SQL, recuentos, vistas y MCP: solo con demanda e historia propia. |

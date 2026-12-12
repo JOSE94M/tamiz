@@ -185,6 +185,7 @@ pub fn describe() -> serde_json::Value {
                 v["format"] = m.format.clone().into();
                 let checked = match role {
                     "detector_contexto" => m.verify_dir(context::FILES),
+                    "ocr" => crate::ocr::reader().map(|_| ()),
                     _ => m.verify_file(linear::SIZE).map(|_| ()),
                 };
                 match checked {

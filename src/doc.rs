@@ -130,7 +130,7 @@ pub struct Doc {
 
 /// Parte de la página que han de ocupar sus imágenes para avisar de ellas: por
 /// debajo suelen ser logotipos e iconos.
-const IMAGE_SHARE: f64 = 0.03;
+pub const IMAGE_SHARE: f64 = 0.03;
 
 impl Doc {
     /// Anota las imágenes de una página (0 si el formato no las tiene) con la

@@ -11,6 +11,7 @@ mod formats;
 mod mcp;
 mod mcp_tools;
 mod models;
+mod ocr;
 mod probe;
 mod render;
 mod risk;
@@ -137,6 +138,15 @@ struct ExtractArgs {
     /// la página exacta de la fuente.
     #[arg(long)]
     page_marks: bool,
+    /// Read the text inside detected images (PDF, DOCX, PPTX) with the local reader: model role `ocr`.
+    #[arg(long)]
+    ocr: bool,
+    /// With --ocr: at most this many images per file; the rest stay in UNREAD_IMAGES.
+    #[arg(long, default_value_t = 20)]
+    ocr_max_images: usize,
+    /// With --ocr: reader threads (the output does not depend on them).
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u16).range(1..=64))]
+    ocr_threads: u16,
 }
 
 /// Opciones de salida y límites comunes a `web`, `db` y `diff`.
@@ -187,6 +197,9 @@ impl OutArgs {
             bare: false,
             on_injection: self.on_injection,
             page_marks: false,
+            ocr: false,
+            ocr_max_images: 0,
+            ocr_threads: 2,
         }
     }
 }
@@ -393,10 +406,32 @@ fn run() -> i32 {
         Cmd::Web(_) | Cmd::Db(_) | Cmd::Diff(_) => unreachable!(),
     };
 
-    let lim = Limits {
+    let mut lim = Limits {
         max_file_bytes: common.max_file_mb.saturating_mul(1 << 20),
         ..Limits::default()
     };
+    if let Cmd::Extract(x) = &cmd
+        && x.ocr
+    {
+        if let Err(e) = ocr::reader() {
+            return emit_err(
+                &TzError::new(
+                    Code::Args,
+                    format!("--ocr: {e}"),
+                    "declare the reader under role `ocr` in modelos.json (TAMIZ_MODELOS or ~/.config/tamiz/modelos.json); `tamiz schema` lists the models",
+                ),
+                None,
+            );
+        }
+        lim.ocr_max = x.ocr_max_images;
+        lim.ocr_threads = x.ocr_threads.into();
+        if let Some(p) = &x.pages {
+            match select::parse_pages(p, u32::MAX) {
+                Ok(r) => lim.ocr_pages = r,
+                Err(e) => return emit_err(&e, None),
+            }
+        }
+    }
     safety::limit_allocations(common.max_mem_mb);
     safety::limit_memory(common.max_mem_mb);
     // Un patrón puede recorrer todo el disco: su búsqueda tiene un plazo propio.
@@ -560,6 +595,7 @@ fn load(path: &str, lim: &Limits, input_format: InputFormat) -> Res<(Doc, u64)> 
         bytes = formats::text::compact_log(&text).into_bytes();
     }
     lim.read_total.set(0);
+    lim.ocr_left.set(lim.ocr_max);
     let doc = parse_guarded(path, || {
         if is_log {
             Ok(formats::text::log(
@@ -886,7 +922,7 @@ fn screen(
 ) -> Res<risk::Risk> {
     if !doc.has_content() {
         let action = if doc.needs_ocr {
-            "scanned document without text layer: run OCR first (e.g. `ocrmypdf in.pdf out.pdf`) and retry"
+            "scanned document without text layer: retry with --ocr (local reader, model role `ocr`) or run `ocrmypdf in.pdf out.pdf` first"
         } else {
             "document has no extractable text; skip it"
         };
