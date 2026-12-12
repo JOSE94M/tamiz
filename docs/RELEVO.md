@@ -1,4 +1,4 @@
-# Relevo para Claude · 2026-12-11
+# Relevo para Claude · 2026-12-12
 
 **Estado.** La PR #1 está fusionada en `master` (`adf550a`, 2026-12-10) con todos los
 entregables anteriores. Parte de `master` en una rama nueva. Ejecuta `git status -sb` y
@@ -23,21 +23,44 @@ Revisadas las piezas comunes con los dos dominios delante: no hace falta otra ca
 Con ella el usuario da el proyecto por terminado de momento (2026-12-11): no abrir historias nuevas sin que lo pida (R-13 y R-18 las pidió después).
 R-02 sigue última.
 
-### Por dónde seguir (2026-12-11, noche)
+### Por dónde seguir (2026-12-12, noche)
 
 El usuario ha pedido seguir con la **segunda vuelta de dos pruebas**, ambas fuera de tamiz todavía:
 
 1. **Lector de imágenes propio** (R-13): [medidas, decisión y pendientes](research/ocr.md).
 2. **Detector de órdenes a una IA** (R-18): [tipos, medidas y pendientes](research/inyecciones.md).
 
+**Segunda vuelta hecha el 2026-12-12** (rama `segunda-vuelta`, PR #20 sin fusionar): resultados al final de cada documento.
+El detector lineal no generaliza a ataques de estilo ajeno (BIPIA, AgentDojo); un modelo con contexto sí
+lo hace mejor, pero el probado (ProtectAI) no sirve: solo inglés, muchas falsas alarmas y 800 veces más lento.
+Con su permiso se probó después un modelo propio con contexto (multilingual-e5-small adaptado): ~40 % en BIPIA y
+AgentDojo frente al 3–11 % del lineal, y menos falsas alarmas. Después, el **modelo 5** (con encargos inofensivos e
+inocentes técnicos escritos a mano) llega al 51 % en AgentDojo con casi ninguna falsa alarma, y ya corre **en Rust puro**
+(candle, `detector/ctx2/`) con notas iguales a Python, salida idéntica con cualquier número de hilos y dos escalones:
+~0,9 s un documento de 4000 palabras. El usuario lo dio por bueno («déjalo como está»).
+El lector v2 no mejora al v1; el v1 ya tiene topes (píxeles, tinta, errores 3 y 13) en el prototipo.
+
 Código, pesos, ejemplos y órdenes para repetirlo todo: `~/PROYECTOS/tamiz-modelos/LEEME.md`
 (solo en su equipo; no publicar). Incorporarlas a tamiz necesita su orden expresa.
 Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
 
+**Pendientes tras revisar una carpeta real** (`~/PROYECTOS/Master-Universidad`, 136 archivos, 2026-12-12; nada raro):
+1. **Falso positivo de tamiz** (`ai_addressed` en `src/risk.rs`): «Escasa atención al lenguaje matemático» casa con
+   la firma porque `(?:modelos?\s+)?(?:de\s+)?lenguaje` admite «lenguaje» suelto tras «atención al». Exigir «modelo(s)
+   de lenguaje» y añadir la frase como test negativo. Arreglo de tamiz: con su orden.
+2. **Detector: cargar el modelo una vez.** Por archivo suelto tarda 0,9 s de mediana (máx. 3 s); unos 0,75 s son la
+   carga, que se repitió en 105 de 136 archivos. Para carpetas, cargarlo una vez (p. ej. dentro de `tamiz mcp`) y medir.
+3. **Detector: antes de incorporarlo**, segunda CPU, siempre o con opción, cómo se entrega el modelo (~470 MB;
+   recortar el vocabulario) y bajar la carga del `tokenizer.json`.
+4. **Imágenes sin leer**: tamiz las avisa pero no las lee, y el detector no ve su texto. El lector propio (R-13)
+   solo existe como prototipo fuera de tamiz. Casi todas eran portada y contraportada; unas pocas, dentro del texto.
+   Diseño decidido (tarjetas R-13 y R-18 del ROADMAP): `--ocr` solo sobre las imágenes ya detectadas, con topes, y
+   todos los modelos declarados por rol en un fichero de configuración, con `sha256`, opcionales los grandes.
+
 **Velocidad, condición para incorporarlas.** En un PDF de 1 MB y 4083 palabras, `tamiz extract` tarda 61 ms;
 el detector añadiría unos 13 ms. El lector tarda 0,57 s por página: solo con `--ocr`, nunca por defecto.
 
-El aviso de imágenes sin leer (`UNREAD_IMAGES`) sí es parte de tamiz: rama `imagenes-sin-leer`.
+El aviso de imágenes sin leer (`UNREAD_IMAGES`) sí es parte de tamiz: fusionado en `master` (PR #18, `df34561`).
 
 Después pidió corregir las tandas 1, 2 y 3 de una [revisión externa](REVISION.md); lo que solo afecta a Windows espera a que lo pida.
 

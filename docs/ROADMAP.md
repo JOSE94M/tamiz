@@ -526,19 +526,67 @@ que produce el AST común) → `tamiz-adversario` → `tamiz-verificador`.
 
 ## Fase 4: investigación
 
-### R-13 · OCR embebido (spike, decisión sí/no)
+### R-13 · OCR embebido: leer solo las imágenes que tamiz ya detecta
 
-**Para** decidir si tamiz puede leer escaneados sin herramientas externas,
-**quiero** evaluar OCR en Rust puro con modelos embebidos en el binario
-(candidato: `ocrs` + `rten`).
+**Para** que el texto de una imagen (tabla pegada, captura, escaneo) llegue al agente y pase el control de riesgo,
+**quiero** que `--ocr` lea con el lector propio solo las imágenes que tamiz ya marca como no leídas
+(`UNREAD_IMAGES`) y las páginas escaneadas (`needs_ocr`), sin herramientas externas.
 
-Preguntas que debe responder el spike (en `docs/research/ocr.md`):
-determinismo (misma salida en 20 ejecuciones y en dos CPU distintas), calidad en
-castellano sobre 5 escaneados reales, tiempo y RSS por página, peso de los
-modelos, licencia. Si es viable: `--ocr` opt-in (nunca automático), hilos
-acotados (`--ocr-threads`, por defecto 2), tope de páginas, y sigue saliendo 10 sin el flag.
+Prueba hecha (2026-12-11/12, [research/ocr.md](research/ocr.md)): lector propio en Rust, pesos de 4 MB, 59 MB de memoria,
+96–97 % de palabras, topes de píxeles y tinta con códigos 3 y 13. `ocrs` descartado.
 
-**Agentes:** skill `research` + skill `prototype` en una rama aparte.
+Decisiones (2026-12-12):
+- **Solo con `--ocr`, nunca por defecto.** Leer una página cuesta ~0,57 s, unas 10 veces la extracción entera de un PDF
+  normal. Sin la opción se mantiene el aviso `UNREAD_IMAGES`, con páginas, que ya le dice al agente dónde repetir con
+  `--ocr --pages N`. Así el coste lo decide quien pregunta y nunca crece sin avisar.
+- **Solo las imágenes, no la página entera.** tamiz ya sabe qué imágenes grandes hay y en qué página: se descodifica
+  la imagen incrustada (JPEG o Flate, ya con topes) y se lee esa región. No hace falta pintar la página.
+- **Topes:** como mucho N imágenes por archivo (`--ocr-max-images`, por defecto 20) y el `--timeout-ms` de siempre; lo
+  que quede sin leer sigue en `UNREAD_IMAGES`. Hilos acotados (`--ocr-threads`, por defecto 2).
+- **Bloque por imagen.** Hoy tamiz solo cuenta las imágenes por página (con la parte de página que ocupan, para no
+  avisar de logotipos); no deja un bloque en el texto. Hay que guardar cada imagen como bloque en su sitio del orden de
+  lectura (su posición sale de la matriz con que la pinta el PDF; en DOCX y PPTX, del propio XML) para leer ese bloque.
+- **Salida:** el texto va donde estaba la imagen, marcado como leído por OCR (`[imagen p.N, OCR]`), y pasa por el mismo
+  pipeline: límites → oculto → riesgo (firmas y detector, R-18) → presupuesto → sobre.
+- **Modelo por configuración** (ver «Modelos» en R-18): rol `ocr`; sin modelo disponible, `--ocr` sale con un error
+  claro y nada más cambia.
+
+Coste medido (2026-12-12): ~0,03 s fijos por imagen más ~0,04–0,05 s por línea de texto; un logotipo o una foto
+cuestan centésimas, una página llena de texto 0,7–0,8 s. En un diagrama sin texto el lector **inventó 3 líneas de
+basura**: antes de integrarlo, descartar las líneas de poca confianza.
+
+Falta antes de implementar: filtro de confianza, 4–5 escaneos o fotos reales, otra CPU y orden expresa del usuario.
+
+---
+
+### R-18 · Detector de órdenes a una IA en dos escalones
+
+**Para** avisar de órdenes escondidas para una IA aunque estén reformuladas o en otro idioma,
+**quiero** añadir al control de riesgo un detector en dos escalones, sin procesos externos.
+
+Prueba hecha (2026-12-11/12, [research/inyecciones.md](research/inyecciones.md)): escalón 1, clasificador lineal
+(262 KB, unos ms por documento); escalón 2, multilingual-e5-small adaptado (modelo 5) con candle, solo para los trozos
+que el lineal deja pasar (como mucho 32 por documento). En Rust: mismas notas que en Python, salida idéntica con
+cualquier número de hilos, 0,9 s de mediana por documento suelto en una carpeta real, casi todo carga del modelo.
+
+Decisiones (2026-12-12):
+- El resultado entra en `risk` y `risk_reasons` (`ai_command_model`) como una señal más; las firmas se mantienen.
+- Si el escalón 2 no está disponible, va solo el 1 y el sobre lo dice; nunca falla la extracción por eso.
+- Para varios archivos o MCP, el modelo se carga una vez por proceso.
+
+**Modelos: parte del sistema, declarados en configuración.** El código conoce los *roles* (`ocr`, `detector_lineal`,
+`detector_contexto`), no nombres ni rutas fijas:
+- Un fichero de configuración (p. ej. `~/.config/tamiz/modelos.toml`, o la ruta de `TAMIZ_MODELOS`) dice, por rol:
+  nombre, versión, ruta, formato y `sha256`. Cambiar o renombrar un modelo es editar ese fichero, no el código.
+- Los pequeños (lector 4 MB, lineal 262 KB) pueden ir dentro del binario como valor por defecto, sustituible por
+  configuración. Los grandes (modelo 5, ~470 MB) van siempre fuera y son opcionales.
+- tamiz comprueba el `sha256` antes de usar un modelo; si falta o no coincide, aviso `MODEL_UNAVAILABLE` y se sigue sin él.
+- `tamiz schema` y `probe` dicen qué modelos hay activos, y el sobre anota el modelo usado: misma entrada, mismas
+  opciones y mismos modelos ⇒ mismos bytes.
+- Añadir un rol nuevo más adelante (otro detector, otro idioma) es añadir una entrada, no cambiar el formato.
+
+Falta antes de implementar: otra CPU, recortar el vocabulario del modelo 5 a los idiomas usados, bajar la carga del
+`tokenizer.json` y orden expresa del usuario.
 
 ---
 
@@ -592,12 +640,12 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-10 · Tablas PDF | Implementada y verificada el 2026-12-08 en `r-10-tablas-pdf`. `r10_pdf_geometry`: factura 5×4 con CSV exacto, tabla sin bordes alineada a la derecha y prosa en dos columnas sin falso positivo. | Compatibilidad: 18 comparaciones de stdout, stderr y código de salida idénticas en seis PDFs anteriores. Pasaron fmt, Clippy, suite completa y banco release (14 casos, 0 regresiones). Alcance: una página, 2 a 30 columnas; no une tablas entre páginas. |
 | R-11 · MCP | Cerrada, 2026-12-10. Implementada en `e01faa2`, con cuatro pruebas stdio y banco de 14 casos sin regresiones. Aceptación manual en Claude Desktop Linux 18.57950.2 sobre `0a3f44e` (véase abajo). | Mantener las pruebas stdio. Repetir la aceptación manual solo si cambia el protocolo o `mcp.rs`. |
 | R-12 · AST de código | Aplazada. Hay propuesta para `outline`, `--symbol` y `--skeleton`, no un compromiso de implementación. | Retomar solo con demanda demostrada y una evaluación del coste de incorporar gramáticas. |
-| R-13 · OCR embebido | Prueba hecha, 2026-12-11: **viable con un lector propio en Rust** (pesos de 4 MB, 59 MB de memoria, 96–97 % de palabras). Sin incorporar. [Medidas y decisión](research/ocr.md). | Segunda vuelta: escaneados auténticos, otra CPU y entradas hostiles; después, `--ocr` explícito si se autoriza. |
+| R-13 · OCR embebido | Prueba hecha, 2026-12-11/12: **viable con un lector propio en Rust** (pesos de 4 MB, 59 MB de memoria, 96–97 % de palabras; topes probados). Sin incorporar. [Medidas y decisión](research/ocr.md). | Diseño decidido el 2026-12-12 (tarjeta R-13): `--ocr` solo sobre las imágenes ya detectadas, con topes, modelo por configuración. Faltan escaneos reales, otra CPU y orden expresa. |
 | R-14 · Firmas | Cerrada, 2026-12-08 (`52fcbb7`). Texto plano: 5,2 ms frente al objetivo de ≤ 8 ms. | Conservar pruebas de equivalencia de firmas y vigilar el banco de arranque. |
 | R-15 · Lectura web | Cerrada, 2026-12-10. `tamiz web URL`: política, transporte y subcomando, probados con el binario real en una red aislada y en CI. [Contrato, decisiones y medidas](WEB.md). | Mantener `scripts/test_web_net.sh` en verde. Actualizar `webpki-roots` y `rustls` con `cargo update` periódico y `cargo audit`. |
 | R-16 · SQLite | Cerrada, 2026-12-10. Fusionada en `master` (`1d57785`, PR #7) tras revisión independiente. `tamiz db ARCHIVO`: tablas, columnas y filas con filtros sencillos, sin SQL. [Contrato, decisiones y medidas](DB.md). | Actualizar `rusqlite` (trae SQLite) con `cargo update` y `cargo audit`. SQL, recuentos, vistas y MCP: solo con demanda e historia propia. |
 | R-17 · Diff | Cerrada, 2026-12-11. Fusionada en `master` (`eb9f847`, PR #12). `tamiz diff ANTES DESPUÉS [--key]`: cambios por sección y tabla, con presupuesto y riesgo de ambos. Revisión independiente con cinco hallazgos corregidos o documentados. [Contrato, límites y medidas](DIFF.md). | Probar con parejas reales de DOCX, XLSX y PDF. MCP: solo con demanda. |
-| R-18 · Detector de órdenes a una IA | Especificado y primera prueba, 2026-12-11: 66–72 % del examen frente al 6 % de las firmas, siete idiomas. Sin incorporar. [Tipos, medidas y límites](research/inyecciones.md). | Segunda vuelta: más ejemplos de sesgo, velada y evaluación, examen nuevo y menos falsas alarmas en manuales y apuntes sobre IA. |
+| R-18 · Detector de órdenes a una IA | Segunda vuelta hecha, 2026-12-12: modelo 5 en Rust con dos escalones; 51 % en AgentDojo y 0,1 % de falsas alarmas en webs y manuales. Sin incorporar. [Tipos, medidas y límites](research/inyecciones.md). | Diseño en la tarjeta R-18 (modelos por configuración). Faltan otra CPU, recortar el vocabulario y orden expresa. |
 
 **Revisión externa desde Windows, 2026-12-11:** tandas 1, 2 y 3 corregidas. Después, aviso de texto que apenas se ve, firma de texto dirigido a una IA y sobre en toda extracción (`--bare` lo quita, para programas); queda lo propio de Windows. Detalle y límites, en [REVISION.md](REVISION.md).
 

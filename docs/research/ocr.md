@@ -43,4 +43,53 @@ Antes de publicar los pesos hay que revisar las licencias de los 133 tipos de le
 4. Si todo pasa: `--ocr` explícito, nunca automático; `--ocr-threads` (2 por defecto), tope de
    páginas y salida 10 sin la opción. El texto leído debe pasar por la misma revisión de riesgo.
 
+## Segunda vuelta: lector v2 (2026-12-12)
+
+Cambios (`entrenador2/`, `lector2/`, `pesos2.bin`): una cuarta parte de las líneas se dibuja sin suavizado de bordes,
+como un escaneo umbralizado; se añaden palabras de francés, italiano, portugués y alemán, y 14 letras
+(ã, õ, ì, ù, ï, ë y mayúsculas). 20 000 pasos, 2 h 10 min en la RTX 5060: la mitad de rápido por paso que antes, sin causa aclarada.
+
+| Examen de 30 páginas | v1, suavizado 0,25 | v1, sin suavizado | v2, sin suavizado | v2, suavizado 0,25 |
+|---|---|---|---|---|
+| Palabras, limpias | 96,1 % | 93,3 % | 95,3 % | **96,2 %** |
+| Palabras, estropeadas | 97,0 % | **97,3 %** | 97,2 % | 96,6 % |
+| Con tilde o ñ, limpias | **97,2 %** | 94,7 % | 92,7 % | 94,0 % |
+| Rúbricas: letras erróneas | 1,25 % | 1,11 % | **0,94 %** | 1,01 % |
+
+- Sin suavizado, la letra nítida mejora 2 puntos (93,3 → 95,3 %), pero el suavizado aún ayuda.
+- **Empeoran las palabras con tilde o ñ** (97,2 → 94,0 %). No es que se coman las tildes (14 de 962 en
+  ambas versiones) ni que salgan letras de los idiomas nuevos: la causa está sin aclarar.
+- Tiempo igual en las dos (0,99 s de media y 1,7 s la peor, con el equipo ocupado), y salida idéntica en 3 ejecuciones.
+
+**Decisión: se queda la v1.** La v2 solo gana en las rúbricas; pierde donde más importa, en castellano con tildes.
+
+## Segunda vuelta: entradas hostiles (2026-12-12)
+
+Lector de la primera vuelta, sin topes propios, en el mismo equipo:
+
+| Entrada | Resultado |
+|---|---|
+| PNG con basura tras la cabecera | Se cae al instante (`panic`, salida 101): error de descodificación |
+| PNG de 30 000 × 30 000 en blanco (900 MB de píxeles en 0,9 MB), entero o truncado | Se cae al instante (salida 101): lo frena el tope de memoria del crate `image` (`InsufficientMemory`) |
+| Línea de 200 000 × 40 píxeles | 0,19 s, 68 MB, sin líneas |
+| Ruido blanco y negro de 4000 × 4000 | 1,97 s, 198 MB, 198 «líneas» |
+| Página de 2400 × 60 000 con 5000 líneas | **Más de 300 s y 1,15 GB**: cortado por tiempo |
+
+La causa de la lentitud: agrupar letras en líneas compara cada mancha de tinta con todas las líneas abiertas,
+y crece al cuadrado.
+
+**Con topes** (prototipo `lector/`, mismo día): error en JSON por stderr y código de salida; 3 si no se puede
+descodificar y 13 si se pasa un tope. Las dimensiones se leen de la cabecera antes de descomprimir.
+
+| Entrada | Tope | Resultado |
+|---|---|---|
+| PNG con basura | — | Salida 3 (`DECODE`), al instante |
+| 30 000 × 30 000, entero o truncado | 40 millones de píxeles (A4 a 600 ppp ≈ 35) | Salida 13 (`LIMIT_PIXELS`), al instante |
+| 2400 × 60 000 con 5000 líneas | píxeles | Salida 13, al instante |
+| 2400 × 16 000 con 1300 líneas | 60 000 manchas de tinta (una página densa tiene unas 15 000) | Salida 13 (`LIMIT_INK`), 1,7 s y 276 MB |
+| Ruido de 4000 × 4000 | no lo alcanza | Igual que antes: 2,1 s y 202 MB |
+
+Las 60 páginas del examen dan la misma salida byte a byte que sin topes.
+Falta un tope de páginas por documento, que corresponde a tamiz al incorporarlo.
+
 Código, pesos y examen: `~/PROYECTOS/tamiz-modelos/lector` (local, fuera del repositorio).
