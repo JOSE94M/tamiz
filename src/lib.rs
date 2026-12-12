@@ -2,9 +2,11 @@
 // The harness compiles the parser stack, including helpers unused by dispatch alone.
 #![allow(dead_code, clippy::new_without_default)]
 
+mod detector;
 mod doc;
 mod error;
 mod formats;
+mod models;
 mod risk;
 mod safety;
 

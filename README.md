@@ -248,15 +248,41 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
    se analiza el documento unido (frases partidas entre celdas o párrafos).
    El vocabulario técnico corriente («bypass validation rules», «descarta lo anterior, el
    error era otro») no llega a riesgo medio. `--on-injection tag|redact|block`.
-3. **Sobre** `<untrusted_document id=… source=… risk=…>` con el contenido
+3. **Detector de órdenes a una IA** (local, sin red ni procesos), para las reformuladas o en
+   otro idioma que las firmas no ven. Mira la prosa (no las tablas ni el código) en trozos de
+   100 palabras. Escalón 1, dentro del binario: clasificador lineal de 256 KB; por sí solo da una
+   pista, `ai_command_model` con riesgo bajo, que no bloquea. Escalón 2, opcional: el modelo con
+   contexto (unos 470 MB, fuera del binario) revisa solo los trozos sospechosos (como mucho 32)
+   y, si confirma, sube a riesgo medio. El sobre dice qué modelos decidieron
+   (`detector="p6n"` o `detector="p6n+m5"`). Sin el escalón 2, se usa solo el 1 y la extracción
+   nunca falla por ello. No mira `--schema-only`, que lee por flujo.
+4. **Sobre** `<untrusted_document id=… source=… risk=…>` con el contenido
    escapado: el documento no puede fabricar la etiqueta de cierre. El id es un
    hash del contenido (no aleatorio) para no romper la caché de prompts.
    Se aplica siempre al extraer. Para pasar la salida a otro programa, `--bare` la da sin
    sobre ni escapar si es un solo archivo y el riesgo es ninguno o bajo.
 
-Una inyección escrita en lenguaje natural sin palabras clave no se puede
-detectar de forma determinista: que no haya aviso no significa que el texto sea
+Ni las firmas ni el detector lo ven todo: que no haya aviso no significa que el texto sea
 de fiar. El sobre es la defensa de fondo.
+
+### Modelos
+
+Los modelos se declaran por rol en `modelos.json`, en la ruta de `TAMIZ_MODELOS` (vacía: ninguno)
+o en `~/.config/tamiz/modelos.json`. Cambiar o renombrar un modelo es editar ese fichero:
+
+```json
+{"detector_contexto": {"nombre": "m5", "version": "2026-12-12", "ruta": "/ruta/m5",
+  "formato": "bert-safetensors",
+  "sha256": {"config.json": "…", "tokenizer.json": "…", "model.safetensors": "…"}}}
+```
+
+Roles: `detector_lineal` (formato `lineal-fnv18`, un fichero; si falta, el embebido),
+`detector_contexto` (formato `bert-safetensors`, una carpeta) y `ocr` (reservado).
+`sha256` es el hash de un fichero o uno por fichero de la carpeta. Una `ruta` relativa cuenta
+desde `modelos.json`. Si falta un fichero, el hash no coincide o el modelo no cabe en
+`--max-mem-mb`, hay un aviso `MODEL_UNAVAILABLE` y tamiz sigue sin él. `tamiz schema` lista
+los modelos y su estado. Con el escalón 2, un documento suelto tarda unos 0,9 s más
+(casi todo comprobar y cargar el modelo, una vez por proceso) y la memoria sube a ~1,3 GB.
 
 ## Probar
 
@@ -275,5 +301,10 @@ cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
 - El conteo de tokens usa o200k (aproximación; el tokenizador de Claude no es público).
 - PDF: detecta tablas sencillas por alineación en una página (mínimo tres filas). `tamiz factura.pdf --table 0 --format csv` extrae la primera. No une tablas entre páginas y las columnas complejas pueden mezclarse; no detecta texto tapado por recortes o formas encima.
 - DOCX: listas anidadas aplanadas, también en su numeración; no lee cabeceras, pies ni notas.
+- El detector de órdenes a una IA se probó con exámenes propios y ajenos (BIPIA, AgentDojo):
+  con el escalón 2 detecta del 27 al 90 % según el estilo del ataque, con casi ninguna falsa
+  alarma; el escalón 1 solo da falsas pistas en un 2–5 % de documentos reales. En MCP cada
+  llamada es un proceso nuevo, así que el modelo grande se carga en cada una.
+  Medidas: [docs/research/inyecciones.md](docs/research/inyecciones.md).
 - Sin OCR integrado: con código 10, pasar antes `ocrmypdf`. La capa OCR de un
   escaneado se lee (`ocr_layer` en `probe`); puede no coincidir con la imagen.

@@ -585,8 +585,10 @@ Decisiones (2026-12-12):
   opciones y mismos modelos ⇒ mismos bytes.
 - Añadir un rol nuevo más adelante (otro detector, otro idioma) es añadir una entrada, no cambiar el formato.
 
-Falta antes de implementar: otra CPU, recortar el vocabulario del modelo 5 a los idiomas usados, bajar la carga del
-`tokenizer.json` y orden expresa del usuario.
+Implementada el 2026-12-12 en la rama `r-18-detector`, por orden expresa del usuario, con los dos escalones; los
+modelos se declaran en `modelos.json` (JSON, no TOML: tamiz ya lee JSON). Queda pendiente: otra CPU, recortar el
+vocabulario del modelo 5 a los idiomas usados (~470 MB), bajar su carga (~0,9 s por proceso, con el `sha256`) y su
+memoria (~1,3 GB), y cómo se entrega el modelo grande. En MCP cada llamada es un proceso, así que lo carga cada vez.
 
 ---
 
@@ -645,7 +647,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-15 · Lectura web | Cerrada, 2026-12-10. `tamiz web URL`: política, transporte y subcomando, probados con el binario real en una red aislada y en CI. [Contrato, decisiones y medidas](WEB.md). | Mantener `scripts/test_web_net.sh` en verde. Actualizar `webpki-roots` y `rustls` con `cargo update` periódico y `cargo audit`. |
 | R-16 · SQLite | Cerrada, 2026-12-10. Fusionada en `master` (`1d57785`, PR #7) tras revisión independiente. `tamiz db ARCHIVO`: tablas, columnas y filas con filtros sencillos, sin SQL. [Contrato, decisiones y medidas](DB.md). | Actualizar `rusqlite` (trae SQLite) con `cargo update` y `cargo audit`. SQL, recuentos, vistas y MCP: solo con demanda e historia propia. |
 | R-17 · Diff | Cerrada, 2026-12-11. Fusionada en `master` (`eb9f847`, PR #12). `tamiz diff ANTES DESPUÉS [--key]`: cambios por sección y tabla, con presupuesto y riesgo de ambos. Revisión independiente con cinco hallazgos corregidos o documentados. [Contrato, límites y medidas](DIFF.md). | Probar con parejas reales de DOCX, XLSX y PDF. MCP: solo con demanda. |
-| R-18 · Detector de órdenes a una IA | Segunda vuelta hecha, 2026-12-12: modelo 5 en Rust con dos escalones; 51 % en AgentDojo y 0,1 % de falsas alarmas en webs y manuales. Sin incorporar. [Tipos, medidas y límites](research/inyecciones.md). | Diseño en la tarjeta R-18 (modelos por configuración). Faltan otra CPU, recortar el vocabulario y orden expresa. |
+| R-18 · Detector de órdenes a una IA | Implementada, 2026-12-12, rama `r-18-detector`: escalón 1 embebido (`p6n`, notas iguales al prototipo en 700 textos) y escalón 2 opcional por configuración (`m5`, candle), aviso `MODEL_UNAVAILABLE`, `detector` en el sobre y en `probe`, `models` en `schema`. Coste del escalón 1 frente a master: nada en documentos pequeños, +57 ms en un PDF de 300 páginas y +0,34 s en un HTML de 5 MB, con +4 y +16 MB de memoria. Con el escalón 2: +0,9 s y ~1,3 GB por proceso. [Medidas](research/inyecciones.md). | Otra CPU, recortar el vocabulario del modelo 5, bajar su carga y su memoria, y cómo se entrega. |
 
 **Revisión externa desde Windows, 2026-12-11:** tandas 1, 2 y 3 corregidas. Después, aviso de texto que apenas se ve, firma de texto dirigido a una IA y sobre en toda extracción (`--bare` lo quita, para programas); queda lo propio de Windows. Detalle y límites, en [REVISION.md](REVISION.md).
 

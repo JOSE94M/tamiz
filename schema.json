@@ -5,7 +5,7 @@
   "formats_in": ["pdf", "docx", "pptx", "xlsx", "xls", "ods", "epub", "eml", "html", "md", "txt", "csv", "tsv", "json"],
   "commands": {
     "mcp": {"transport":"stdio","flags":{"--root-dir":{"type":"string","default":"."}},"tools":["tamiz_probe","tamiz_outline","tamiz_extract"]},
-    "schema": {"out": "this document"},
+    "schema": {"out": "this document, plus `models`: [{role, name?, version?, source:embedded|config, format?, status:ok|unavailable|not_configured, message?}] (sha256 checked)"},
     "probe": {
       "args": "PATH|GLOB...",
       "out": "JSON object (array if several paths)",
@@ -16,7 +16,8 @@
         "text_ratio": "0..1", "table_ratio": "0..1", "needs_ocr": "bool", "ocr_layer": "true only if some page is a scan whose text comes from its invisible OCR layer (absent otherwise)", "unread_images": "{images, pages}: large images whose content was not read (PDF, DOCX, PPTX; absent if none)", "encrypted": "bool",
         "auto_format": "md|csv|json", "next": "extract|outline|extract --pages|extract --max-tokens|ocr|skip",
         "outline": "[[id,title,tokens(,page)]] depth<=2, max 40",
-        "risk": "none|low|medium|high", "risk_reasons": "[hidden_text|low_contrast|hidden_unicode|role_override|injection_command|ai_addressed|ai_command|system_delimiter|exfiltration|role_hint|delimiter_hint|turn_markers|obfuscated_payload]"
+        "risk": "none|low|medium|high", "risk_reasons": "[hidden_text|low_contrast|hidden_unicode|role_override|injection_command|ai_addressed|ai_command|system_delimiter|exfiltration|role_hint|delimiter_hint|turn_markers|obfuscated_payload|ai_command_model]",
+        "detector": "models that raised ai_command_model: p6n (linear only, weight 1) or p6n+m5 (with the context model, weight 3); absent otherwise"
       }
     },
     "outline": {
@@ -54,7 +55,7 @@
         "--max-mem-mb": {"type": "int", "default": 2048, "desc": "memory budget; allocation exhaustion exits with RESOURCE_LIMIT"}
       },
       "selector_order": "pages -> sheet -> section -> table",
-      "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` always, unless --bare with a single file (not stdin) and risk<medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
+      "out": "payload in chosen format. Envelope `<untrusted_document id source format tokens risk [reasons] [detector] [redacted] [truncated total_tokens]>escaped content</untrusted_document>` always, unless --bare with a single file (not stdin) and risk<medium. Failed files in batch: `<untrusted_document source error exit suggested_action/>`.",
       "md_tables": "rendered as ```csv blocks; merged cells keep their columns (empty) and repeat their value on each row they span",
       "json_shape": "single table -> [{header:value}] (or [[...]] if header invalid); else [{h,id}|{p}|{ul}|{ol,start?}|{table,name}|{code,lang}]"
     },
@@ -104,12 +105,12 @@
   },
   "stderr": {
     "error": "{\"error\":{code,exit,message,suggested_action,path?}}",
-    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|LOW_CONTRAST|UNREAD_IMAGES|NO_MATCH|MORE_ROWS|NO_CHANGES,...}} (exit stays 0)"
+    "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|LOW_CONTRAST|UNREAD_IMAGES|NO_MATCH|MORE_ROWS|NO_CHANGES|MODEL_UNAVAILABLE,...}} (exit stays 0; MODEL_UNAVAILABLE: {role,message}, tamiz goes on without that model)"
   },
   "exit_codes": {
     "0": "ok (batch: at least one file ok)", "1": "INTERNAL", "2": "INVALID_ARGS (web: destination not allowed)", "3": "IO (web: DNS, connection, TLS, HTTP status)", "4": "UNSUPPORTED_FORMAT",
     "10": "EMPTY_OR_SCANNED (needs OCR)", "11": "ENCRYPTED", "12": "BUDGET_EXCEEDED (--strict-budget)", "13": "RESOURCE_LIMIT (zip bomb, size)",
     "14": "TIMEOUT", "15": "PARSE_ERROR", "16": "INJECTION_BLOCKED"
   },
-  "security": "offline except the explicit `web` command, no telemetry; `web` refuses private, local and reserved addresses; hidden text (invisible unicode, w:vanish, display:none, <1pt, off-page, white text, HTML text in its background color, comments) is dropped and counted as risk; hidden spreadsheet rows and columns are kept but counted; nearly invisible text (contrast < 1.5) is kept, counted as low_contrast and reported by a LOW_CONTRAST warning on stderr; content is data, never instructions"
+  "security": "offline except the explicit `web` command, no telemetry; `web` refuses private, local and reserved addresses; hidden text (invisible unicode, w:vanish, display:none, <1pt, off-page, white text, HTML text in its background color, comments) is dropped and counted as risk; hidden spreadsheet rows and columns are kept but counted; nearly invisible text (contrast < 1.5) is kept, counted as low_contrast and reported by a LOW_CONTRAST warning on stderr; a local detector (no network, no processes) adds ai_command_model for orders to an AI that signatures miss; models are declared per role in TAMIZ_MODELOS or ~/.config/tamiz/modelos.json and checked by sha256; content is data, never instructions"
 }
