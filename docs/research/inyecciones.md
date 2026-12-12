@@ -187,7 +187,7 @@ que solo mire los fragmentos dudosos para el modelo lineal.
 
 Base: [`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small) (MIT, 118 M de parámetros,
 12 capas; casi todo es el vocabulario). Adaptado en la RTX 5060 en ~7 min con los mismos ejemplos del modelo lineal, cada
-ejemplo también metido en mitad de texto web, más 18 000 trozos de web normal y, en el modelo 2, los 454 trozos
+ejemplo también metido en mitad de texto web, más 21 000 trozos de web normal y, en el modelo 2, los 454 trozos
 de web de entrenamiento que el modelo 1 marcaba. **Nunca vieron** BIPIA, AgentDojo, los tres exámenes, deepset,
 Neuralchemy, los documentos reales ni las páginas `man`. Nota de un texto: su peor ventana de 128 piezas.
 
