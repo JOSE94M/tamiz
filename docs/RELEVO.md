@@ -54,6 +54,8 @@ Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
    recortar el vocabulario) y bajar la carga del `tokenizer.json`.
 4. **Imágenes sin leer**: tamiz las avisa pero no las lee, y el detector no ve su texto. El lector propio (R-13)
    solo existe como prototipo fuera de tamiz. Casi todas eran portada y contraportada; unas pocas, dentro del texto.
+   Diseño decidido (tarjetas R-13 y R-18 del ROADMAP): `--ocr` solo sobre las imágenes ya detectadas, con topes, y
+   todos los modelos declarados por rol en un fichero de configuración, con `sha256`, opcionales los grandes.
 
 **Velocidad, condición para incorporarlas.** En un PDF de 1 MB y 4083 palabras, `tamiz extract` tarda 61 ms;
 el detector añadiría unos 13 ms. El lector tarda 0,57 s por página: solo con `--ocr`, nunca por defecto.
