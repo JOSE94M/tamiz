@@ -30,7 +30,7 @@ El usuario ha pedido seguir con la **segunda vuelta de dos pruebas**, ambas fuer
 1. **Lector de imágenes propio** (R-13): [medidas, decisión y pendientes](research/ocr.md).
 2. **Detector de órdenes a una IA** (R-18): [tipos, medidas y pendientes](research/inyecciones.md).
 
-**Segunda vuelta hecha el 2026-12-12** (rama `segunda-vuelta`, PR #20 sin fusionar): resultados al final de cada documento.
+**Segunda vuelta hecha el 2026-12-12** (PR #20, fusionada en `master` el 2026-12-12, `a78eba3`): resultados al final de cada documento.
 El detector lineal no generaliza a ataques de estilo ajeno (BIPIA, AgentDojo); un modelo con contexto sí
 lo hace mejor, pero el probado (ProtectAI) no sirve: solo inglés, muchas falsas alarmas y 800 veces más lento.
 Con su permiso se probó después un modelo propio con contexto (multilingual-e5-small adaptado): ~40 % en BIPIA y
@@ -45,9 +45,8 @@ Código, pesos, ejemplos y órdenes para repetirlo todo: `~/PROYECTOS/tamiz-mode
 Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
 
 **Pendientes tras revisar una carpeta real** (`~/PROYECTOS/Master-Universidad`, 136 archivos, 2026-12-12; nada raro):
-1. **Falso positivo de tamiz** (`ai_addressed` en `src/risk.rs`): «Escasa atención al lenguaje matemático» casa con
-   la firma porque `(?:modelos?\s+)?(?:de\s+)?lenguaje` admite «lenguaje» suelto tras «atención al». Exigir «modelo(s)
-   de lenguaje» y añadir la frase como test negativo. Arreglo de tamiz: con su orden.
+1. **Hecho (2026-12-12, rama `firma-lenguaje`):** falso positivo de `ai_addressed` con «Escasa atención al lenguaje
+   matemático». La firma exige ya «modelo(s) de lenguaje»; la frase es test negativo en `src/risk.rs`.
 2. **Detector: cargar el modelo una vez.** Por archivo suelto tarda 0,9 s de mediana (máx. 3 s); unos 0,75 s son la
    carga, que se repitió en 105 de 136 archivos. Para carpetas, cargarlo una vez (p. ej. dentro de `tamiz mcp`) y medir.
 3. **Detector: antes de incorporarlo**, segunda CPU, siempre o con opción, cómo se entrega el modelo (~470 MB;
