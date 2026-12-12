@@ -7,6 +7,7 @@ mod doc;
 mod error;
 mod formats;
 mod models;
+mod ocr;
 mod risk;
 mod safety;
 

@@ -48,6 +48,11 @@ Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
 tamiz, con modelos por configuración. Estado y lo que falta: tarjeta R-18 del ROADMAP. Para probar el escalón 2 en
 este equipo: `TAMIZ_TEST_M5=~/PROYECTOS/tamiz-modelos/detector/contexto/m5 cargo test --test detector -- --ignored`.
 
+**R-13 implementada el 2026-12-12** (rama `r-13-ocr`), por orden expresa: `extract --ocr` lee las imágenes ya
+detectadas en PDF, DOCX y PPTX con el lector propio, modelo solo por configuración (rol `ocr`; pesos en
+`~/PROYECTOS/tamiz-modelos/lector/pesos.bin`, sin publicar). Estado y lo que falta: tarjeta R-13 del ROADMAP. Para las
+pruebas que leen: `TAMIZ_TEST_OCR=~/PROYECTOS/tamiz-modelos/lector/pesos.bin cargo test --test ocr -- --ignored`.
+
 **Pendientes tras revisar una carpeta real** (`~/PROYECTOS/Master-Universidad`, 136 archivos, 2026-12-12; nada raro):
 1. **Hecho (2026-12-12, rama `firma-lenguaje`):** falso positivo de `ai_addressed` con «Escasa atención al lenguaje
    matemático». La firma exige ya «modelo(s) de lenguaje»; la frase es test negativo en `src/risk.rs`.
@@ -55,8 +60,7 @@ este equipo: `TAMIZ_TEST_M5=~/PROYECTOS/tamiz-modelos/detector/contexto/m5 cargo
    carga, que se repitió en 105 de 136 archivos. Para carpetas, cargarlo una vez (p. ej. dentro de `tamiz mcp`) y medir.
 3. **Detector: antes de incorporarlo**, segunda CPU, siempre o con opción, cómo se entrega el modelo (~470 MB;
    recortar el vocabulario) y bajar la carga del `tokenizer.json`.
-4. **Imágenes sin leer**: tamiz las avisa pero no las lee, y el detector no ve su texto. El lector propio (R-13)
-   solo existe como prototipo fuera de tamiz. Casi todas eran portada y contraportada; unas pocas, dentro del texto.
+4. **Imágenes sin leer**: con `--ocr` (R-13) ya se leen y el detector ve su texto; sin la opción, solo se avisan. Casi todas eran portada y contraportada; unas pocas, dentro del texto.
    Diseño decidido (tarjetas R-13 y R-18 del ROADMAP): `--ocr` solo sobre las imágenes ya detectadas, con topes, y
    todos los modelos declarados por rol en un fichero de configuración, con `sha256`, opcionales los grandes.
 

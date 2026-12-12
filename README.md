@@ -265,6 +265,18 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
 Ni las firmas ni el detector lo ven todo: que no haya aviso no significa que el texto sea
 de fiar. El sobre es la defensa de fondo.
 
+### Leer imágenes (`--ocr`)
+
+`tamiz extract FILE --ocr` lee las imágenes que tamiz ya detecta (las que darían `UNREAD_IMAGES`)
+y las páginas escaneadas, con un lector propio en Rust y sin procesos externos. El texto va donde
+estaba la imagen, marcado `[imagen p.N, OCR]`, y pasa por el mismo control de riesgo. Se descartan
+las líneas de poca confianza y las que no tienen palabras ni números (trazos de dibujos). Nunca va por
+defecto: leer cuesta ~0,03 s por imagen más ~0,05 s por línea de texto. Topes: `--ocr-max-images`
+(20 por archivo), 40 millones de píxeles, 60 000 manchas de tinta y unas 400 000 columnas de texto
+por imagen (las líneas de más de 8192 se saltan). Lo que no se lee, o se lee sin texto legible, sigue
+en `UNREAD_IMAGES`; una imagen repetida se lee una vez. Con `--pages`, solo esas páginas. `--ocr-threads` (2) no cambia la salida.
+El modelo (rol `ocr`, formato `lector-v1`, ~4 MB) no va en el binario: se declara en `modelos.json`.
+
 ### Modelos
 
 Los modelos se declaran por rol en `modelos.json`, en la ruta de `TAMIZ_MODELOS` (vacía: ninguno)
@@ -277,7 +289,8 @@ o en `~/.config/tamiz/modelos.json`. Cambiar o renombrar un modelo es editar ese
 ```
 
 Roles: `detector_lineal` (formato `lineal-fnv18`, un fichero; si falta, el embebido),
-`detector_contexto` (formato `bert-safetensors`, una carpeta) y `ocr` (reservado).
+`detector_contexto` (formato `bert-safetensors`, una carpeta) y `ocr` (formato `lector-v1`, un fichero;
+sin él, `--ocr` sale con código 2).
 `sha256` es el hash de un fichero o uno por fichero de la carpeta. Una `ruta` relativa cuenta
 desde `modelos.json`. Si falta un fichero, el hash no coincide o el modelo no cabe en
 `--max-mem-mb`, hay un aviso `MODEL_UNAVAILABLE` y tamiz sigue sin él. `tamiz schema` lista
@@ -306,5 +319,7 @@ cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
   alarma; el escalón 1 solo da falsas pistas en un 2–5 % de documentos reales. En MCP cada
   llamada es un proceso nuevo, así que el modelo grande se carga en cada una.
   Medidas: [docs/research/inyecciones.md](docs/research/inyecciones.md).
-- Sin OCR integrado: con código 10, pasar antes `ocrmypdf`. La capa OCR de un
+- `--ocr` lee el texto de las imágenes de PDF, DOCX y PPTX con un lector propio (ver «Leer
+  imágenes»). No lee JBIG2, CCITT, JPEG 2000 ni EMF/WMF, ni imágenes en línea de PDF; la letra
+  manuscrita y las fotos con texto inclinado salen mal. Sin el modelo, con código 10, pasar antes `ocrmypdf`. La capa OCR de un
   escaneado se lee (`ocr_layer` en `probe`); puede no coincidir con la imagen.
