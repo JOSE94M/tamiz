@@ -37,7 +37,7 @@ Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
 **Velocidad, condición para incorporarlas.** En un PDF de 1 MB y 4083 palabras, `tamiz extract` tarda 61 ms;
 el detector añadiría unos 13 ms. El lector tarda 0,57 s por página: solo con `--ocr`, nunca por defecto.
 
-El aviso de imágenes sin leer (`UNREAD_IMAGES`) sí es parte de tamiz: rama `imagenes-sin-leer`.
+El aviso de imágenes sin leer (`UNREAD_IMAGES`) sí es parte de tamiz: fusionado en `master` (PR #18, `df34561`).
 
 Después pidió corregir las tandas 1, 2 y 3 de una [revisión externa](REVISION.md); lo que solo afecta a Windows espera a que lo pida.
 

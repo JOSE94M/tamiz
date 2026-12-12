@@ -43,4 +43,19 @@ Antes de publicar los pesos hay que revisar las licencias de los 133 tipos de le
 4. Si todo pasa: `--ocr` explícito, nunca automático; `--ocr-threads` (2 por defecto), tope de
    páginas y salida 10 sin la opción. El texto leído debe pasar por la misma revisión de riesgo.
 
+## Segunda vuelta: entradas hostiles (2026-12-12)
+
+Lector de la primera vuelta, sin topes propios, en el mismo equipo:
+
+| Entrada | Resultado |
+|---|---|
+| PNG con basura tras la cabecera | Se cae al instante (`panic`, salida 101): error de descodificación |
+| PNG de 30 000 × 30 000 en blanco (900 MB de píxeles en 0,9 MB), entero o truncado | Se cae al instante (salida 101): lo frena el tope de memoria del crate `image` (`InsufficientMemory`) |
+| Línea de 200 000 × 40 píxeles | 0,19 s, 68 MB, sin líneas |
+| Ruido blanco y negro de 4000 × 4000 | 1,97 s, 198 MB, 198 «líneas» |
+| Página de 2400 × 60 000 con 5000 líneas | **Más de 300 s y 1,15 GB**: cortado por tiempo |
+
+Antes de incorporarlo hacen falta: un error ordenado (código de salida y JSON) en lugar de caerse,
+error 13 con un tope de píxeles propio por página, y un tope de líneas por página o de tiempo total.
+
 Código, pesos y examen: `~/PROYECTOS/tamiz-modelos/lector` (local, fuera del repositorio).

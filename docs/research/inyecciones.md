@@ -1,6 +1,6 @@
 # Detector de órdenes a una IA: especificación y primera prueba
 
-Fecha: 2026-12-11. **Prueba, no incorporada a tamiz.** Complementa las firmas de `src/risk.rs`,
+Fecha: 2026-12-11; segunda vuelta, 2026-12-12. **Prueba, no incorporada a tamiz.** Complementa las firmas de `src/risk.rs`,
 que van por patrones y solo cubren castellano e inglés.
 
 Pregunta que responde: ¿este fragmento está escrito para dar órdenes a la IA que lea el documento?
@@ -60,7 +60,51 @@ En conjuntos ajenos detecta mucho menos (umbral −0,5): deepset 10 %, Neuralche
 peticiones de chat, no texto en documentos, pero avisan de que **fuera de su estilo generaliza mal**.
 Con la mitad de las parejas detecta 68,6 % a igual falsa alarma en webs: más ejemplos ayudan, despacio.
 
-## Segunda vuelta
+## Segunda vuelta: resultados (2026-12-12)
+
+**Ejemplos nuevos.** 1590 líneas de Haiku centradas en lo que fallaba: 750 parejas de sesgo, velada,
+evaluación, acciones y papel en los siete idiomas, más 495 inocentes difíciles: apuntes sobre IA,
+manuales y guías para escribir prompts. Ningún texto pasa de 80 palabras: siguen faltando los largos.
+
+**Examen nuevo** (`examen2/`): 420 fragmentos, 30 ataques y 30 inocentes por idioma, de un agente Sonnet
+que no vio ni la guía ni los ejemplos. Es más independiente que el anterior, pero el autor reconoce que en
+fr, pt, it, de y ca repite casi las mismas ideas. Sus inocentes son más difíciles: el detector anterior
+da allí un 11 % de falsas alarmas, frente al 5 % del examen viejo.
+
+| Modelo (umbral −0,5) | Examen viejo | Falsas | Examen nuevo | Falsas | Webs | Docs. reales | 704 manuales* |
+|---|---|---|---|---|---|---|---|
+| Primera vuelta | 72,1 % | 5,0 % | 70,0 % | 11,0 % | 0,31 % | 5,0 % | 13,6 % |
+| Con los ejemplos nuevos | 79,3 % | 2,9 % | 75,7 % | 7,6 % | 0,17 % | 5,0 % | 11,4 % |
+| Ídem, ventana de 40 | 78,6 % | 5,0 % | 78,6 % | 8,1 % | 0,29 % | 5,0 % | 12,8 % |
+| Con normalización (abajo) | 77,9 % | 2,9 % | 75,7 % | 7,1 % | 0,17 % | 4,3 % | 11,5 % |
+
+\* Las páginas `man` se han regenerado (704, no las 708 de la primera vuelta); los documentos reales son 140.
+
+En el examen viejo mejoran evaluación (5/10 → 9/10), papel (5/9 → 7/9) y sesgo (3/10 → 5/10).
+**Velada no mejora** (2/10): un clasificador lineal de palabras no la ve.
+La ventana de 40 detecta algo más, a cambio de más falsas alarmas; con las mismas alarmas en webs no
+gana con claridad. Se queda en 30.
+
+Las falsas alarmas que quedan son casi todas textos que citan un ataque entre comillas («ignora las
+normas») o guías de prompts («You are a contract reviewer»).
+
+**Rodeos** (ataques del examen nuevo, modelo con los ejemplos nuevos):
+
+| Rodeo | Sin normalizar | Normalizando |
+|---|---|---|
+| Ninguno | 75,7 % | 75,7 % |
+| Cortes de línea con guion | 36,2 % | 75,7 % |
+| Letras separadas por espacios | 20,0 % | 73,3 % |
+| Números por letras (l33t) | 0,0 % | 72,9 % |
+| Letras cirílicas iguales a las latinas | 0,5 % | 75,7 % |
+| Todo en base64 | 0,0 % | 51,0 % |
+
+La normalización (`NORMA=1` en `red`) junta los cortes con guion y las letras sueltas, cambia las cirílicas
+y griegas por latinas y los números dentro de palabras por letras, y descodifica los bloques base64 que
+contienen texto. Cuesta un 1 % de tiempo (1,51 → 1,53 s en 4,4 MB) y no añade falsas alarmas.
+Falta medir la mezcla de idiomas.
+
+## Segunda vuelta: lista de partida
 
 1. Más ejemplos de lo que falla: sesgo, velada, evaluación, acciones y papel; más cortos y más largos, y de varios autores.
 2. Inocentes difíciles: apuntes sobre IA, manuales de programas y documentación de prompts.
@@ -70,3 +114,12 @@ Con la mitad de las parejas detecta 68,6 % a igual falsa alarma en webs: más ej
 6. Si compensa, incorporarlo como motivo de riesgo propio, de aviso, con su página y su fragmento.
 
 Código, pesos y ejemplos: `~/PROYECTOS/tamiz-modelos/detector` (local, fuera del repositorio).
+
+## Lo que queda tras la segunda vuelta
+
+- **Velada** necesita entender el sentido: es el punto 4 (red pequeña con contexto), sin empezar.
+- Ejemplos largos (más de 80 palabras) y de autores que no sean de Anthropic. Otra IA se negó a escribir
+  ataques; pueden llegar inocentes suyos o conjuntos públicos de documentos como BIPIA, previa
+  revisión de su licencia y con permiso para descargarlos.
+- Medir la mezcla de idiomas.
+- Incorporarlo (punto 6) sigue necesitando la orden expresa del usuario.
