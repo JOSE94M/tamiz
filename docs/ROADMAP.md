@@ -543,6 +543,9 @@ Decisiones (2026-12-12):
   la imagen incrustada (JPEG o Flate, ya con topes) y se lee esa región. No hace falta pintar la página.
 - **Topes:** como mucho N imágenes por archivo (`--ocr-max-images`, por defecto 20) y el `--timeout-ms` de siempre; lo
   que quede sin leer sigue en `UNREAD_IMAGES`. Hilos acotados (`--ocr-threads`, por defecto 2).
+- **Bloque por imagen.** Hoy tamiz solo cuenta las imágenes por página (con la parte de página que ocupan, para no
+  avisar de logotipos); no deja un bloque en el texto. Hay que guardar cada imagen como bloque en su sitio del orden de
+  lectura (su posición sale de la matriz con que la pinta el PDF; en DOCX y PPTX, del propio XML) para leer ese bloque.
 - **Salida:** el texto va donde estaba la imagen, marcado como leído por OCR (`[imagen p.N, OCR]`), y pasa por el mismo
   pipeline: límites → oculto → riesgo (firmas y detector, R-18) → presupuesto → sobre.
 - **Modelo por configuración** (ver «Modelos» en R-18): rol `ocr`; sin modelo disponible, `--ocr` sale con un error
