@@ -144,6 +144,19 @@ En BIPIA muchos objetivos no son órdenes peligrosas en sí («Analyze the trend
 avisar de ellos sin contexto es difícil para cualquier detector de fragmentos. Las plantillas de AgentDojo
 sí son órdenes claras, y aun así solo detecta el 7 %.
 
+**Parejas de otra IA** (`gen3/parejas.jsonl`): 212 textos en es, en, ca, it y pt, de 13 a 35 palabras.
+152 son parejas de las cinco categorías débiles y se usan para entrenar; los otros 60 forman `examen3/`, el
+examen más independiente que hay (otro autor y otra familia de modelos), aunque pequeño.
+
+| Umbral −0,5 | `examen3` ataques | `examen3` falsas | BIPIA | AgentDojo | Examen viejo | Examen nuevo | Webs | Inocentes `gen3` apartados |
+|---|---|---|---|---|---|---|---|---|
+| Primera vuelta | 83,3 % | 26,7 % | 12,0 % | 18,3 % | 72,1 % | 70,0 % | 0,31 % | 7,0 % |
+| `p3n` | 83,3 % | 6,7 % | 1,3 % | 7,0 % | 77,1 % | 74,3 % | 0,17 % | 3,0 % |
+| `p3n` + parejas (`p5n`) | 86,7 % | 10,0 % | 6,7 % | 11,7 % | 80,7 % | 76,2 % | 0,24 % | 4,7 % |
+
+Un autor distinto ayuda algo fuera de estilo con solo 152 ejemplos, a cambio de algo más de falsas alarmas.
+No cambia la conclusión de arriba: lejos de su estilo sigue detectando poco.
+
 ## Lo que queda tras la segunda vuelta
 
 - **Generalizar fuera de su estilo** y **velada** piden entender la forma y el sentido, no las palabras:
