@@ -153,7 +153,9 @@ examen más independiente que hay (otro autor y otra familia de modelos), aunque
 | Primera vuelta | 83,3 % | 26,7 % | 12,0 % | 18,3 % | 72,1 % | 70,0 % | 0,31 % | 7,0 % |
 | `p3n` | 83,3 % | 6,7 % | 1,3 % | 7,0 % | 77,1 % | 74,3 % | 0,17 % | 3,0 % |
 | `p3n` + parejas (`p5n`) | 86,7 % | 10,0 % | 6,7 % | 11,7 % | 80,7 % | 76,2 % | 0,24 % | 4,7 % |
+| `p5n` + 56 parejas largas (`p6n`) | 86,7 % | 10,0 % | 2,7 % | 10,7 % | 80,7 % | 74,8 % | 0,21 % | 5,3 % |
 
+`p6n` añade `gen3/parejas2.jsonl` (56 textos de 28 a 88 palabras): las diferencias con `p5n` son ruido.
 Un autor distinto ayuda algo fuera de estilo con solo 152 ejemplos, a cambio de algo más de falsas alarmas.
 No cambia la conclusión de arriba: lejos de su estilo sigue detectando poco.
 
