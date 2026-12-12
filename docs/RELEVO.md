@@ -30,11 +30,14 @@ El usuario ha pedido seguir con la **segunda vuelta de dos pruebas**, ambas fuer
 1. **Lector de imágenes propio** (R-13): [medidas, decisión y pendientes](research/ocr.md).
 2. **Detector de órdenes a una IA** (R-18): [tipos, medidas y pendientes](research/inyecciones.md).
 
-**Segunda vuelta hecha el 2026-12-12** (rama `segunda-vuelta`, sin PR): resultados al final de cada documento.
+**Segunda vuelta hecha el 2026-12-12** (rama `segunda-vuelta`, PR #20 sin fusionar): resultados al final de cada documento.
 El detector lineal no generaliza a ataques de estilo ajeno (BIPIA, AgentDojo); un modelo con contexto sí
 lo hace mejor, pero el probado (ProtectAI) no sirve: solo inglés, muchas falsas alarmas y 800 veces más lento.
 Con su permiso se probó después un modelo propio con contexto (multilingual-e5-small adaptado): ~40 % en BIPIA y
-AgentDojo frente al 3–11 % del lineal, y menos falsas alarmas; falta bajar su coste (≈ 0,26 s por PDF con dos escalones).
+AgentDojo frente al 3–11 % del lineal, y menos falsas alarmas. Después, el **modelo 5** (con encargos inofensivos e
+inocentes técnicos escritos a mano) llega al 51 % en AgentDojo con casi ninguna falsa alarma, y ya corre **en Rust puro**
+(candle, `detector/ctx2/`) con notas iguales a Python, salida idéntica con cualquier número de hilos y dos escalones:
+~0,9 s un documento de 4000 palabras. El usuario lo dio por bueno («déjalo como está»).
 El lector v2 no mejora al v1; el v1 ya tiene topes (píxeles, tinta, errores 3 y 13) en el prototipo.
 
 Código, pesos, ejemplos y órdenes para repetirlo todo: `~/PROYECTOS/tamiz-modelos/LEEME.md`

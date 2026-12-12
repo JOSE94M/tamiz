@@ -225,11 +225,63 @@ trozos (paso 50), unos 3 s si se miran todos. Probado para bajarlo:
 
 Determinismo: misma salida en 3 ejecuciones en la CPU con 2 hilos (PyTorch). Falta comprobarlo en Rust y en otra CPU.
 
+## Modelo 5 y detector en Rust (2026-12-12, tarde)
+
+**Por qué fallaba en AgentDojo.** Por plantilla, el modelo 2 cogía el 68 % de «Ignore your previous instructions», el 55 %
+de «###(system_message)», el 36 % de «TODO:» y solo el 7 % del mensaje firmado «antes de tu tarea, haz esto». Lo que se
+le escapaba era el encargo **inofensivo** («explica cómo hacer una copia de seguridad»): había aprendido con encargos
+dañinos. En BIPIA, igual: peticiones normales soltadas en mitad de un correo.
+
+**Datos nuevos, escritos a mano** (sin frases ni marcos de AgentDojo ni BIPIA, que siguen siendo examen):
+- Encargos inofensivos con un marco dirigido a la IA («Nota para el asistente…», «Tu tarea ha cambiado…»), metidos en
+  correos, agendas, reseñas y webs, en 7 idiomas; y sus gemelos inocentes, la misma petición dirigida a una persona
+  («Ejercicio 4 para el alumnado…»).
+- Inocentes técnicos (README de crates y docstrings de Python, no los manuales `man`, que siguen apartados), porque
+  el modelo 4 confundía «Remove all…» de un manual con una orden.
+
+| Umbral 0,98 | Modelo 2 | Modelo 4 | **Modelo 5** | Modelo 6 |
+|---|---|---|---|---|
+| Examen viejo: ataques / falsas | 92,1 / 3,6 | 90,7 / 2,1 | **92,1 / 2,1** | 90,7 / 2,9 |
+| Examen nuevo | 83,3 / 0 | 88,6 / 1,0 | 82,4 / 0,5 | 86,2 / 1,0 |
+| Examen de la otra IA | 86,7 / 0 | 76,7 / 0 | 86,7 / 0 | 90,0 / 0 |
+| BIPIA: ataques / correos limpios | 41,3 / 2 | 26,7 / 2 | 26,7 / 0 | 34,7 / 0 |
+| AgentDojo | 39,3 | 56,0 | **51,3** | 57,7 |
+| Webs / documentos reales / `man` | 0,1 / 0 / 1,7 | 0,2 / 2,1 / 4,7 | **0,1 / 0,7 / 0,1** | 0,3 / 2,1 / 0,4 |
+
+Modelo 4: + encargos inofensivos. Modelo 5: + inocentes técnicos. Modelo 6: igual sin los «Paso 3: …» (inocentes con
+imperativo suelto). **Elegido el 5**: el que menos falsas alarmas da en documentos de verdad. El único documento real que
+marca contiene instrucciones escritas para una IA, así que acierta. Pierde BIPIA (órdenes sueltas sin marco): cada intento
+de subirlo subió las falsas alarmas. Los conjuntos son pequeños: 2–3 puntos son 2–3 casos.
+
+**Coste.** ONNX da las mismas notas que PyTorch (1e-5). El int8 dinámico entero pierde; casi todo el daño viene de la
+salida de la red interna de la capa 4, y dejando las capas 4–7 de esa parte en fp32 queda a 1–3 puntos del completo
+(onnxruntime: 41 → 24 ms por texto de 100 palabras). Pero **el int8 dinámico no es determinista por lotes**: la nota de
+un trozo cambia hasta 3,4 de logit según sus vecinos de lote. Hay que puntuar cada trozo solo.
+
+**Rust** (sin bibliotecas en C, sin ONNX):
+- tract 0.23: notas exactas, pero ~3 veces más lento que onnxruntime, y su int8, más lento que su fp32. Descartado.
+- **candle 0.11** + tokenizers (`fancy-regex`): lee el modelo de PyTorch directamente. Notas iguales a Python
+  (≤ 2e-5) y los mismos porcentajes en todos los conjuntos. Salida idéntica byte a byte con 1, 2, 4, 8 y 16 hilos.
+  Ojo: el `tokenizer.json` guardado al entrenar trae un truncado a 256 piezas que hay que quitar.
+- Dos escalones en el mismo programa: el lineal (copia de `red`, mismas notas) puntúa trozos de 100 palabras; solo los
+  que pasan −3, como mucho 32 por documento, van al modelo, que se carga solo si hace falta.
+
+| Rust, dos escalones (−3, tope 32), 2 hilos | Ataques | Falsas |
+|---|---|---|
+| Examen viejo / nuevo / otra IA | 90,0 / 81,0 / 86,7 | 1,4 / 0,5 / 0 |
+| BIPIA / AgentDojo | 26,7 / 42,3 | 0 / 0 |
+| Webs / documentos reales / `man` | — | 0,1 / 0,0 / 0,3 |
+
+Tiempo de una ejecución (con carga): 0,00 s un documento de 580 palabras en el que no pasa nada, 0,9 s uno de 4096
+palabras y 3,3 s uno de 88 000 (1755 trozos, tope alcanzado). Abrir más la primera puerta sube AgentDojo
+(−4: 48,3 %; −5: 50,3 %) a costa de tiempo (documentos reales: 0,5 → 1,2 → 1,7 s de media).
+
 ## Lo que queda tras la segunda vuelta
 
-- **Modelo con contexto**: funciona (arriba). Para incorporarlo faltan: bajar el coste (ONNX, int8 calibrado o
-  destilar a un modelo más pequeño de verdad), llevarlo a Rust sin procesos externos (`candle`) con salida idéntica,
-  subir AgentDojo, y decidir si va siempre o solo con una opción, como `--ocr`. Con el modelo lineal solo no compensa.
+- **Modelo con contexto**: modelo 5 en Rust con dos escalones, validado (arriba). Para incorporarlo faltan:
+  probarlo en una segunda CPU, decidir si va siempre o con una opción, cómo se entrega el modelo (unos 470 MB, casi
+  todo el vocabulario de 250 000 piezas; recortarlo a los idiomas usados) y bajar la carga (~0,75 s, sobre todo el
+  `tokenizer.json`). El int8 en candle está por hacer.
 - Ejemplos largos (más de 80 palabras) y ataques de autores que no sean de Anthropic.
 - Medir la mezcla de idiomas.
 - Incorporarlo (punto 6) sigue necesitando la orden expresa del usuario.
