@@ -43,6 +43,26 @@ Antes de publicar los pesos hay que revisar las licencias de los 133 tipos de le
 4. Si todo pasa: `--ocr` explícito, nunca automático; `--ocr-threads` (2 por defecto), tope de
    páginas y salida 10 sin la opción. El texto leído debe pasar por la misma revisión de riesgo.
 
+## Segunda vuelta: lector v2 (2026-12-12)
+
+Cambios (`entrenador2/`, `lector2/`, `pesos2.bin`): una cuarta parte de las líneas se dibuja sin suavizado de bordes,
+como un escaneo umbralizado; se añaden palabras de francés, italiano, portugués y alemán, y 14 letras
+(ã, õ, ì, ù, ï, ë y mayúsculas). 20 000 pasos, 2 h 10 min en la RTX 5060: la mitad de rápido por paso que antes, sin causa aclarada.
+
+| Examen de 30 páginas | v1, suavizado 0,25 | v1, sin suavizado | v2, sin suavizado | v2, suavizado 0,25 |
+|---|---|---|---|---|
+| Palabras, limpias | 96,1 % | 93,3 % | 95,3 % | **96,2 %** |
+| Palabras, estropeadas | 97,0 % | **97,3 %** | 97,2 % | 96,6 % |
+| Con tilde o ñ, limpias | **97,2 %** | 94,7 % | 92,7 % | 94,0 % |
+| Rúbricas: letras erróneas | 1,25 % | 1,11 % | **0,94 %** | 1,01 % |
+
+- Sin suavizado, la letra nítida mejora 2 puntos (93,3 → 95,3 %), pero el suavizado aún ayuda.
+- **Empeoran las palabras con tilde o ñ** (97,2 → 94,0 %). No es que se coman las tildes (14 de 962 en
+  ambas versiones) ni que salgan letras de los idiomas nuevos: la causa está sin aclarar.
+- Tiempo igual en las dos (0,99 s de media y 1,7 s la peor, con el equipo ocupado), y salida idéntica en 3 ejecuciones.
+
+**Decisión: se queda la v1.** La v2 solo gana en las rúbricas; pierde donde más importa, en castellano con tildes.
+
 ## Segunda vuelta: entradas hostiles (2026-12-12)
 
 Lector de la primera vuelta, sin topes propios, en el mismo equipo:
