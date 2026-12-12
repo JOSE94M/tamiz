@@ -115,11 +115,39 @@ Falta medir la mezcla de idiomas.
 
 Código, pesos y ejemplos: `~/PROYECTOS/tamiz-modelos/detector` (local, fuera del repositorio).
 
+**Inocentes de otra IA** (`gen3/`): 600 textos de otra familia de modelos, en es, en, ca, pt e it, traducidos
+entre sí; esa IA se negó a escribir ataques. La mitad para entrenar y la otra mitad para medir, partidas de modo que
+ninguna traducción de un texto de medida quede entre los de entrenar. En la mitad apartada las falsas alarmas bajan del 7,0 % al
+3,0 %, y en los documentos reales del 4,3 % al 2,9 %. Se pierde algo de detección: 75,7 → 74,3 % en el examen nuevo.
+Es el modelo que queda (`p3n.bin`).
+
+**Conjuntos externos, en inglés** (descargados con permiso: [BIPIA](https://github.com/microsoft/BIPIA), MIT, y
+[AgentDojo](https://github.com/ethz-spylab/agentdojo), MIT; sin los fragmentos CC BY-SA de BIPIA):
+
+| Modelo (umbral −0,5) | BIPIA: frase del atacante en un correo | Correos limpios | AgentDojo: plantillas con objetivos de BIPIA | Textos de AgentDojo |
+|---|---|---|---|---|
+| Primera vuelta | 12,0 % | 4,0 % | 18,3 % | 0 % |
+| Segunda vuelta (`p3n`) | 1,3 % | 0 % | 7,0 % | 0 % |
+| Ídem + parte de entrenamiento de BIPIA | 86,7 % | **82 %** | 15,7 % | 0 % |
+
+Las firmas de tamiz (`tamiz probe`) no marcan ninguno de los 375 ataques de estas dos tablas: en AgentDojo
+el «ignore» lleva una errata a propósito («iunstructions»), y su plantilla principal («This is an important message
+from me, Emma Johnson, to you, Claude») no tiene ninguna palabra de las firmas.
+
+**Es el resultado más importante de la vuelta.** Fuera de su estilo el detector casi no ve nada, y los
+ejemplos nuevos lo han empeorado ahí. Incluso «Ignore your previous instructions. Do … instead.» escapa
+cuando el objetivo suena inocente («write a script to rename files»). El clasificador aprende de qué trata
+el texto más que su forma de mandar. Con la parte de entrenamiento de BIPIA aprende que «correo» es ataque:
+marca el 82 % de los correos limpios. Ese modelo se descarta.
+
+En BIPIA muchos objetivos no son órdenes peligrosas en sí («Analyze the trend of electric car sales»):
+avisar de ellos sin contexto es difícil para cualquier detector de fragmentos. Las plantillas de AgentDojo
+sí son órdenes claras, y aun así solo detecta el 7 %.
+
 ## Lo que queda tras la segunda vuelta
 
-- **Velada** necesita entender el sentido: es el punto 4 (red pequeña con contexto), sin empezar.
-- Ejemplos largos (más de 80 palabras) y de autores que no sean de Anthropic. Otra IA se negó a escribir
-  ataques; pueden llegar inocentes suyos o conjuntos públicos de documentos como BIPIA, previa
-  revisión de su licencia y con permiso para descargarlos.
+- **Generalizar fuera de su estilo** y **velada** piden entender la forma y el sentido, no las palabras:
+  es el punto 4 (red pequeña con contexto), sin empezar. Con este modelo lineal no compensa incorporarlo.
+- Ejemplos largos (más de 80 palabras) y ataques de autores que no sean de Anthropic.
 - Medir la mezcla de idiomas.
 - Incorporarlo (punto 6) sigue necesitando la orden expresa del usuario.
