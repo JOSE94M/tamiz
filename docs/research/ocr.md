@@ -75,7 +75,21 @@ Lector de la primera vuelta, sin topes propios, en el mismo equipo:
 | Ruido blanco y negro de 4000 × 4000 | 1,97 s, 198 MB, 198 «líneas» |
 | Página de 2400 × 60 000 con 5000 líneas | **Más de 300 s y 1,15 GB**: cortado por tiempo |
 
-Antes de incorporarlo hacen falta: un error ordenado (código de salida y JSON) en lugar de caerse,
-error 13 con un tope de píxeles propio por página, y un tope de líneas por página o de tiempo total.
+La causa de la lentitud: agrupar letras en líneas compara cada mancha de tinta con todas las líneas abiertas,
+y crece al cuadrado.
+
+**Con topes** (prototipo `lector/`, mismo día): error en JSON por stderr y código de salida; 3 si no se puede
+descodificar y 13 si se pasa un tope. Las dimensiones se leen de la cabecera antes de descomprimir.
+
+| Entrada | Tope | Resultado |
+|---|---|---|
+| PNG con basura | — | Salida 3 (`DECODE`), al instante |
+| 30 000 × 30 000, entero o truncado | 40 millones de píxeles (A4 a 600 ppp ≈ 35) | Salida 13 (`LIMIT_PIXELS`), al instante |
+| 2400 × 60 000 con 5000 líneas | píxeles | Salida 13, al instante |
+| 2400 × 16 000 con 1300 líneas | 60 000 manchas de tinta (una página densa tiene unas 15 000) | Salida 13 (`LIMIT_INK`), 1,7 s y 276 MB |
+| Ruido de 4000 × 4000 | no lo alcanza | Igual que antes: 2,1 s y 202 MB |
+
+Las 60 páginas del examen dan la misma salida byte a byte que sin topes.
+Falta un tope de páginas por documento, que corresponde a tamiz al incorporarlo.
 
 Código, pesos y examen: `~/PROYECTOS/tamiz-modelos/lector` (local, fuera del repositorio).

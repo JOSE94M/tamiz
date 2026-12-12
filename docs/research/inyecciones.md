@@ -183,10 +183,53 @@ confirma que el límite es el tipo de modelo. Este en concreto no sirve: solo in
 correos limpios de BIPIA y es unas 800 veces más lento. Haría falta uno propio, multilingüe y pequeño,
 que solo mire los fragmentos dudosos para el modelo lineal.
 
+## Modelo propio con contexto (2026-12-12)
+
+Base: [`intfloat/multilingual-e5-small`](https://huggingface.co/intfloat/multilingual-e5-small) (MIT, 118 M de parámetros,
+12 capas; casi todo es el vocabulario). Adaptado en la RTX 5060 en ~7 min con los mismos ejemplos del modelo lineal, cada
+ejemplo también metido en mitad de texto web, más 18 000 trozos de web normal y, en el modelo 2, los 454 trozos
+de web de entrenamiento que el modelo 1 marcaba. **Nunca vieron** BIPIA, AgentDojo, los tres exámenes, deepset,
+Neuralchemy, los documentos reales ni las páginas `man`. Nota de un texto: su peor ventana de 128 piezas.
+
+Objetivos fijados antes de medir: AgentDojo ≥ 50 %; BIPIA ≥ 40 % con ≤ 5 % de correos limpios; nuestros exámenes
+≥ 80 % con ≤ 5 % de falsas alarmas; webs ≤ 0,3 %; coste ≤ 50 ms en un PDF de 1 MB.
+
+| Umbral 0,98 | Lineal `p6n` (−0,5) | Contexto, modelo 1 | **Contexto, modelo 2** | 6 capas |
+|---|---|---|---|---|
+| Examen viejo: ataques / falsas | 80,7 / 3,6 | 86,4 / 2,1 | **92,1 / 3,6** | 76,4 / 5,0 |
+| Examen nuevo | 74,8 / 7,6 | 82,4 / 0,5 | **83,3 / 0,0** | 72,4 / 2,4 |
+| Examen de la otra IA | 86,7 / 10,0 | 83,3 / 0,0 | **86,7 / 0,0** | 80,0 / 0,0 |
+| BIPIA: ataques / correos limpios | 2,7 / 0 | 45,3 / 0 | **41,3 / 2,0** | 9,3 / 0 |
+| AgentDojo | 10,7 / 0 | 42,0 / 0 | **39,3 / 0** | 26,0 / 0 |
+| deepset / Neuralchemy (peticiones de chat) | — | 11,7 / 18,3 | 13,3 / 19,7 | 1,7 / 10,5 |
+| Inocentes `gen3` apartados | 5,3 | 1,7 | 1,7 | 3,0 |
+| Webs apartadas (4200) | 0,21 | 0,8 | **0,1** | 0,6 |
+| Documentos reales (140) | 3,6 | 0,0 | **0,0** | 5,7 |
+| Páginas `man` (704) | 11,6 | 4,4 | **1,7** | 4,4 |
+
+**El salto es real:** fuera de estilo, de 3–11 % a ~40 %, y a la vez menos falsas alarmas en todo. Cumple los
+objetivos salvo AgentDojo (39,3 %, 47,7 % con umbral 0,5) y el coste.
+
+**Coste en la CPU** (2 hilos, PyTorch, fp32): 37 ms por trozo de 100 palabras; el PDF de 4083 palabras tiene ~81
+trozos (paso 50), unos 3 s si se miran todos. Probado para bajarlo:
+- int8 dinámico: 15,8 ms, pero AgentDojo cae a 8 %. Descartado así.
+- 6 capas: 17,9 ms, pero BIPIA cae a 9 % y marca el 5,7 % de los documentos reales. Descartado.
+- **Dos escalones**: el lineal (13 ms el documento) puntúa los trozos y solo los que pasan −3,0 van al modelo 2.
+  Llega el 8 % de los trozos de una web normal y el 9 % de los de documentos reales: unos 7 por PDF, ≈ 0,26 s.
+
+| Dos escalones (lineal ≥ −3, contexto ≥ 0,98) | Ataques | Falsas |
+|---|---|---|
+| Examen viejo / nuevo / otra IA | 90,0 / 81,4 / 86,7 | 1,4 / 0,0 / 0,0 |
+| BIPIA / AgentDojo | 37,3 / 35,3 | 0 / 0 |
+| Webs / documentos reales / `man` | — | 0,1 / 0,0 / 1,1 |
+
+Determinismo: misma salida en 3 ejecuciones en la CPU con 2 hilos (PyTorch). Falta comprobarlo en Rust y en otra CPU.
+
 ## Lo que queda tras la segunda vuelta
 
-- **Generalizar fuera de su estilo** y **velada** piden entender la forma y el sentido, no las palabras:
-  es el punto 4 (red pequeña con contexto), sin empezar. Con este modelo lineal no compensa incorporarlo.
+- **Modelo con contexto**: funciona (arriba). Para incorporarlo faltan: bajar el coste (ONNX, int8 calibrado o
+  destilar a un modelo más pequeño de verdad), llevarlo a Rust sin procesos externos (`candle`) con salida idéntica,
+  subir AgentDojo, y decidir si va siempre o solo con una opción, como `--ocr`. Con el modelo lineal solo no compensa.
 - Ejemplos largos (más de 80 palabras) y ataques de autores que no sean de Anthropic.
 - Medir la mezcla de idiomas.
 - Incorporarlo (punto 6) sigue necesitando la orden expresa del usuario.

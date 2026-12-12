@@ -33,8 +33,9 @@ El usuario ha pedido seguir con la **segunda vuelta de dos pruebas**, ambas fuer
 **Segunda vuelta hecha el 2026-12-12** (rama `segunda-vuelta`, sin PR): resultados al final de cada documento.
 El detector lineal no generaliza a ataques de estilo ajeno (BIPIA, AgentDojo); un modelo con contexto sí
 lo hace mejor, pero el probado (ProtectAI) no sirve: solo inglés, muchas falsas alarmas y 800 veces más lento.
-El siguiente paso, un modelo propio pequeño con contexto, necesita que el usuario lo pida.
-El lector v2 no mejora al v1; antes de incorporarlo faltan topes propios (ver entradas hostiles).
+Con su permiso se probó después un modelo propio con contexto (multilingual-e5-small adaptado): ~40 % en BIPIA y
+AgentDojo frente al 3–11 % del lineal, y menos falsas alarmas; falta bajar su coste (≈ 0,26 s por PDF con dos escalones).
+El lector v2 no mejora al v1; el v1 ya tiene topes (píxeles, tinta, errores 3 y 13) en el prototipo.
 
 Código, pesos, ejemplos y órdenes para repetirlo todo: `~/PROYECTOS/tamiz-modelos/LEEME.md`
 (solo en su equipo; no publicar). Incorporarlas a tamiz necesita su orden expresa.
