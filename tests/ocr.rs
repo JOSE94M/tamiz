@@ -69,7 +69,7 @@ fn ocr_flags_are_validated() {
     assert_eq!(o.status.code(), Some(2));
 }
 
-fn config() -> Option<String> {
+fn config() -> Option<(tempfile::TempDir, String)> {
     let w = PathBuf::from(std::env::var("TAMIZ_TEST_OCR").ok()?);
     let b = std::fs::read(&w).unwrap();
     let sha: String = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &b)
@@ -77,12 +77,8 @@ fn config() -> Option<String> {
         .iter()
         .map(|x| format!("{x:02x}"))
         .collect();
-    // Un directorio por test: corren en paralelo y no deben leer el fichero de otro a medio escribir.
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let d = std::env::temp_dir().join(format!("tamiz-ocr-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let f = d.join("modelos.json");
+    let tmp = tempfile::tempdir().unwrap();
+    let f = tmp.path().join("modelos.json");
     std::fs::write(
         &f,
         serde_json::json!({"ocr": {"nombre": "lector-v1", "version": "2026-12-11", "ruta": w,
@@ -90,13 +86,13 @@ fn config() -> Option<String> {
         .to_string(),
     )
     .unwrap();
-    Some(f.to_str().unwrap().to_string())
+    Some((tmp, f.to_str().unwrap().to_string()))
 }
 
 #[test]
 #[ignore = "necesita TAMIZ_TEST_OCR con los pesos del lector"]
 fn images_are_read_in_place_and_screened() {
-    let cfg = config().expect("TAMIZ_TEST_OCR");
+    let (_tmp, cfg) = config().expect("TAMIZ_TEST_OCR");
     let o = tamiz(&cfg, &["extract", PDF, "--ocr"]);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     let s = out(&o);
@@ -128,7 +124,7 @@ fn images_are_read_in_place_and_screened() {
 #[test]
 #[ignore = "necesita TAMIZ_TEST_OCR con los pesos del lector"]
 fn limits_leave_the_rest_unread() {
-    let cfg = config().expect("TAMIZ_TEST_OCR");
+    let (_tmp, cfg) = config().expect("TAMIZ_TEST_OCR");
     // Tope de imágenes: la primera se lee; las demás siguen avisadas.
     let o = tamiz(&cfg, &["extract", PDF, "--ocr", "--ocr-max-images", "1"]);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
@@ -155,7 +151,7 @@ fn limits_leave_the_rest_unread() {
 #[test]
 #[ignore = "necesita TAMIZ_TEST_OCR con los pesos del lector"]
 fn hostile_images_stay_unread_without_failing() {
-    let cfg = config().expect("TAMIZ_TEST_OCR");
+    let (_tmp, cfg) = config().expect("TAMIZ_TEST_OCR");
     let t = std::time::Instant::now();
     // Con poca memoria: una imagen inflada entera antes de medirla agotaría el tope (13).
     let o = tamiz(
@@ -178,7 +174,7 @@ fn hostile_images_stay_unread_without_failing() {
 #[test]
 #[ignore = "necesita TAMIZ_TEST_OCR con los pesos del lector"]
 fn ocr_text_is_not_joined_to_the_next_page() {
-    let cfg = config().expect("TAMIZ_TEST_OCR");
+    let (_tmp, cfg) = config().expect("TAMIZ_TEST_OCR");
     let o = tamiz(
         &cfg,
         &["extract", "tests/fixtures/pdf_ocr_join.pdf", "--ocr"],
@@ -190,7 +186,7 @@ fn ocr_text_is_not_joined_to_the_next_page() {
 #[test]
 #[ignore = "necesita TAMIZ_TEST_OCR con los pesos del lector"]
 fn docx_and_pptx_images_are_read_in_place() {
-    let cfg = config().expect("TAMIZ_TEST_OCR");
+    let (_tmp, cfg) = config().expect("TAMIZ_TEST_OCR");
     let o = tamiz(&cfg, &["extract", "tests/fixtures/docx_ocr.docx", "--ocr"]);
     let s = out(&o);
     let (a, img, b) = (

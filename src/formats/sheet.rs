@@ -74,8 +74,9 @@ struct SheetLook {
     /// (fila, columna) desde 0, en orden, de las celdas cuyo formato cambia el
     /// valor que se lee.
     shown: Vec<(u32, u32, Show)>,
-    /// Hay filas o columnas ocultas.
-    hidden: bool,
+    hidden_rows: Vec<u32>,
+    // Inicio y máximo final acumulado, ambos incluidos, desde cero.
+    hidden_cols: Vec<(u32, u32)>,
 }
 
 /// Formatos de número que cambian lo que dice el valor guardado.
@@ -93,7 +94,7 @@ enum Show {
 fn scan_xlsx(bytes: &[u8], lim: &Limits) -> Res<HashMap<String, SheetLook>> {
     let mut z = open_zip(bytes, lim)?;
     let styles = read_entry_str(&mut z, "xl/styles.xml", lim)?.unwrap_or_default();
-    let formats = cell_formats(&styles);
+    let formats = cell_formats(&styles)?;
     let names = sheet_parts(&mut z, lim)?;
     let parts: Vec<String> = z
         .file_names()
@@ -106,14 +107,16 @@ fn scan_xlsx(bytes: &[u8], lim: &Limits) -> Res<HashMap<String, SheetLook>> {
         let Some(xml) = read_entry_str(&mut z, &part, lim)? else {
             continue;
         };
-        let (rows, cols, look) = scan_sheet(&xml, &formats);
+        let (rows, cols, look) = scan_sheet(&xml, &formats)?;
         if rows.saturating_mul(cols) > MAX_CELLS as u64 {
             return Err(TzError::limit(format!(
                 "sheet '{part}' spans {rows} rows x {cols} columns (max {MAX_CELLS} cells)"
             )));
         }
-        if let Some(name) = names.get(&part) {
-            out.insert(name.clone(), look);
+        if let Some(name) = names.get(&part)
+            && out.insert(name.clone(), look).is_some()
+        {
+            return Err(TzError::parse("ambiguous worksheet name"));
         }
     }
     Ok(out)
@@ -128,13 +131,16 @@ fn attr(e: &BytesStart, key: &str) -> Option<String> {
         .map(|v| v.into_owned())
 }
 
-/// Recorre las etiquetas de apertura de un XML; lo mal formado corta la lectura.
-fn each_tag(xml: &str, mut f: impl FnMut(&str, &BytesStart)) {
+/// Una lectura parcial puede perder las marcas de visibilidad.
+fn each_tag(xml: &str, mut f: impl FnMut(&str, &BytesStart)) -> Res<()> {
     let mut reader = XmlReader::from_str(xml);
-    while let Ok(ev) = reader.read_event() {
-        match ev {
+    loop {
+        match reader
+            .read_event()
+            .map_err(|_| TzError::parse("invalid worksheet XML"))?
+        {
             Event::Start(e) | Event::Empty(e) => f(e.local_name().as_ref(), &e),
-            Event::Eof => break,
+            Event::Eof => return Ok(()),
             _ => {}
         }
     }
@@ -158,7 +164,7 @@ fn sheet_parts(z: &mut Zip, lim: &Limits) -> Res<HashMap<String, String>> {
             };
             targets.insert(id, part);
         }
-    });
+    })?;
     let mut names = HashMap::new();
     each_tag(&book, |tag, e| {
         // `r:id`, no `sheetId`.
@@ -168,12 +174,12 @@ fn sheet_parts(z: &mut Zip, lim: &Limits) -> Res<HashMap<String, String>> {
         {
             names.insert(part.clone(), name);
         }
-    });
+    })?;
     Ok(names)
 }
 
 /// Formato de cada índice de estilo de celda (`s`).
-fn cell_formats(styles: &str) -> Vec<Option<Show>> {
+fn cell_formats(styles: &str) -> Res<Vec<Option<Show>>> {
     let mut custom: HashMap<String, Option<Show>> = HashMap::new();
     let mut out = Vec::new();
     let mut in_cells = false;
@@ -194,8 +200,8 @@ fn cell_formats(styles: &str) -> Vec<Option<Show>> {
             });
         }
         _ => {}
-    });
-    out
+    })?;
+    Ok(out)
 }
 
 /// Primera sección de un código de formato.
@@ -231,17 +237,43 @@ fn show_of(code: &str) -> Option<Show> {
 
 /// Máxima fila y columna declaradas en `<dimension>` o usadas por alguna celda `<c r>`,
 /// y el aspecto de la hoja.
-fn scan_sheet(xml: &str, formats: &[Option<Show>]) -> (u64, u64, SheetLook) {
+fn scan_sheet(xml: &str, formats: &[Option<Show>]) -> Res<(u64, u64, SheetLook)> {
     let (mut rows, mut cols) = (0u64, 0u64);
     let mut look = SheetLook::default();
     let any_format = formats.iter().any(Option::is_some);
-    let hides = |e: &BytesStart| attr(e, "hidden").is_some_and(|v| v == "1" || v == "true");
+    let mut invalid = false;
+    let mut hidden_row = None;
     each_tag(xml, |tag, e| {
         let wanted = match tag {
             "dimension" => "ref",
             "c" => "r",
             "row" | "col" => {
-                look.hidden |= hides(e);
+                if tag == "row" {
+                    hidden_row = None;
+                }
+                match attr(e, "hidden").as_deref().map(str::trim) {
+                    None | Some("0" | "false") => return,
+                    Some("1" | "true") => (),
+                    _ => {
+                        invalid = true;
+                        return;
+                    }
+                }
+                let index = |key| attr(e, key)?.parse::<u32>().ok()?.checked_sub(1);
+                if tag == "row" {
+                    match index("r") {
+                        Some(r) if r < 1_048_576 => {
+                            look.hidden_rows.push(r);
+                            hidden_row = Some(u64::from(r) + 1);
+                        }
+                        _ => invalid = true,
+                    }
+                } else {
+                    match (index("min"), index("max")) {
+                        (Some(a), Some(b)) if a <= b && b < 16_384 => look.hidden_cols.push((a, b)),
+                        _ => invalid = true,
+                    }
+                }
                 return;
             }
             _ => return,
@@ -267,6 +299,9 @@ fn scan_sheet(xml: &str, formats: &[Option<Show>]) -> (u64, u64, SheetLook) {
                 at = Some((r, c));
             }
         }
+        if tag == "c" && hidden_row.is_some() && at.map(|(r, _)| r) != hidden_row {
+            invalid = true;
+        }
         if any_format
             && tag == "c"
             && let Some((r, c)) = at
@@ -276,9 +311,20 @@ fn scan_sheet(xml: &str, formats: &[Option<Show>]) -> (u64, u64, SheetLook) {
         {
             look.shown.push((r - 1, c - 1, show));
         }
-    });
+    })?;
     look.shown.sort_by_key(|&(r, c, _)| (r, c));
-    (rows, cols, look)
+    if invalid {
+        return Err(TzError::parse("ambiguous worksheet visibility"));
+    }
+    look.hidden_rows.sort_unstable();
+    look.hidden_cols.sort_unstable();
+    // Agrupa los solapes sin expandir cada intervalo por separado.
+    let mut end = 0;
+    for (_, last) in &mut look.hidden_cols {
+        end = end.max(*last);
+        *last = end;
+    }
+    Ok((rows, cols, look))
 }
 
 /// "AB12" -> (fila 12, columna 28). `None` si no es una referencia de celda.
@@ -320,6 +366,10 @@ where
             doc.hidden += 1;
             continue;
         }
+        let look = looks.get(&meta.name);
+        if doc.format == "xlsx" && look.is_none() {
+            return Err(TzError::parse("cannot verify worksheet visibility"));
+        }
         let range = book
             .worksheet_range(&meta.name)
             .map_err(|e| TzError::parse(format!("sheet '{}': {e:?}", meta.name)))?;
@@ -330,35 +380,48 @@ where
                 "workbook has more than {MAX_CELLS} cells"
             )));
         }
-        let look = looks.get(&meta.name);
-        let rows = trim(range_rows(&range, look.map_or(&[], |l| &l.shown)));
+        let default = SheetLook::default();
+        let look = look.unwrap_or(&default);
+        doc.hidden += u32::from(!look.hidden_rows.is_empty() || !look.hidden_cols.is_empty());
+        let rows = trim(range_rows(&range, look));
         if !rows.is_empty() {
-            // Un filtro también oculta filas, así que no se descartan: se avisa.
-            doc.hidden += u32::from(look.is_some_and(|l| l.hidden));
             out.push((meta.name, rows));
         }
     }
     Ok(out)
 }
 
-fn range_rows(range: &Range<Data>, shown: &[(u32, u32, Show)]) -> Vec<Vec<String>> {
+fn range_rows(range: &Range<Data>, look: &SheetLook) -> Vec<Vec<String>> {
     let (top, left) = range.start().unwrap_or((0, 0));
-    let mut shown = shown.iter().peekable();
-    range
-        .rows()
-        .zip(top..)
-        .map(|(cells, r)| {
-            cells
-                .iter()
-                .zip(left..)
-                .map(|(d, c)| {
-                    while shown.next_if(|s| (s.0, s.1) < (r, c)).is_some() {}
-                    let show = shown.peek().filter(|s| (s.0, s.1) == (r, c));
-                    cell_text(d, show.map(|s| s.2))
-                })
-                .collect()
-        })
-        .collect()
+    let mut shown = look.shown.iter().peekable();
+    // Reserva solo las celdas visibles sin redimensionar cada fila.
+    let visible = |c: u32| {
+        let i = look.hidden_cols.partition_point(|(start, _)| *start <= c);
+        i == 0 || look.hidden_cols[i - 1].1 < c
+    };
+    let width = range.width();
+    let kept = if look.hidden_cols.is_empty() {
+        width
+    } else {
+        (left..).take(width).filter(|c| visible(*c)).count()
+    };
+    let mut rows = Vec::with_capacity(range.height());
+    for (cells, r) in range.rows().zip(top..) {
+        if look.hidden_rows.binary_search(&r).is_ok() {
+            continue;
+        }
+        let mut row = Vec::with_capacity(kept);
+        for (d, c) in cells.iter().zip(left..) {
+            if !visible(c) {
+                continue;
+            }
+            while shown.next_if(|s| (s.0, s.1) < (r, c)).is_some() {}
+            let show = shown.peek().filter(|s| (s.0, s.1) == (r, c));
+            row.push(cell_text(d, show.map(|s| s.2)));
+        }
+        rows.push(row);
+    }
+    rows
 }
 
 /// Quita filas vacías al inicio y al final, y columnas vacías al final.
@@ -536,7 +599,7 @@ mod tests {
         assert_eq!(parse_ref("1A"), None);
         let xml = r#"<worksheet><dimension ref="A1:C3"/><sheetData><row><c r="B7"/></row></sheetData></worksheet>"#;
         let extent = |xml| {
-            let (rows, cols, _) = scan_sheet(xml, &[]);
+            let (rows, cols, _) = scan_sheet(xml, &[]).unwrap();
             (rows, cols)
         };
         assert_eq!(extent(xml), (7, 3));
@@ -603,9 +666,19 @@ mod tests {
             panic!("expected table")
         };
         assert_eq!(rows[0], ["21%", "08001", "0.3"]);
-        assert_eq!(rows[1], ["09:30", "", "12.5%"]);
-        // La fila oculta se conserva y se avisa.
+        assert_eq!(rows.len(), 1);
         assert_eq!(doc.hidden, 1);
+    }
+
+    #[test]
+    fn ambiguous_hidden_ranges_are_rejected() {
+        for xml in [
+            r#"<row hidden="1" r="2"><c r="A3"/></row>"#,
+            r#"<row hidden="1"/>"#,
+            r#"<col hidden="1" min="2" max="1"/>"#,
+        ] {
+            assert!(scan_sheet(xml, &[]).is_err());
+        }
     }
 
     #[test]

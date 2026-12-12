@@ -2914,6 +2914,7 @@ dependencies = [
  "scraper",
  "serde",
  "serde_json",
+ "tempfile",
  "tiktoken-rs",
  "tokenizers 0.22.2",
  "unicode-normalization",

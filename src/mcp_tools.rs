@@ -27,9 +27,17 @@ fn properties(command: &str) -> Value {
         if let Some(values) = spec.get("enum") {
             prop["enum"] = values.clone()
         }
-        if matches!(key, "max-file-mb" | "timeout-ms" | "max-mem-mb") {
+        if matches!(
+            key,
+            "max-file-mb" | "timeout-ms" | "max-mem-mb" | "ocr-threads" | "ocr-max-images"
+        ) {
             prop["minimum"] = json!(1);
             prop["maximum"] = spec["default"].clone();
+        }
+        if key == "schema-sample" {
+            prop["default"] = json!(0);
+            prop["minimum"] = json!(0);
+            prop["maximum"] = json!(32);
         }
         props[key] = prop;
     }
@@ -142,10 +150,10 @@ pub fn call(root: &Path, params: &Value) -> Result<Value, String> {
             continue;
         }
         let spec = &props[key];
-        if let Some(max) = spec["maximum"].as_u64()
-            && !value.as_u64().is_some_and(|n| (1..=max).contains(&n))
+        if let (Some(min), Some(max)) = (spec["minimum"].as_u64(), spec["maximum"].as_u64())
+            && !value.as_u64().is_some_and(|n| (min..=max).contains(&n))
         {
-            return Err(format!("{key} must be between 1 and {max}"));
+            return Err(format!("{key} must be between {min} and {max}"));
         }
         let arg = match spec["type"].as_str() {
             Some("boolean") if value == true => format!("--{key}"),
@@ -161,7 +169,21 @@ pub fn call(root: &Path, params: &Value) -> Result<Value, String> {
         };
         flags.push(arg);
     }
+    if args.get("schema-only") == Some(&Value::Bool(true)) && !args.contains_key("schema-sample") {
+        flags.push("--schema-sample=0".into());
+    }
     let file = confined(root, &path)?;
+    // El hijo ya recibe el descriptor. Conserva solo extensiones que guían al parser.
+    let ext = path
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let label = match ext.as_str() {
+        "pdf" | "epub" | "xls" | "msg" | "eml" | "html" | "htm" | "xhtml" | "email" | "csv"
+        | "tsv" | "tab" | "json" | "md" | "markdown" | "mdx" => format!("document.{ext}"),
+        _ => "document".into(),
+    };
     let result = std::env::current_exe().and_then(|exe| {
         let mut command = Command::new(exe);
         command
@@ -169,7 +191,7 @@ pub fn call(root: &Path, params: &Value) -> Result<Value, String> {
             .arg("--mcp-child")
             .args(flags)
             .arg("--")
-            .arg(path)
+            .arg(label)
             .stdin(file);
         execute(command)
     });

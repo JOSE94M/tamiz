@@ -298,7 +298,7 @@ fn bad_options_and_inputs_are_usage_errors() {
 }
 
 #[test]
-fn file_errors_name_which_file_failed() {
+fn file_errors_identify_the_side_without_disclosing_paths() {
     let d = Dir::new("errs");
     let good = d.put("bueno.md", "# S\n\nuno\n");
     let missing = d.0.join("falta_xyz.md").to_str().unwrap().to_string();
@@ -322,7 +322,12 @@ fn file_errors_name_which_file_failed() {
                 ["diff", &good, bad]
             };
             let err = fails(&args, code);
-            assert!(err.contains(tag), "{err}");
+            assert!(!err.contains(tag), "{err}");
+            let diagnostic: Value = serde_json::from_str(&err).unwrap();
+            assert_eq!(
+                diagnostic["error"]["path"],
+                if bad_first { "before" } else { "after" }
+            );
             assert!(!err.contains("bueno.md"), "culpa al archivo sano: {err}");
         }
     }

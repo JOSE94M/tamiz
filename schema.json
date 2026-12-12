@@ -4,7 +4,7 @@
   "description": "Deterministic document->LLM context extractor. stdout=data only; stderr=JSON only; same input+args => identical bytes. `tamiz FILE...` = `tamiz extract FILE...`. Workflow: probe -> (outline) -> extract with selectors.",
   "formats_in": ["pdf", "docx", "pptx", "xlsx", "xls", "ods", "epub", "eml", "html", "md", "txt", "csv", "tsv", "json"],
   "commands": {
-    "mcp": {"transport":"stdio","flags":{"--root-dir":{"type":"string","default":"."}},"tools":["tamiz_probe","tamiz_outline","tamiz_extract"]},
+    "mcp": {"transport":"stdio","privacy":"synthetic document label, no real file path. schema-only defaults to types. OCR capped at 2 threads and 20 images.","flags":{"--root-dir":{"type":"string","default":"."}},"tools":["tamiz_probe","tamiz_outline","tamiz_extract"]},
     "schema": {"out": "this document, plus `models`: [{role:detector_lineal|detector_contexto|ocr, name?, version?, source:embedded|config, format?, status:ok|unavailable|not_configured, message?}] (sha256 checked)"},
     "probe": {
       "args": "PATH|GLOB...",
@@ -35,7 +35,7 @@
         "--format": {"enum": ["auto", "md", "csv", "json", "yaml", "xml"], "default": "auto", "auto": "a table and nothing else -> csv; table >=70% of tokens with nested objects -> json; else md"},
         "--input-format": {"enum": ["auto", "log"], "default": "auto", "desc": "`auto` detects document type from bytes; `log` strips ANSI controls, groups consecutive duplicate lines and keeps line breaks"},
         "--schema-only": {"type": "bool", "desc": "stream JSON and retain bounded representative examples per array while scanning all strings for prompt injection; JSON input only"},
-        "--schema-sample": {"type": "int", "default": 2, "range": "1..32", "desc": "leading examples retained per JSON array; additional distinct object shapes may add one representative, capped at 32"},
+        "--schema-sample": {"type": "int", "default": 2, "range": "0..32", "desc": "0 returns keys and types only (MCP default). Positive counts set leading examples retained per JSON array; additional distinct object shapes may add one representative, capped at 32"},
         "--query": {"type": "string", "desc": "Rank document fragments with deterministic BM25 after whole-document safety scoring; incompatible with --table and --sheet; default query budget is 2000 tokens; no matches means empty stdout and a NO_MATCH warning"},
         "--section": {"type": "string", "desc": "id from outline (e.g. 3.2) or title substring (case and accents ignored); includes subsections"},
         "--table": {"type": "int", "desc": "0-based index among tables of the current selection, including aligned single-page PDF tables"},
@@ -51,7 +51,7 @@
         "--ocr-max-images": {"type": "int", "default": 20, "desc": "with --ocr: images read per file at most; the rest stay in UNREAD_IMAGES"},
         "--ocr-threads": {"type": "int", "default": 2, "range": "1..64", "desc": "with --ocr: reader threads; the output does not depend on them"},
         "--page-marks": {"type": "bool", "desc": "insert [p.N] line when the page/slide changes (paginated formats) to cite exact pages; [p.N-M] before a block that spans pages"},
-        "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched fragments with [REDACTED_SUSPECT_PAYLOAD]; block=exit 16 if risk>=medium"},
+        "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched injection signatures with [REDACTED_SUSPECT_PAYLOAD] (personal data is not anonymized); block=exit 16 if risk>=medium"},
         "--max-file-mb": {"type": "int", "default": 256},
         "--timeout-ms": {"type": "int", "default": 30000, "desc": "per file"},
         "--batch-timeout-ms": {"type": "int", "default": 300000, "desc": "total for several files; ignored for one file; the default grows to --timeout-ms if that is larger"},
@@ -107,7 +107,7 @@
     }
   },
   "stderr": {
-    "error": "{\"error\":{code,exit,message,suggested_action,path?}}",
+    "error": "{\"error\":{code,exit,message,suggested_action,path?}} (path: diff side only, before or after)",
     "warning": "{\"warning\":{code:TRUNCATED|INJECTION_RISK|LOW_CONTRAST|UNREAD_IMAGES|NO_MATCH|MORE_ROWS|NO_CHANGES|MODEL_UNAVAILABLE,...}} (exit stays 0; MODEL_UNAVAILABLE: {role,message}, tamiz goes on without that model)"
   },
   "exit_codes": {
