@@ -23,7 +23,7 @@ Revisadas las piezas comunes con los dos dominios delante: no hace falta otra ca
 Con ella el usuario da el proyecto por terminado de momento (2026-12-11): no abrir historias nuevas sin que lo pida (R-13 y R-18 las pidió después).
 R-02 sigue última.
 
-### Por dónde seguir (2026-12-11, noche)
+### Por dónde seguir (2026-12-12, noche)
 
 El usuario ha pedido seguir con la **segunda vuelta de dos pruebas**, ambas fuera de tamiz todavía:
 

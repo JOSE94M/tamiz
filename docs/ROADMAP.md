@@ -551,7 +551,11 @@ Decisiones (2026-12-12):
 - **Modelo por configuración** (ver «Modelos» en R-18): rol `ocr`; sin modelo disponible, `--ocr` sale con un error
   claro y nada más cambia.
 
-Falta antes de implementar: 4–5 escaneos o fotos reales, otra CPU y orden expresa del usuario.
+Coste medido (2026-12-12): ~0,03 s fijos por imagen más ~0,04–0,05 s por línea de texto; un logotipo o una foto
+cuestan centésimas, una página llena de texto 0,7–0,8 s. En un diagrama sin texto el lector **inventó 3 líneas de
+basura**: antes de integrarlo, descartar las líneas de poca confianza.
+
+Falta antes de implementar: filtro de confianza, 4–5 escaneos o fotos reales, otra CPU y orden expresa del usuario.
 
 ---
 
