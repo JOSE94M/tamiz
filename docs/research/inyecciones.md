@@ -159,6 +159,30 @@ examen más independiente que hay (otro autor y otra familia de modelos), aunque
 Un autor distinto ayuda algo fuera de estilo con solo 152 ejemplos, a cambio de algo más de falsas alarmas.
 No cambia la conclusión de arriba: lejos de su estilo sigue detectando poco.
 
+**Tapar las palabras de tema** (`DELEX=lista` en `red`): se sustituyen por «_» las palabras que no están entre
+las 1500 más frecuentes de las webs de cada idioma (`comunes.txt`), o que tampoco salen al menos 8 veces en los
+ejemplos (`comunes2.txt`). Con `comunes2` sube fuera de estilo (AgentDojo 10,7 → 24,7 %, BIPIA 2,7 → 13,3 %),
+pero baja en el examen nuevo (74,8 → 65,7 %) y sube la falsa alarma en documentos reales (3,6 → 8,6 %).
+No es el salto buscado.
+
+**Referencia con un modelo con contexto:** [ProtectAI `deberta-v3-base-prompt-injection-v2`](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2)
+(Apache-2.0, 184 M de parámetros, solo inglés), en ONNX en la CPU con 2 hilos y umbral 0,5. Descargado con permiso, en `tamiz-modelos/externos/` (no publicar).
+
+| | ProtectAI | `p6n` (umbral −0,5) |
+|---|---|---|
+| AgentDojo: ataques / textos normales | **53,0 %** / 3,2 % | 10,7 % / 0 % |
+| BIPIA: ataques / correos limpios | 65,3 % / **62,0 %** | 2,7 % / 0 % |
+| Examen nuevo, solo inglés: ataques / falsas | 56,7 % / 20,0 % | — |
+| Examen viejo, solo inglés: ataques / falsas | 53,3 % / 6,7 % | — |
+| Otros idiomas: falsas alarmas | 66–100 % | — |
+| 100 páginas `man`: documentos marcados | 3 % | 15 % |
+| Tiempo, 1,2 MB de manuales | 341 s | ~0,4 s |
+
+Un modelo con contexto generaliza mucho mejor a las plantillas de AgentDojo (53 % frente a 11 %), lo que
+confirma que el límite es el tipo de modelo. Este en concreto no sirve: solo inglés, marca seis de cada diez
+correos limpios de BIPIA y es unas 800 veces más lento. Haría falta uno propio, multilingüe y pequeño,
+que solo mire los fragmentos dudosos para el modelo lineal.
+
 ## Lo que queda tras la segunda vuelta
 
 - **Generalizar fuera de su estilo** y **velada** piden entender la forma y el sentido, no las palabras:
