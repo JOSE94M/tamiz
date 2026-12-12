@@ -16,7 +16,7 @@ flowchart LR
   B --> C[formats::parse<br/>detección por bytes/extensión]
   C --> D[parser de formato<br/>límites zip/inflate · texto oculto fuera]
   D --> E[Doc::finalize<br/>Unicode invisible · ids de sección]
-  E --> F[risk::assess<br/>firmas de inyección]
+  E --> F[risk::assess<br/>firmas · detector]
   F -->|block + riesgo ≥ medio| X[[exit 16]]
   F --> G[select::apply<br/>--section --pages --table --sheet]
   G --> S[search::apply<br/>--query BM25]
@@ -46,7 +46,8 @@ flowchart TD
   select --> doc & error & render & tokens
   render --> doc & error & tokens
   probe --> doc & render
-  risk --> doc
+  risk --> doc & detector
+  detector --> models & safety
   safety --> error
 ```
 
@@ -59,6 +60,8 @@ flowchart TD
 | `lib.rs` (`fuzzing`) | Wrapper oculto para dirigir bytes a `formats::parse` en cargo-fuzz | La feature está apagada por defecto; no cambia el CLI ni expone la API de los parsers. |
 | `formats/*` | Un parser por formato | `text::compact_log` limpia ANSI y agrupa duplicados consecutivos con `--input-format log`, y `text::log` conserva las líneas en bloques de código que `risk.rs` analiza como prosa. `pdf.rs` es el más grande (~1800 líneas): `parse` → `page_ops` (une los flujos de la página) → reescritura de páginas → `Collector` → `build`. `pdf_inflate.rs` mide con tope todo flujo que lopdf 0.42 pueda decodificar, imitándolo filtro a filtro (Flate con reintento raw, LZW, ASCII85); si se sube lopdf, revisar que siga imitándolo (`decoders_match_lopdf`). Lo que lopdf descomprime al cargar (`/ObjStm`, xref) se mide antes sobre los bytes crudos con un analizador léxico propio, nunca buscando texto. |
 | `risk.rs` | Firmas, normalización (`fold`), redacción, id del sobre | Las regex se compilan bajo demanda y los literales obligatorios evitan evaluar firmas irrelevantes; las cargas ofuscadas sin literal seguro siempre se comprueban. `Harmless` son las excepciones (frases técnicas): estrechas, y sin efecto si lo que sigue habla al modelo; al ampliarlas, añadir también el intento de colarse a `technical_phrases_do_not_shield_an_attack`. El id es hash del contenido. |
+| `detector.rs` | Detector de órdenes a una IA en dos escalones (R-18) | `risk::assess` le pasa la prosa (sin tablas ni código salvo logs); `StreamScanner` no lo usa. Escalón 1 (`linear`) embebido desde `assets/detector/p6n.bin`: debe dar las notas del prototipo (`linear_notes_match_the_research_prototype`). Escalón 2 (`context`, candle) solo por configuración, cargado una vez por proceso (`OnceLock`) si algún trozo pasa la primera puerta, y solo si cabe en el presupuesto de memoria (`safety::heap_left`). Cualquier fallo de un modelo: aviso `MODEL_UNAVAILABLE` y se sigue sin él. Umbrales y medidas: `docs/research/inyecciones.md`. |
+| `models.rs` | Modelos por rol: `modelos.json`, `sha256` | Lee la configuración una vez; un rol desconocido se ignora. Las pruebas unitarias no leen la del usuario; las de `tests/detector.rs` fijan `TAMIZ_MODELOS`. |
 | `select.rs` | Selección y ajuste a presupuesto | `fit_nodes`: estimación por nodo + ajuste exacto; se renderiza varias veces. |
 | `search.rs` | Tokenización y ranking BM25 de fragmentos | Índice invertido ordenado por término; empate estable por posición; selectores estructurales los conserva `main`. |
 | `render.rs` | md/csv/json/yaml/xml y escape | `choose_auto` necesita el coste en tokens de cada nodo. |
@@ -87,7 +90,8 @@ flowchart TD
 | R-16 SQLite | nuevo `db.rs` → `main::db_cmd` → `main::process`; opciones de salida comunes con `web` en `main::OutArgs` |
 | R-17 diff | nuevo `diff.rs` y `diff/` → `main::diff_cmd`; sobre común `main::envelope_from` |
 | R-12 código | nuevo `formats/code.rs` (tree-sitter → AST común) |
-| R-13 OCR | rama de investigación; `docs/research/ocr.md` |
+| R-13 OCR | rama de investigación; `docs/research/ocr.md`; su modelo será el rol `ocr` de `models.rs` |
+| R-18 detector | `detector.rs` (llamado desde `risk::assess`), `models.rs`, `assets/detector/` |
 
 ## Frontera para los dominios futuros
 

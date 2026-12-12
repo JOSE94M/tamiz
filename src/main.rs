@@ -3,12 +3,14 @@
 //! semánticos (ver `tamiz schema`).
 
 mod db;
+mod detector;
 mod diff;
 mod doc;
 mod error;
 mod formats;
 mod mcp;
 mod mcp_tools;
+mod models;
 mod probe;
 mod render;
 mod risk;
@@ -250,6 +252,11 @@ enum InputFormat {
 }
 
 fn main() {
+    // candle lee sus hilos de aquí; se fija antes de crear ningún hilo. La salida no depende de ellos.
+    if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+        // SAFETY: todavía no hay otros hilos que lean el entorno.
+        unsafe { std::env::set_var("RAYON_NUM_THREADS", "2") };
+    }
     std::panic::set_hook(Box::new(|_| {}));
     let code = std::panic::catch_unwind(run).unwrap_or_else(|_| {
         emit_err(
@@ -376,7 +383,8 @@ fn run() -> i32 {
             };
         }
         Cmd::Schema => {
-            let v: Value = serde_json::from_str(SCHEMA).expect("valid schema.json");
+            let mut v: Value = serde_json::from_str(SCHEMA).expect("valid schema.json");
+            v["models"] = detector::describe();
             out(&format!("{v}\n"));
             return 0;
         }
@@ -783,6 +791,9 @@ fn json_cmd(paths: &[String], lim: &Limits, is_probe: bool) -> i32 {
                 if !r.is_none() {
                     v["risk_reasons"] = json!(r.reasons);
                 }
+                if let Some(d) = &r.detector {
+                    v["detector"] = json!(d);
+                }
                 v
             }
             Err(e) if is_probe && e.code == Code::Encrypted => {
@@ -1137,6 +1148,9 @@ fn envelope_from(source: &str, p: &Piece) -> String {
     );
     if !p.risk.is_none() {
         attrs.push_str(&format!(" reasons=\"{}\"", p.risk.reasons_csv()));
+    }
+    if let Some(d) = &p.risk.detector {
+        attrs.push_str(&format!(" detector=\"{}\"", render::esc(d)));
     }
     if p.redacted > 0 {
         attrs.push_str(&format!(" redacted=\"{}\"", p.redacted));

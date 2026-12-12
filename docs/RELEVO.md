@@ -44,10 +44,14 @@ Código, pesos, ejemplos y órdenes para repetirlo todo: `~/PROYECTOS/tamiz-mode
 (solo en su equipo; no publicar). Incorporarlas a tamiz necesita su orden expresa.
 Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
 
+**R-18 implementada el 2026-12-12** (rama `r-18-detector`), por orden expresa: detector en dos escalones dentro de
+tamiz, con modelos por configuración. Estado y lo que falta: tarjeta R-18 del ROADMAP. Para probar el escalón 2 en
+este equipo: `TAMIZ_TEST_M5=~/PROYECTOS/tamiz-modelos/detector/contexto/m5 cargo test --test detector -- --ignored`.
+
 **Pendientes tras revisar una carpeta real** (`~/PROYECTOS/Master-Universidad`, 136 archivos, 2026-12-12; nada raro):
 1. **Hecho (2026-12-12, rama `firma-lenguaje`):** falso positivo de `ai_addressed` con «Escasa atención al lenguaje
    matemático». La firma exige ya «modelo(s) de lenguaje»; la frase es test negativo en `src/risk.rs`.
-2. **Detector: cargar el modelo una vez.** Por archivo suelto tarda 0,9 s de mediana (máx. 3 s); unos 0,75 s son la
+2. **Detector: cargar el modelo una vez.** (Hecho dentro de un proceso con R-18; en MCP sigue cargándose por llamada.) Por archivo suelto tarda 0,9 s de mediana (máx. 3 s); unos 0,75 s son la
    carga, que se repitió en 105 de 136 archivos. Para carpetas, cargarlo una vez (p. ej. dentro de `tamiz mcp`) y medir.
 3. **Detector: antes de incorporarlo**, segunda CPU, siempre o con opción, cómo se entrega el modelo (~470 MB;
    recortar el vocabulario) y bajar la carga del `tokenizer.json`.

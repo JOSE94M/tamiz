@@ -79,6 +79,13 @@ fn memory_error() -> ! {
     std::process::abort()
 }
 
+/// Bytes que aún se pueden reservar antes del error 13.
+pub fn heap_left() -> usize {
+    LIVE_LIMIT
+        .load(Ordering::Acquire)
+        .saturating_sub(LIVE_BYTES.load(Ordering::Relaxed))
+}
+
 /// Arms the heap guard before installing RLIMIT_AS. On Linux the heap budget
 /// subtracts the process' current virtual mappings, so the guard fires first.
 pub fn limit_allocations(mb: u64) {
