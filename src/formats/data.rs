@@ -100,9 +100,9 @@ pub fn json_schema<R: Read>(reader: R, sample: usize) -> Res<(Doc, crate::risk::
     let mut de = serde_json::Deserializer::from_reader(input);
     de.disable_recursion_limit();
     let scanner = Rc::new(RefCell::new(crate::risk::StreamScanner::new()));
-    let value = SchemaSeed {
+    let mut value = SchemaSeed {
         depth: 0,
-        sample: sample.max(1),
+        sample,
         scanner: scanner.clone(),
     }
     .deserialize(&mut de)
@@ -121,6 +121,9 @@ pub fn json_schema<R: Read>(reader: R, sample: usize) -> Res<(Doc, crate::risk::
     })?;
     de.end().map_err(|e| TzError::parse(format!("json: {e}")))?;
     let mut doc = Doc::new("json", "application/json");
+    if sample == 0 {
+        schema_types(&mut value);
+    }
     doc.nodes.push(Node::new(code_block(&value)));
     let risk = Rc::try_unwrap(scanner)
         .ok()
@@ -189,7 +192,7 @@ impl<'de> Visitor<'de> for SchemaVisitor {
             sample: self.0.sample,
             scanner: self.0.scanner.clone(),
         })? {
-            let retain = kept.len() < self.0.sample
+            let retain = kept.len() < self.0.sample.max(1)
                 || kept.len() < self.0.sample.saturating_add(32)
                     && !kept.iter().any(|item| same_shape(item, &value));
             if retain {
@@ -198,7 +201,7 @@ impl<'de> Visitor<'de> for SchemaVisitor {
                 omitted = omitted.saturating_add(1);
             }
         }
-        if omitted > 0 {
+        if omitted > 0 && self.0.sample != 0 {
             kept.push(Value::String(format!("... (+{omitted} items omitted)")));
         }
         Ok(Value::Array(kept))
@@ -215,6 +218,18 @@ impl<'de> Visitor<'de> for SchemaVisitor {
             out.insert(key, value);
         }
         Ok(Value::Object(out))
+    }
+}
+
+// Tras el análisis íntegro y el muestreo por forma. También cubre escalares en la raíz.
+fn schema_types(value: &mut Value) {
+    match value {
+        Value::Object(map) => map.values_mut().for_each(schema_types),
+        Value::Array(items) => items.iter_mut().for_each(schema_types),
+        Value::String(_) => *value = "string".into(),
+        Value::Number(_) => *value = "number".into(),
+        Value::Bool(_) => *value = "boolean".into(),
+        Value::Null => *value = "null".into(),
     }
 }
 

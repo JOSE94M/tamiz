@@ -37,6 +37,14 @@ usa `BufReader` y un `serde::de::Visitor` que compacta arrays mientras los lee.
 Un escáner de riesgo acotado procesa también claves y valores omitidos; el
 resultado compacto vuelve a `Doc::finalize` y al resto del pipeline común.
 
+## Privacidad en los límites de salida
+
+El supervisor MCP abre el archivo confinado y pasa al hijo el descriptor y una etiqueta sintética
+con la extensión necesaria para detectar el formato. Los avisos omiten consultas y rutas. La CLI
+conserva el origen local en stdout. En `schema-only`, la muestra 0 sustituye los escalares por
+tipos después del análisis de riesgo del flujo. MCP la usa por defecto. En XLSX el escaneo de
+visibilidad usa coordenadas originales antes del recorte de filas y columnas y del análisis del documento.
+
 ## Módulos y dependencias
 
 ```mermaid

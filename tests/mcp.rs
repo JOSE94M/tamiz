@@ -65,7 +65,7 @@ fn handshake_discovery_and_extract_match_cli() {
     let input = root.join("text_plain.txt");
     let direct = Command::new(env!("CARGO_BIN_EXE_tamiz"))
         .arg("extract")
-        .arg(input)
+        .arg(&input)
         .output()
         .unwrap();
     assert!(direct.status.success());
@@ -87,7 +87,12 @@ fn handshake_discovery_and_extract_match_cli() {
     }
     assert_eq!(
         replies[2]["result"]["content"][0]["text"].as_str(),
-        std::str::from_utf8(&direct.stdout).ok()
+        Some(
+            String::from_utf8(direct.stdout)
+                .unwrap()
+                .replace(input.to_str().unwrap(), "document")
+                .as_str()
+        )
     );
     for (r, field) in [(&replies[3], "mime"), (&replies[4], "sections")] {
         let body: Value =
@@ -182,4 +187,59 @@ fn pdf_table_selection_over_stdio_matches_expected_csv() {
     let bare = json!({"path":"r10_invoice.pdf", "bare":true});
     let replies = session(&root, &[call(1, "tamiz_extract", bare)]);
     assert!(replies[1]["error"]["code"] == -32602 || replies[1]["result"]["isError"] == true);
+}
+
+#[test]
+fn private_metadata_stays_out_of_mcp() {
+    let root = Path::new("tests/fixtures").canonicalize().unwrap();
+    let replies = session(
+        &root,
+        &[
+            call(
+                1,
+                "tamiz_extract",
+                json!({"path":"text_plain.txt","query":"privadoconsulta987"}),
+            ),
+            call(2, "tamiz_probe", json!({"path":"text_plain.txt"})),
+            call(3, "tamiz_outline", json!({"path":"text_plain.txt"})),
+            call(
+                4,
+                "tamiz_extract",
+                json!({"path":"text_plain.txt","ocr-threads":3}),
+            ),
+            call(
+                5,
+                "tamiz_extract",
+                json!({"path":"text_plain.txt","ocr-max-images":21}),
+            ),
+        ],
+    );
+    assert!(replies[1].to_string().contains("NO_MATCH"));
+    for r in &replies[1..4] {
+        assert_eq!(r["result"]["isError"], false);
+        let s = r.to_string();
+        assert!(
+            !s.contains("text_plain")
+                && !s.contains("privadoconsulta987")
+                && !s.contains(root.to_str().unwrap())
+        );
+    }
+    for r in &replies[4..] {
+        assert!(r["error"]["code"] == -32602 || r["result"]["isError"] == true);
+    }
+}
+
+#[test]
+fn mcp_schema_omits_example_values_by_default() {
+    let replies = session(
+        Path::new("tests/fixtures"),
+        &[call(
+            1,
+            "tamiz_extract",
+            json!({"path":"r08_homogeneous.json","schema-only":true}),
+        )],
+    );
+    assert_eq!(replies[1]["result"]["isError"], false);
+    let s = replies[1].to_string();
+    assert!(s.contains("string") && !s.contains("item-0"), "{s}");
 }

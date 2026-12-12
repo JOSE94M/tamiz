@@ -25,7 +25,12 @@ R-02 sigue última.
 
 ### Por dónde seguir (2026-12-12, noche)
 
-El usuario ha pedido seguir con la **segunda vuelta de dos pruebas**, ambas fuera de tamiz todavía:
+R-18 y R-13 están fusionadas en master (PR #22 y #23). La [revisión de privacidad y producto](research/revision-tamiz.md)
+distingue el diagnóstico en `4499883` de las correcciones posteriores. Consultar el [registro](research/coverage-ledger.json)
+antes de repetir comprobaciones. La [investigación de mercado](research/mercado-tamiz.md) recoge la alternativa de despachos.
+Las propuestas comerciales siguen pendientes de validación. No se ha iniciado el desarrollo de una aplicación de pago.
+
+Antecedentes de la segunda vuelta de investigación
 
 1. **Lector de imágenes propio** (R-13): [medidas, decisión y pendientes](research/ocr.md).
 2. **Detector de órdenes a una IA** (R-18): [tipos, medidas y pendientes](research/inyecciones.md).
@@ -41,7 +46,7 @@ inocentes técnicos escritos a mano) llega al 51 % en AgentDojo con casi ninguna
 El lector v2 no mejora al v1; el v1 ya tiene topes (píxeles, tinta, errores 3 y 13) en el prototipo.
 
 Código, pesos, ejemplos y órdenes para repetirlo todo: `~/PROYECTOS/tamiz-modelos/LEEME.md`
-(solo en su equipo; no publicar). Incorporarlas a tamiz necesita su orden expresa.
+(solo en su equipo; no publicar). Los pesos externos siguen fuera del repositorio.
 Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
 
 **R-18 implementada el 2026-12-12** (rama `r-18-detector`), por orden expresa: detector en dos escalones dentro de

@@ -133,7 +133,10 @@ fn context() -> Option<&'static (context::Context, String)> {
         let loaded = if m.format == context::FORMAT {
             m.verify_dir(context::FILES)
                 .and_then(|_| room_for(&m.path.join("model.safetensors")))
-                .and_then(|_| context::Context::open(&m.path))
+                .and_then(|_| {
+                    context::Context::open(&m.path)
+                        .map_err(|_| String::from("cannot load context model"))
+                })
         } else {
             Err(format!("unknown formato {}", m.format))
         };

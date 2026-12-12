@@ -1,3 +1,5 @@
+> Seguimiento del 12 de diciembre de 2026 en [revisión de privacidad](research/revision-tamiz.md) y [registro de cobertura](research/coverage-ledger.json). Las mediciones de abajo corresponden a su revisión original.
+
 # Auditoría puntual de consumo y fugas · 2026-12-10
 
 Código revisado: `f78944e`. Revisión acotada a CPU, memoria, procesos, descriptores y datos; **no es una

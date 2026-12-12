@@ -32,6 +32,13 @@ Skill para Claude Code (opcional), para que el agente lo use solo cuando haga fa
 mkdir -p ~/.claude/skills/tamiz && ln -sf "$PWD/skill/SKILL.md" ~/.claude/skills/tamiz/SKILL.md
 ```
 
+## Privacidad al compartir resultados
+
+- La CLI conserva la procedencia en stdout. Los sobres locales, `probe`, `outline` y `diff` pueden incluir rutas. Para un solo archivo compatible con stdin, `tamiz extract - < archivo.pdf` usa el origen `stdin`.
+- MCP usa un nombre sintético como `document` o `document.csv` en la respuesta. El cliente conoce la petición y recibe el texto seleccionado. Revisa qué reenvía o almacena y dedica una carpeta exclusiva a `--root-dir`.
+- Los avisos de Tamiz omiten las rutas de entrada y la consulta de `NO_MATCH`. Los errores de archivo de `diff` identifican el lado por `path` igual a `before` o `after`. Los diagnósticos todavía pueden contener metadatos del documento, como el nombre de una hoja. Evita registrar argumentos del proceso y salidas completas.
+- **Tamiz no anonimiza datos personales.** `--on-injection redact` actúa sobre coincidencias de firmas de inyección. Nombres, identificadores, direcciones y secretos pueden seguir presentes. Revisa lo que vas a compartir.
+
 ## Uso típico (lo que hace el agente)
 
 ```bash
@@ -74,6 +81,9 @@ completo antes de buscar.
 `--schema-only` recorre JSON en streaming, conserva dos ejemplos por array por
 defecto y marca cuántos omitió. Con arrays polimórficos retiene además hasta 32
 formas distintas; `--schema-sample 1..32` cambia el número de ejemplos iniciales.
+Para consultar solo claves y tipos, usa `--schema-only --schema-sample 0`. Esta es la opción
+predeterminada de `schema-only` en MCP. Las claves también pueden ser sensibles. La muestra
+es orientativa, puede omitir variantes y no sustituye a un esquema formal.
 Cada valor de texto se analiza por riesgo aunque quede fuera de la muestra; los
 ejemplos de texto de más de 16 KiB se recortan. La profundidad máxima es 128
 (exceso → código 13). Solo admite entradas JSON y respeta `--format` y
@@ -116,8 +126,11 @@ En un PDF leído entero no hay ahorro frente a `pdftotext`: está en leer solo l
 | Tamaño de cada archivo (no aplica a `db`) | 256 MB | `--max-file-mb` |
 
 Al agotar la memoria o el tamaño devuelve 13; al agotar el tiempo, 14. Un lote que agota su tiempo no
-devuelve resultados parciales: divídelo o sube el límite. Cada proceso usa un núcleo, y los límites son por
-proceso: lanzar muchos a la vez suma su consumo.
+devuelve resultados parciales: divídelo o sube el límite. El OCR y el detector pueden usar varios hilos.
+Los límites son por proceso. MCP atiende una llamada cada vez por servidor y permite como máximo
+dos hilos y 20 imágenes de OCR por llamada. Si lanzas varios servidores o procesos independientes,
+limita también el conjunto desde el supervisor o contenedor. Para un servicio compartido, empieza
+con un solo trabajador y una cola acotada.
 En PDF hay además topes fijos de contenido descomprimido, que también dan 13: 8 MiB por página, 64 MiB por
 flujo y 256 MiB por documento (los adjuntos no cuentan). Como referencia, un JSON de 100 MB necesita 1,3 GB. El tope de memoria del sistema solo está probado en Linux.
 
@@ -234,8 +247,11 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
 1. **Texto oculto eliminado:** caracteres invisibles (ancho cero, bidi,
    etiquetas Unicode), `w:vanish` y texto blanco en Word, `display:none` y
    similares en HTML, texto del color de su fondo en HTML, comentarios, fuente < 1 pt, texto fuera de página o del
-   color del fondo en PDF, hojas ocultas. Se cuenta como señal de riesgo. Las filas y
-   columnas ocultas de Excel se conservan (un filtro también oculta filas), pero cuentan igual.
+   color del fondo en PDF, hojas ocultas. Se cuenta como señal de riesgo. En XLSX se omiten las filas y
+   columnas marcadas como ocultas, incluidas las filas ocultas por filtros. También se excluyen
+   de búsquedas y comparaciones. Se conserva la señal `hidden_text` cuando hay contenido visible.
+   Para revisar todas las filas, quita los filtros en una copia autorizada. En XLS y ODS la exclusión
+   solo se garantiza para hojas ocultas. Una celda visible puede reproducir un valor oculto.
    El texto que apenas se distingue del fondo (gris muy claro, amarillo sobre blanco) también
    se conserva, con riesgo `low_contrast` y un aviso `LOW_CONTRAST` en stderr.
    Lo que haya escrito dentro de una imagen no se lee: si en un PDF, DOCX o PPTX ocupa un 3 %

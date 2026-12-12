@@ -67,7 +67,7 @@ fn config() -> &'static (Option<PathBuf>, Map<String, Value>) {
         {
             Ok(m) => (Some(path), m),
             Err(e) => {
-                warn("config", &format!("{}: {e}", path.display()));
+                warn("config", &e);
                 (Some(path), Map::new())
             }
         }
@@ -110,11 +110,11 @@ impl Model {
         open_regular(&self.path)?
             .take(max + 1)
             .read_to_end(&mut b)
-            .map_err(|e| format!("{}: {e}", self.path.display()))?;
+            .map_err(|e| e.to_string())?;
         if b.len() as u64 > max {
-            return Err(format!("{}: larger than {max} bytes", self.path.display()));
+            return Err(format!("larger than {max} bytes"));
         }
-        check(&self.path, &hex(digest(&b[..])?), h)?;
+        check(&hex(digest(&b[..])?), h)?;
         Ok(b)
     }
 
@@ -129,14 +129,10 @@ impl Model {
         }
         for (f, h) in files {
             if Path::new(f).components().count() != 1 {
-                return Err(format!("{f}: sha256 keys are file names"));
+                return Err("sha256 keys are file names".into());
             }
             let p = self.path.join(f);
-            check(
-                &p,
-                &hex(digest(open_regular(&p)?)?),
-                h.as_str().unwrap_or(""),
-            )?;
+            check(&hex(digest(open_regular(&p)?)?), h.as_str().unwrap_or(""))?;
         }
         Ok(())
     }
@@ -144,18 +140,18 @@ impl Model {
 
 /// Solo ficheros normales: un dispositivo o una tubería no acabarían de leerse.
 fn open_regular(p: &Path) -> Result<std::fs::File, String> {
-    let f = std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
     match f.metadata() {
         Ok(m) if m.is_file() => Ok(f),
-        _ => Err(format!("{}: not a regular file", p.display())),
+        _ => Err("not a regular file".into()),
     }
 }
 
-fn check(p: &Path, got: &str, want: &str) -> Result<(), String> {
+fn check(got: &str, want: &str) -> Result<(), String> {
     if got.eq_ignore_ascii_case(want.trim()) {
         Ok(())
     } else {
-        Err(format!("{}: sha256 does not match", p.display()))
+        Err("sha256 does not match".into())
     }
 }
 

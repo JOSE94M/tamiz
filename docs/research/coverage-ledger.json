@@ -1,0 +1,129 @@
+{
+  "date": "2026-12-12",
+  "scope": "Revisión puntual de privacidad, consumo y residuos de pruebas",
+  "ref": "4499883562ffd965711507a92741a4d1de848ddb",
+  "baseline": "f78944e",
+  "prior": "../AUDITORIA.md",
+  "report": "revision-tamiz.md",
+  "method": "git diff f78944e HEAD, lectura estática y metadatos locales",
+  "checks": [
+    {
+      "paths": [
+        "src/web.rs",
+        "src/web/transport.rs",
+        "src/db.rs",
+        "src/mcp.rs"
+      ],
+      "result": "Sin cambios directos frente a la base. Evidencia dinámica histórica solamente."
+    },
+    {
+      "paths": [
+        "src/main.rs",
+        "src/models.rs",
+        "src/mcp_tools.rs"
+      ],
+      "result": "Rutas y consulta en salidas. MCP incorpora stderr."
+    },
+    {
+      "paths": [
+        "src/formats/sheet.rs",
+        "src/formats/data.rs",
+        "src/risk.rs"
+      ],
+      "result": "Filas ocultas y ejemplos conservados. Redacción limitada a firmas."
+    },
+    {
+      "paths": [
+        "src/safety.rs",
+        "src/ocr.rs",
+        "src/detector.rs"
+      ],
+      "result": "Límites por proceso y ejecución multihilo. Pendiente medir el conjunto."
+    },
+    {
+      "paths": [
+        "tests/detector.rs"
+      ],
+      "result": "118 directorios temporales coincidentes. Sin inspección de contenido."
+    },
+    {
+      "paths": [
+        "assets/detector/p6n.bin"
+      ],
+      "result": "SHA256 conforme a assets/README.md"
+    },
+    {
+      "paths": [
+        "HEAD"
+      ],
+      "result": "Sin coincidencias textuales de patrones acotados de claves privadas y tokens AWS AKIA, GitHub clásicos y sk-proj. Excluidos historial, binarios y archivos sin seguimiento."
+    }
+  ],
+  "pending": [
+    "Sin auditoría dinámica completa. Medir concurrencia entre procesos independientes y retención del cliente MCP.",
+    "R-02, dependencias, CI remota y distribución comercial sin revisar en esta entrega.",
+    "Validar XLS y ODS antes de compartir filas. La anonimización general no está implementada."
+  ],
+  "follow_up": {
+    "branch": "codex/privacidad-tamiz",
+    "base": "4499883562ffd965711507a92741a4d1de848ddb",
+    "checks": [
+      {
+        "tests": [
+          "tests/cli.rs",
+          "tests/mcp.rs",
+          "tests/diff.rs"
+        ],
+        "result": "Regresiones de rutas, consulta, modelos, muestras JSON y límites OCR en verde."
+      },
+      {
+        "tests": [
+          "tests/sheet_privacy.rs",
+          "src/formats/sheet.rs"
+        ],
+        "result": "Se omiten filas y columnas XLSX marcadas ocultas. Se comprueba alineación y rechazo de índices ambiguos."
+      },
+      {
+        "tests": [
+          "tests/detector.rs",
+          "tests/ocr.rs"
+        ],
+        "result": "Temporales con limpieza automática. Pasaron también los seis casos opcionales con modelos locales."
+      },
+      {
+        "tests": [
+          "scripts/test_web_net.sh",
+          "tests/web.rs",
+          "src/web/transport.rs"
+        ],
+        "result": "Verificados sockets locales y los dos casos de red aislada."
+      },
+      {
+        "tests": [
+          "scripts/bench.py"
+        ],
+        "result": "14 casos. RSS superior a la base histórica en PDF y HTML. Véase el informe."
+      },
+      {
+        "tests": [
+          "MCP stdio, 100 extracciones de tests/fixtures/sheet_privacy.xlsx"
+        ],
+        "supervisor_fd": [
+          3,
+          3,
+          3
+        ],
+        "supervisor_rss_kib": [
+          8992,
+          9024,
+          9028
+        ],
+        "sample_calls": [
+          1,
+          50,
+          100
+        ]
+      }
+    ]
+  }
+}
