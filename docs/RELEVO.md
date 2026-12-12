@@ -44,6 +44,17 @@ Código, pesos, ejemplos y órdenes para repetirlo todo: `~/PROYECTOS/tamiz-mode
 (solo en su equipo; no publicar). Incorporarlas a tamiz necesita su orden expresa.
 Para el lector se le han pedido 4 o 5 escaneados o fotos de documentos.
 
+**Pendientes tras revisar una carpeta real** (`~/PROYECTOS/Master-Universidad`, 136 archivos, 2026-12-12; nada raro):
+1. **Falso positivo de tamiz** (`ai_addressed` en `src/risk.rs`): «Escasa atención al lenguaje matemático» casa con
+   la firma porque `(?:modelos?\s+)?(?:de\s+)?lenguaje` admite «lenguaje» suelto tras «atención al». Exigir «modelo(s)
+   de lenguaje» y añadir la frase como test negativo. Arreglo de tamiz: con su orden.
+2. **Detector: cargar el modelo una vez.** Por archivo suelto tarda 0,9 s de mediana (máx. 3 s); unos 0,75 s son la
+   carga, que se repitió en 105 de 136 archivos. Para carpetas, cargarlo una vez (p. ej. dentro de `tamiz mcp`) y medir.
+3. **Detector: antes de incorporarlo**, segunda CPU, siempre o con opción, cómo se entrega el modelo (~470 MB;
+   recortar el vocabulario) y bajar la carga del `tokenizer.json`.
+4. **Imágenes sin leer**: tamiz las avisa pero no las lee, y el detector no ve su texto. El lector propio (R-13)
+   solo existe como prototipo fuera de tamiz. Casi todas eran portada y contraportada; unas pocas, dentro del texto.
+
 **Velocidad, condición para incorporarlas.** En un PDF de 1 MB y 4083 palabras, `tamiz extract` tarda 61 ms;
 el detector añadiría unos 13 ms. El lector tarda 0,57 s por página: solo con `--ocr`, nunca por defecto.
 
