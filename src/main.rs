@@ -8,6 +8,7 @@ mod diff;
 mod doc;
 mod error;
 mod formats;
+mod inspect;
 mod mcp;
 mod mcp_tools;
 mod models;
@@ -58,6 +59,15 @@ enum Cmd {
     },
     /// Fast profile of each file (no content).
     Probe(Common),
+    /// Inspect up to 32 local documents without printing their contents.
+    Inspect {
+        #[command(flatten)]
+        c: Common,
+        #[command(flatten)]
+        reader: OcrArgs,
+        #[command(flatten)]
+        options: inspect::Options,
+    },
     /// Structural map: sections, tables, sheets, page costs.
     Outline(Common),
     /// Extract content (default command).
@@ -138,9 +148,18 @@ struct ExtractArgs {
     /// la página exacta de la fuente.
     #[arg(long)]
     page_marks: bool,
+    #[command(flatten)]
+    reader: OcrArgs,
+}
+
+#[derive(Args, Default)]
+struct OcrArgs {
     /// Read the text inside detected images (PDF, DOCX, PPTX) with the local reader: model role `ocr`.
     #[arg(long)]
     ocr: bool,
+    /// With --ocr, correct lighting and rotation and try two columns (experimental).
+    #[arg(long, requires = "ocr")]
+    ocr_auto: bool,
     /// With --ocr: at most this many images per file; the rest stay in UNREAD_IMAGES.
     #[arg(long, default_value_t = 20)]
     ocr_max_images: usize,
@@ -197,9 +216,7 @@ impl OutArgs {
             bare: false,
             on_injection: self.on_injection,
             page_marks: false,
-            ocr: false,
-            ocr_max_images: 0,
-            ocr_threads: 2,
+            reader: OcrArgs::default(),
         }
     }
 }
@@ -291,6 +308,7 @@ fn normalize_args() -> Vec<std::ffi::OsString> {
         "schema",
         "mcp",
         "probe",
+        "inspect",
         "outline",
         "extract",
         "web",
@@ -387,7 +405,7 @@ fn run() -> i32 {
             out(&format!("{v}\n"));
             return 0;
         }
-        Cmd::Probe(c) | Cmd::Outline(c) => c,
+        Cmd::Inspect { c, .. } | Cmd::Probe(c) | Cmd::Outline(c) => c,
         Cmd::Extract(x) => &x.c,
         Cmd::Web(_) | Cmd::Db(_) | Cmd::Diff(_) => unreachable!(),
     };
@@ -400,7 +418,12 @@ fn run() -> i32 {
     safety::limit_allocations(common.max_mem_mb);
     safety::limit_memory(common.max_mem_mb);
     let expanding = safety::watchdog(common.timeout_ms);
-    if let Cmd::Extract(x) = &cmd
+    let reader = match &cmd {
+        Cmd::Extract(x) => Some((&x.reader, x.pages.as_ref())),
+        Cmd::Inspect { reader, .. } => Some((reader, None)),
+        _ => None,
+    };
+    if let Some((x, pages)) = reader
         && x.ocr
     {
         if let Err(e) = ocr::reader() {
@@ -415,7 +438,8 @@ fn run() -> i32 {
         }
         lim.ocr_max = x.ocr_max_images;
         lim.ocr_threads = x.ocr_threads.into();
-        if let Some(p) = &x.pages {
+        lim.ocr_auto = x.ocr_auto;
+        if let Some(p) = pages {
             match select::parse_pages(p, u32::MAX) {
                 Ok(r) => lim.ocr_pages = r,
                 Err(e) => return emit_err(&e, None),
@@ -423,6 +447,13 @@ fn run() -> i32 {
         }
     }
     MCP_CHILD.store(common.mcp_child, std::sync::atomic::Ordering::Relaxed);
+    if let Cmd::Inspect {
+        reader, options, ..
+    } = &cmd
+    {
+        expanding.store(true, std::sync::atomic::Ordering::Release);
+        return inspect::run(common, &lim, options, reader.ocr);
+    }
     let expanded = if mcp_file_stdin() {
         match common.paths.as_slice() {
             [path] => Ok(vec![path.clone()]),
@@ -452,7 +483,12 @@ fn run() -> i32 {
         Cmd::Probe(_) => json_cmd(&paths, &lim, true),
         Cmd::Outline(_) => json_cmd(&paths, &lim, false),
         Cmd::Extract(x) => extract(&paths, &lim, x),
-        Cmd::Schema | Cmd::Mcp { .. } | Cmd::Web(_) | Cmd::Db(_) | Cmd::Diff(_) => {
+        Cmd::Inspect { .. }
+        | Cmd::Schema
+        | Cmd::Mcp { .. }
+        | Cmd::Web(_)
+        | Cmd::Db(_)
+        | Cmd::Diff(_) => {
             unreachable!()
         }
     }

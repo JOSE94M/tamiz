@@ -10,12 +10,17 @@ license: MIT
 
 ## Workflow (cheapest first)
 
+For a local report without document text, run `tamiz inspect FILE`. Check coverage.partial and decision. A no_signal result does not guarantee safety.
+With a context model installed, `inspect --deep` widens the first filter while retaining the 32-window cap.
+For batches pass up to 32 literal paths in order. Check every reports entry, including errors. Use --report html for an offline summary. --policy block blocks medium and high risk. --policy strict also blocks partial coverage and low risk. Exit 16 takes precedence over batch read errors.
+
 1. `tamiz probe FILE` → `tokens_est`, `pages`, `sections`, `tables`, `sheets`, `needs_ocr`, `risk`, and `next`.
    For a concrete question in a long document, use `tamiz FILE --query "terms" --max-tokens 2000` to retrieve relevant fragments directly; `--section` and `--pages` can narrow the search.
 2. Follow `next`:
    - `extract` (small doc) → `tamiz FILE`.
    - `outline` → `tamiz outline FILE` gives `sections: [[id, title, tokens(, page)]]` and `tables: [[index, section, name, rows, cols, tokens]]`; then read only what the task needs: `tamiz FILE --section 2.1` (id or title substring, includes subsections), `--table N`, `--pages 10-15`, `--sheet NAME`.
    - `ocr` → scanned: `tamiz extract FILE --ocr` if `tamiz schema` lists the `ocr` model with status ok; otherwise exit 10: tell the user it needs OCR (`ocrmypdf in.pdf out.pdf`), then run tamiz on the result.
+   - Experimental `extract FILE --ocr --ocr-auto` corrects shadows and orientation. It retries orientation within the same budget and may retain the original reading. Check column order and numbers.
    `ocr_layer: true` means the text comes from a scan's OCR layer: expect recognition errors, and it may not match what the page image shows.
 3. Need exact page citations (flashcard sources, quotes)? add `--page-marks` (inserts `[p.N]` lines, `[p.N-M]` for a block that spans pages).
 4. Cap anything that could be large: `--max-tokens 3000` (`--on-overflow head|sample|outline`; `sample` spreads table rows). A `TRUNCATED` warning on stderr says how much was left out.

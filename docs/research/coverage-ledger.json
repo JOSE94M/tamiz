@@ -6,6 +6,33 @@
   "prior": "../AUDITORIA.md",
   "report": "revision-tamiz.md",
   "method": "git diff f78944e HEAD, lectura estática y metadatos locales",
+  "fifth_round": {
+    "date": "2026-12-13",
+    "baseline": "232c5de",
+    "branch": "codex/r25-informes",
+    "scope": "Revisión puntual de R-22 a R-25",
+    "checks": [
+      "Umbral opcional con selección contextual limitada por documento. Cinco exámenes, sin archivos externos en Git.",
+      "Presupuesto de OCR compartido con el original, cuatro vacíos recuperados y controles sintéticos conservados.",
+      "R-24 compara hash de stdout y memoria en tres casos intercalados. Reinicio de marcas tras 65535 ventanas.",
+      "tests/inspect_batch.rs comprueba privacidad, errores parciales, 32 entradas y 64 MiB, políticas y HTML sin scripts.",
+      "Demo en navegador sin red a 390 y 1440 píxeles. Sin peticiones externas ni desbordamientos."
+    ],
+    "limitations": "Muestra OCR limitada, regresiones históricas y compatibilidad en otra CPU aún sin validar.",
+    "report": "quinta-vuelta.md"
+  },
+  "fourth_round": {
+    "date": "2026-12-13",
+    "baseline": "70f6f9c",
+    "ref": "5ed35c8",
+    "scope": "Revisión puntual de OCR opcional, selección por bloques e informe local",
+    "checks": [
+      "tests/inspect.rs comprueba ausencia de texto y ruta, error de apertura, bloqueo y 256 de 300 hallazgos",
+      "tests/ocr_auto.rs exige OCR explícito. passes_share_the_ink_limit comprueba el presupuesto acumulado",
+      "cpu.py del laboratorio privado comprueba 32 ventanas con 40 bloques y estabilidad a uno y ocho hilos"
+    ],
+    "limitations": "Sin segunda CPU ni escaneos auténticos. Ver cuarta-vuelta.md"
+  },
   "checks": [
     {
       "paths": [

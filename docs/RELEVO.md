@@ -1,4 +1,12 @@
-# Relevo para Claude · 2026-12-12
+# Relevo para Claude · 2026-12-13
+
+[Lista consolidada de pendientes y propuestas](TODO.md) · Revisada el 13 de diciembre de 2026.
+
+[Quinta vuelta](research/quinta-vuelta.md) en `codex/r25-informes`. Consultar [reparto por modelo y próximos encargos](EJECUCION.md). R-22 a R-25 disponibles en esta rama. Se conserva m5, el modo profundo es opcional y la segunda CPU queda aplazada.
+
+[Cuarta vuelta](research/cuarta-vuelta.md). R-19 a R-21 en `codex/r21-inspect`. OCR automático opcional e inspección por bloques. Se conserva m5. Pendientes otra CPU física y escaneos auténticos.
+
+[Tercera vuelta de OCR y detector](research/tercera-vuelta.md). Prototipos en `~/PROYECTOS/tamiz-modelos/tercera-vuelta/`. Perfil experimental m5-frec verificado, sin activar en la instalación. Validar en otra CPU y con documentos independientes antes de cambiar los valores predeterminados.
 
 **Estado.** La PR #1 está fusionada en `master` (`adf550a`, 2026-12-10) con todos los
 entregables anteriores. Parte de `master` en una rama nueva. Ejecuta `git status -sb` y

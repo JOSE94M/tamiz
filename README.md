@@ -18,6 +18,34 @@ En correo `.eml`, `tamiz extract mensaje.eml` prefiere texto plano y, si falta, 
 Funciona sin conexión y sin telemetría. La única excepción es `tamiz web URL`, que lee
 una página pública cuando se lo pides de forma explícita.
 
+## Inspección local
+
+`tamiz inspect archivo.pdf` devuelve JSON sin texto del documento ni ruta. Acepta hasta 32 rutas literales, conserva el orden y las repeticiones. Para stdin usa `-` solo. Admite las opciones de OCR de extract.
+
+```bash
+tamiz inspect documento.pdf --ocr --ocr-auto
+tamiz inspect factura.pdf contrato.docx --policy block --report html > informe.html
+```
+
+El HTML es un informe local sin scripts ni recursos externos. El número de documento corresponde a su posición en la orden. El informe puede contener información sensible sobre el riesgo y la estructura. Guárdalo aparte de los originales.
+
+| Política v1 | Efecto |
+|---|---|
+| `--policy review` | Predeterminada. Señala indicios o cobertura parcial para revisión. |
+| `--policy block` o `--block` | Bloquea el riesgo medio o alto. Usa una sola opción. |
+| `--policy strict` | Bloquea cualquier resultado que requiera revisión, también una cobertura parcial. |
+
+Con varias entradas, el JSON devuelve `summary` y `reports`. Un fallo de lectura recuperable deja `decision=error`, el código y el índice desde 1. Se continúa con el siguiente documento. Con una entrada se conserva el contrato anterior. Si hay algún bloqueo se devuelve 16 y se conserva el informe. En otro caso se devuelve el código del primer error o 0. Comprueba siempre los errores individuales.
+
+Cada archivo tiene su propio límite de tamaño, tiempo, imágenes y ventanas contextuales. La memoria se limita por proceso. El tiempo total del lote no excede el menor entre la suma de plazos y `--batch-timeout-ms` (por defecto 300.000 ms o el plazo individual si es mayor). Un límite fatal de memoria o tiempo puede interrumpir la ejecución sin informe.
+
+Con `inspect --deep` el filtro admite más candidatos para el modelo contextual opcional (−5 en vez de −3, máximo 32 por documento). Puede costar más tiempo y aumentar las falsas alarmas. Sin modelo contextual puede aumentar la cobertura marcada como parcial y activar la política estricta.
+
+- `no_signal` solo indica ausencia de señales en lo analizado.
+- `findings` sitúa hasta 256 hallazgos por bloque, página (0 si se desconoce) y celda [fila, columna] de la tabla extraída, desde 1. `findings_omitted` cuenta el resto. Los motivos globales, como una firma entre párrafos, pueden carecer de ubicación individual.
+- `coverage` cuenta unidades de texto, ventanas, candidatos y ventanas leídas por el modelo contextual. `partial` avisa si faltó contexto para algún candidato, hubo truncamiento, contenido oculto, imágenes pendientes, adjuntos o falta de texto. El filtro lineal puede descartar señales y el OCR puede perder líneas incluso sin aviso.
+- Las firmas globales siguen activas. La clasificación por bloques incluye código y celdas, por lo que puede diferir de `probe` y `extract`. Comprueba los avisos antes de automatizar decisiones.
+
 ## Instalar
 
 ```bash
@@ -291,6 +319,7 @@ defecto: leer cuesta ~0,03 s por imagen más ~0,05 s por línea de texto. Topes:
 (20 por archivo), 40 millones de píxeles, 60 000 manchas de tinta y unas 400 000 columnas de texto
 por imagen (las líneas de más de 8192 se saltan). Lo que no se lee, o se lee sin texto legible, sigue
 en `UNREAD_IMAGES`; una imagen repetida se lee una vez. Con `--pages`, solo esas páginas. `--ocr-threads` (2) no cambia la salida.
+Con `tamiz extract archivo.docx --ocr --ocr-auto` se prueba la corrección experimental de sombras, giro, inclinación y dos columnas. Admite hasta 12 millones de píxeles y 8192 por lado, con 16 millones tras girar. La lectura original y las dos orientaciones comparten 60.000 manchas y 400.000 columnas de inferencia. Si se agota el presupuesto al corregir, se conserva la lectura original cuando existe. Se conserva también si la corrección no recupera texto. Puede ser más lento y favorecer texto espurio. Verifica los importes y el orden.
 El modelo (rol `ocr`, formato `lector-v1`, ~4 MB) no va en el binario: se declara en `modelos.json`.
 
 ### Modelos
