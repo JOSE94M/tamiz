@@ -19,3 +19,11 @@ Se conservará m5 salvo mejora de detección en el examen fragmentado (más de 4
 ### Contraste R-29 con el banco
 
 El primer localizador recuperó 141/192. En cuatro fotos confundía una fecha detrás de una etiqueta con una referencia. Tras priorizar formatos completos recupera los 145 valores exactos que entrega el OCR, incluidos 64/64 fechas, 73/96 importes y 8/32 referencias. De 159 ubicaciones, 14 corresponden a referencias con la letra O en lugar de cero. No se sustituyen automáticamente. El banco privado conserva las dos pasadas y comprueba los intervalos UTF-8 contra la extracción.
+
+## R-30 · Entrenamiento local de m9
+
+Se partió de m5 y se ajustaron los bloques 10 y 11, el agrupador y el clasificador. Cambiaron 36 de 201 tensores. Una época con AdamW a 0,000003, semilla 9, lotes de 16 y 88 pasos en la RTX 5060. Pico de memoria asignada por PyTorch de 769.503.744 bytes.
+
+Se excluyeron 21.183 claves reservadas tras normalizar con NFKC, plegar mayúsculas y unificar espacios. Se puntuaron 3.600 textos de entrenamiento completos. Se tomaron 350 positivos de menor puntuación relativa, 350 positivos largos, 350 negativos con puntuación alta y 350 negativos aleatorios. Los positivos difíciles ya tenían una mediana de 0,999399. Esto limita lo que cabe aprender de ellos. No se asignó automáticamente la etiqueta positiva a cada mitad de un ejemplo. La evaluación mantiene los cortes y umbrales de la vuelta anterior.
+
+SHA-256 de los pesos privados de m9 · `0d6393a9f24589d8d94df92c55e2df1fb7c8096a80da37992efb961c391e0456`. El entrenamiento no modifica el perfil instalado.
