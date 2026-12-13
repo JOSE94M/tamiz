@@ -320,6 +320,10 @@ defecto: leer cuesta ~0,03 s por imagen más ~0,05 s por línea de texto. Topes:
 por imagen (las líneas de más de 8192 se saltan). Lo que no se lee, o se lee sin texto legible, sigue
 en `UNREAD_IMAGES`; una imagen repetida se lee una vez. Con `--pages`, solo esas páginas. `--ocr-threads` (2) no cambia la salida.
 Con `tamiz extract archivo.docx --ocr --ocr-auto` se prueba la corrección experimental de sombras, giro, inclinación y dos columnas. Admite hasta 12 millones de píxeles y 8192 por lado, con 16 millones tras girar. La lectura original y las dos orientaciones comparten 60.000 manchas y 400.000 columnas de inferencia. Si se agota el presupuesto al corregir, se conserva la lectura original cuando existe. Se conserva también si la corrección no recupera texto. Puede ser más lento y favorecer texto espurio. Verifica los importes y el orden.
+En prosa de dos columnas, el modo automático ordena las líneas de izquierda a derecha por columna y reinicia el orden cuando un título cruza el centro. Es una heurística. Las tablas de texto pueden confundirse con columnas.
+
+Para fotos verticales de recibos prueba `tamiz extract archivo.docx --ocr --ocr-photo`. Ajusta el contraste descartando el 1 % de cada extremo del histograma al estimar el rango. Conserva el orden por filas y las dimensiones, sin corregir la perspectiva. Si no obtiene texto, intenta la imagen original con el presupuesto restante. Tiene los mismos límites de entrada que el modo automático. Es incompatible con `--ocr-auto` y también está disponible en `inspect`. No abre archivos JPEG directamente. Comprueba los importes contra el original.
+
 El modelo (rol `ocr`, formato `lector-v1`, ~4 MB) no va en el binario: se declara en `modelos.json`.
 
 ### Modelos

@@ -202,7 +202,7 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
         "models":scan.models,"coverage":{"gate":gate,"blocks":doc.nodes.len(),"units":units.len(),"partial":partial,
         "windows":scan.windows,"candidates":scan.candidates,"contextual":scan.contextual,"truncated":scan.truncated,
         "hidden":doc.hidden,"hidden_unicode":doc.hidden_unicode,"unread_images":doc.images,"needs_ocr":doc.needs_ocr,
-        "attachments":doc.attachments.len(),"ocr_enabled":ocr,"ocr_auto":lim.ocr_auto,"ocr_attempts":lim.ocr_max-lim.ocr_left.get()}});
+        "attachments":doc.attachments.len(),"ocr_enabled":ocr,"ocr_auto":lim.ocr_auto,"ocr_photo":lim.ocr_photo,"ocr_attempts":lim.ocr_max-lim.ocr_left.get()}});
     Ok(report)
 }
 

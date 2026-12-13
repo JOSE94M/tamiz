@@ -89,10 +89,12 @@ pub fn read_image(lim: &Limits, page: u32, pixels: impl FnOnce() -> Result<Gray,
     };
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         pixels().and_then(|g| {
-            if lim.ocr_auto {
+            if lim.ocr_photo {
+                auto::photo(reader, g, lim.ocr_threads)
+            } else if lim.ocr_auto {
                 auto::read(reader, g, lim.ocr_threads)
             } else {
-                reader.read(&g, lim.ocr_threads, &mut Budget::new())
+                reader.read(&g, lim.ocr_threads, &mut Budget::new(), false)
             }
         })
     })) {
@@ -146,7 +148,13 @@ pub fn decode(bytes: &[u8]) -> Result<Gray, String> {
 
 impl Reader {
     /// Líneas de texto de la imagen, de arriba abajo. `threads` no cambia la salida.
-    fn read(&self, g: &Gray, threads: usize, left: &mut Budget) -> Result<Vec<String>, String> {
+    fn read(
+        &self,
+        g: &Gray,
+        threads: usize,
+        left: &mut Budget,
+        columns: bool,
+    ) -> Result<Vec<String>, String> {
         Gray::check(g.w, g.h)?;
         // Las líneas se buscan con medidas pensadas para páginas: una franja baja (una
         // captura de una línea) se completa con blanco por debajo hasta la mitad del ancho.
@@ -191,11 +199,16 @@ impl Reader {
         let res = res
             .into_inner()
             .map_err(|_| "ocr thread failed".to_string())?;
-        Ok(res
+        let mut accepted: Vec<_> = res
             .into_iter()
-            .filter(|(s, c)| *c > MIN_CONFIDENCE && plausible(s))
-            .map(|(s, _)| s)
-            .collect())
+            .zip(boxes)
+            .filter(|((s, c), _)| *c > MIN_CONFIDENCE && plausible(s))
+            .map(|((s, _), line)| (line.x0, line.x1, s))
+            .collect();
+        if columns {
+            lines::by_column(&mut accepted, w);
+        }
+        Ok(accepted.into_iter().map(|(_, _, s)| s).collect())
     }
 }
 

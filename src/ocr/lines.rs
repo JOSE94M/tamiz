@@ -336,3 +336,90 @@ pub fn buscar(p: &[f32], w: usize, h: usize, remaining: &mut usize) -> Option<Ve
     });
     Some(out)
 }
+
+/// R-26. Busca dos columnas de prosa entre títulos de ancho completo.
+/// Un salto de lado aislado no demuestra que las columnas se intercalen.
+pub(super) fn by_column(lines: &mut [(usize, usize, String)], width: usize) {
+    if lines.len() < 10 {
+        return;
+    }
+    let prose: Vec<_> = lines
+        .iter()
+        .map(|(x0, x1, text)| {
+            (x1 - x0) * 5 >= width
+                && text
+                    .split_whitespace()
+                    .filter(|w| w.chars().any(char::is_alphabetic))
+                    .take(2)
+                    .count()
+                    == 2
+        })
+        .collect();
+    // Se mide la evidencia en ambos lados del corte. Los títulos lo atraviesan.
+    let mut best = 0;
+    let mut ranges = Vec::new();
+    for pct in 40..=60 {
+        let cut = width * pct / 100;
+        let mut start = 0;
+        let mut count = [0usize; 2];
+        let mut changes = 0;
+        let mut score = 0;
+        let mut spans = Vec::new();
+        for i in 0..=lines.len() {
+            if i == lines.len() || (lines[i].0 < cut && lines[i].1 > cut) {
+                let pairs = count[0].min(count[1]);
+                if pairs >= 5 && changes >= 4 {
+                    score += pairs;
+                    spans.push((start, i, cut));
+                }
+                start = i + 1;
+                count = [0, 0];
+                changes = 0;
+            } else {
+                let right = lines[i].0 >= cut;
+                if prose[i] {
+                    count[usize::from(right)] += 1;
+                }
+                if i > start && (lines[i - 1].0 >= cut) != right {
+                    changes += 1;
+                }
+            }
+        }
+        if score > best {
+            best = score;
+            ranges = spans;
+        }
+    }
+    for (a, b, cut) in ranges {
+        lines[a..b].sort_by_key(|l| l.0 >= cut);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn headings_and_amounts_keep_their_position() {
+        let heading = (10, 90, "Título general".to_owned());
+        let mut lines = vec![heading.clone()];
+        for _ in 0..6 {
+            lines.push((5, 40, "columna de la izquierda".into()));
+            lines.push((54, 91, "columna de la derecha".into()));
+        }
+        lines.push(heading.clone());
+        let mut table = lines.clone();
+        for row in &mut table {
+            if row.0 == 54 {
+                row.2 = "234,00".into();
+            }
+        }
+        let original = table.clone();
+        by_column(&mut table, 100);
+        assert_eq!(table, original);
+        by_column(&mut lines, 100);
+        assert_eq!(lines[0], heading);
+        assert_eq!(lines[13], heading);
+        assert!(lines[1..7].iter().all(|l| l.0 == 5));
+        assert!(lines[7..13].iter().all(|l| l.0 == 54));
+    }
+}

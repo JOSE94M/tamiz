@@ -160,6 +160,9 @@ struct OcrArgs {
     /// With --ocr, correct lighting and rotation and try two columns (experimental).
     #[arg(long, requires = "ocr")]
     ocr_auto: bool,
+    /// With --ocr, stretch contrast for upright photos, preserving row order.
+    #[arg(long, requires = "ocr", conflicts_with = "ocr_auto")]
+    ocr_photo: bool,
     /// With --ocr: at most this many images per file; the rest stay in UNREAD_IMAGES.
     #[arg(long, default_value_t = 20)]
     ocr_max_images: usize,
@@ -439,6 +442,7 @@ fn run() -> i32 {
         lim.ocr_max = x.ocr_max_images;
         lim.ocr_threads = x.ocr_threads.into();
         lim.ocr_auto = x.ocr_auto;
+        lim.ocr_photo = x.ocr_photo;
         if let Some(p) = pages {
             match select::parse_pages(p, u32::MAX) {
                 Ok(r) => lim.ocr_pages = r,

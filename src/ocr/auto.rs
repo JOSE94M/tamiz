@@ -8,6 +8,50 @@ fn check(w: usize, h: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// R-26. Descartar el 1 % más claro y oscuro solo al estimar el rango.
+/// El recorte de niveles no modifica las dimensiones ni el orden de las filas.
+fn stretch(g: &Gray) -> Option<Gray> {
+    let bin = |v: f32| (v * 255.).round() as u8 as usize;
+    let mut hist = [0usize; 256];
+    for &p in &g.px {
+        hist[bin(p)] += 1;
+    }
+    let trim = g.px.len() / 100;
+    let mut n = 0;
+    let lo = hist.iter().position(|v| {
+        n += v;
+        n > trim
+    })?;
+    n = 0;
+    let hi = hist.iter().rposition(|v| {
+        n += v;
+        n > trim
+    })?;
+    if lo >= hi || (lo == 0 && hi == 255) {
+        return None;
+    }
+    let px =
+        g.px.iter()
+            .map(|&v| {
+                let level = bin(v).clamp(lo, hi) - lo;
+                (level * 255 / (hi - lo)) as f32 / 255.
+            })
+            .collect();
+    Some(Gray { px, w: g.w, h: g.h })
+}
+
+pub(super) fn photo(reader: &Reader, g: Gray, threads: usize) -> Result<Vec<String>, String> {
+    check(g.w, g.h)?;
+    let mut left = Budget::new();
+    if let Some(adjusted) = stretch(&g) {
+        let lines = reader.read(&adjusted, threads, &mut left, false)?;
+        if !lines.is_empty() {
+            return Ok(lines);
+        }
+    }
+    reader.read(&g, threads, &mut left, false)
+}
+
 fn correct(mut g: Gray) -> Result<Gray, String> {
     let (w, h) = (g.w, g.h);
     check(w, h)?;
@@ -123,7 +167,7 @@ fn gutter(g: &Gray) -> Option<usize> {
 pub(super) fn read(reader: &Reader, g: Gray, threads: usize) -> Result<Vec<String>, String> {
     check(g.w, g.h)?;
     let mut left = Budget::new();
-    let original = reader.read(&g, threads, &mut left)?;
+    let original = reader.read(&g, threads, &mut left, true)?;
     let corrected = correct(g).and_then(|page| orient(reader, page, threads, &mut left));
     choose(original, corrected)
 }
@@ -172,11 +216,12 @@ fn orient(
                     },
                     threads,
                     left,
+                    false,
                 )?);
             }
             lines
         } else {
-            reader.read(&page, threads, left)?
+            reader.read(&page, threads, left, true)?
         };
         let score = score(&lines);
         if score > high {
@@ -191,6 +236,23 @@ fn orient(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stretch_clips_outliers_but_leaves_uniform_pages_alone() {
+        let mut g = Gray {
+            px: vec![0.4; 100],
+            w: 10,
+            h: 10,
+        };
+        assert!(stretch(&g).is_none());
+        g.px[50..].fill(0.6);
+        g.px[0] = 0.;
+        g.px[99] = 1.;
+        let out = stretch(&g).unwrap();
+        assert_eq!((out.w, out.h), (10, 10));
+        assert!(out.px[..50].iter().all(|v| *v == 0.));
+        assert!(out.px[50..].iter().all(|v| *v == 1.));
+    }
+
     #[test]
     fn preserve_original_when_transform_fails_or_is_empty() {
         let raw = vec!["Total factura".to_owned()];

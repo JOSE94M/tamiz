@@ -2,6 +2,14 @@
 
 Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://github.com/JOSE94M/tamiz/pull/24) está en borrador con dos comprobaciones en verde. No había incidencias abiertas en GitHub. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
 
+## Sexta vuelta · [Precisión y resultados](research/sexta-vuelta.md)
+
+- [x] Publicar la quinta vuelta en la [PR #25](https://github.com/JOSE94M/tamiz/pull/25) sobre la #24.
+- [x] R-26. Medir el orden de lectura, recuperación de palabras y errores OCR. Comparar recibos nuevos sin ajustar sobre ellos.
+- [ ] R-27. Calibrar el detector y medir la precisión, sensibilidad y falsas alarmas con umbrales fijados antes del examen.
+- [ ] Verificar contratos, recursos y resultados y registrar los límites de la evaluación.
+- Sigue aplazada la comparación en otra CPU.
+
 ## Quinta vuelta · [Ejecución y modelos](EJECUCION.md) · [Medidas](research/quinta-vuelta.md)
 
 - [x] 1. Ampliar el filtro inicial bajo petición y mantener los límites.
