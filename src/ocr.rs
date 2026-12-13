@@ -30,6 +30,20 @@ const MAX_COLS: usize = 8192;
 /// Columnas de una imagen entera (~1,5 s): una página densa da unas 150 000.
 const MAX_IMAGE_COLS: usize = 400_000;
 
+struct Budget {
+    blobs: usize,
+    cols: usize,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Self {
+            blobs: lines::MAX_MANCHAS,
+            cols: MAX_IMAGE_COLS,
+        }
+    }
+}
+
 pub struct Reader {
     net: net::Net,
 }
@@ -78,7 +92,7 @@ pub fn read_image(lim: &Limits, page: u32, pixels: impl FnOnce() -> Result<Gray,
             if lim.ocr_auto {
                 auto::read(reader, g, lim.ocr_threads)
             } else {
-                reader.read(&g, lim.ocr_threads, &mut { MAX_IMAGE_COLS })
+                reader.read(&g, lim.ocr_threads, &mut Budget::new())
             }
         })
     })) {
@@ -132,7 +146,7 @@ pub fn decode(bytes: &[u8]) -> Result<Gray, String> {
 
 impl Reader {
     /// Líneas de texto de la imagen, de arriba abajo. `threads` no cambia la salida.
-    fn read(&self, g: &Gray, threads: usize, left: &mut usize) -> Result<Vec<String>, String> {
+    fn read(&self, g: &Gray, threads: usize, left: &mut Budget) -> Result<Vec<String>, String> {
         Gray::check(g.w, g.h)?;
         // Las líneas se buscan con medidas pensadas para páginas: una franja baja (una
         // captura de una línea) se completa con blanco por debajo hasta la mitad del ancho.
@@ -146,16 +160,16 @@ impl Reader {
         } else {
             (&g.px[..], g.w, g.h)
         };
-        let mut boxes = lines::buscar(p, w, h)
+        let mut boxes = lines::buscar(p, w, h, &mut left.blobs)
             .ok_or_else(|| format!("more than {} ink blobs", lines::MAX_MANCHAS))?;
         let cols =
             |c: &lines::Linea| ((c.x1 - c.x0) as f32 * net::H as f32 / c.h().max(1.0)) as usize;
         boxes.retain(|c| cols(c) <= MAX_COLS);
         let needed = boxes.iter().map(cols).sum::<usize>();
-        if needed > *left {
+        if needed > left.cols {
             return Err("too much text in one image".into());
         }
-        *left -= needed;
+        left.cols -= needed;
         let next = std::sync::atomic::AtomicUsize::new(0);
         let res = std::sync::Mutex::new(vec![(String::new(), 0f32); boxes.len()]);
         std::thread::scope(|s| {
@@ -247,12 +261,27 @@ mod tests {
     }
 
     #[test]
+    fn passes_share_the_ink_limit() {
+        let mut px = vec![1.; 100 * 100];
+        for y in 40..49 {
+            px[y * 100 + 10..y * 100 + 14].fill(0.);
+        }
+        let mut remaining = 1;
+        assert!(lines::buscar(&px, 100, 100, &mut remaining).is_some());
+        assert_eq!(remaining, 0);
+        assert!(lines::buscar(&px, 100, 100, &mut remaining).is_none());
+    }
+
+    #[test]
     fn a_blank_image_has_no_lines() {
         let g = Gray {
             px: vec![1.0; 200 * 100],
             w: 200,
             h: 100,
         };
-        assert_eq!(lines::buscar(&g.px, g.w, g.h).map(|l| l.len()), Some(0));
+        assert_eq!(
+            lines::buscar(&g.px, g.w, g.h, &mut Budget::new().blobs).map(|l| l.len()),
+            Some(0)
+        );
     }
 }

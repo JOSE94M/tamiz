@@ -300,7 +300,7 @@ defecto: leer cuesta ~0,03 s por imagen más ~0,05 s por línea de texto. Topes:
 (20 por archivo), 40 millones de píxeles, 60 000 manchas de tinta y unas 400 000 columnas de texto
 por imagen (las líneas de más de 8192 se saltan). Lo que no se lee, o se lee sin texto legible, sigue
 en `UNREAD_IMAGES`; una imagen repetida se lee una vez. Con `--pages`, solo esas páginas. `--ocr-threads` (2) no cambia la salida.
-Con `tamiz extract archivo.docx --ocr --ocr-auto` se prueba la corrección experimental de sombras, giro, inclinación y dos columnas. Admite hasta 12 millones de píxeles y 8192 por lado, con 16 millones tras girar. Las dos orientaciones comparten 400.000 columnas de inferencia. Si excede esos límites la imagen queda sin leer. Verifica los importes y el orden.
+Con `tamiz extract archivo.docx --ocr --ocr-auto` se prueba la corrección experimental de sombras, giro, inclinación y dos columnas. Admite hasta 12 millones de píxeles y 8192 por lado, con 16 millones tras girar. Las dos orientaciones comparten 60.000 manchas y 400.000 columnas de inferencia. Si excede esos límites la imagen queda sin leer. Verifica los importes y el orden.
 El modelo (rol `ocr`, formato `lector-v1`, ~4 MB) no va en el binario: se declara en `modelos.json`.
 
 ### Modelos

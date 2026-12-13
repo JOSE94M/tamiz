@@ -103,8 +103,7 @@ impl Linea {
 /// Tope de manchas de tinta por página: una página densa real tiene unas 15 000.
 pub const MAX_MANCHAS: usize = 60_000;
 /// `None` si la página tiene más manchas que `MAX_MANCHAS` (agruparlas en líneas crecería al cuadrado).
-pub fn buscar(p: &[f32], w: usize, h: usize) -> Option<Vec<Linea>> {
-    let mut manchas = 0usize;
+pub fn buscar(p: &[f32], w: usize, h: usize, remaining: &mut usize) -> Option<Vec<Linea>> {
     // Fondo: la mediana de alrededor, en una rejilla de 4 píxeles. La tinta es lo que se aparta de él.
     let rad = (w.max(h) / 90).clamp(8, 40);
     let g = 4;
@@ -232,10 +231,7 @@ pub fn buscar(p: &[f32], w: usize, h: usize) -> Option<Vec<Linea>> {
                 continue;
             }
             comps.push(b);
-            manchas += 1;
-            if manchas > MAX_MANCHAS {
-                return None;
-            }
+            *remaining = remaining.checked_sub(1)?;
         }
         let mut hs: Vec<usize> = comps.iter().map(|c| c.h()).filter(|h| *h >= 6).collect();
         if hs.is_empty() {

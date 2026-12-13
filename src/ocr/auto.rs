@@ -1,5 +1,5 @@
 //! R-19. Se estima el ángulo en una cuadrícula pequeña y se remuestrea una sola vez.
-use super::{Gray, MAX_IMAGE_COLS, Reader};
+use super::{Budget, Gray, Reader};
 
 fn correct(mut g: Gray) -> Result<Gray, String> {
     let (w, h) = (g.w, g.h);
@@ -117,7 +117,7 @@ fn gutter(g: &Gray) -> Option<usize> {
 
 pub(super) fn read(reader: &Reader, g: Gray, threads: usize) -> Result<Vec<String>, String> {
     let mut page = correct(g)?;
-    let mut left = MAX_IMAGE_COLS;
+    let mut left = Budget::new();
     let mut best = Vec::new();
     let mut high = 0;
     for _ in 0..2 {
