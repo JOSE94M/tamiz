@@ -23,9 +23,32 @@ pub struct Hit {
 }
 
 pub fn scan(text: &str) -> Option<Hit> {
-    let chunks = chunks(text);
+    scan_blocks([text]).hit
+}
+
+#[derive(Default)]
+pub struct Scan {
+    pub hit: Option<Hit>,
+    pub windows: usize,
+    pub candidates: usize,
+    pub contextual: usize,
+    pub truncated: usize,
+    pub models: String,
+    pub flagged: Vec<usize>,
+}
+
+/// Índices de entrada desde cero. El límite contextual se aplica al lote entero.
+pub fn scan_blocks<'a>(texts: impl IntoIterator<Item = &'a str>) -> Scan {
+    let mut owners = Vec::new();
+    let mut chunks_all = Vec::new();
+    for (i, t) in texts.into_iter().enumerate() {
+        chunks_all.extend(chunks(t));
+        owners.resize(chunks_all.len(), i);
+    }
+    let chunks = chunks_all;
+    let mut result = Scan::default();
     if chunks.is_empty() {
-        return None;
+        return result;
     }
     let (lin, lin_name) = linear();
     // Documentos largos: dos mitades en dos hilos. Cada trozo tiene su nota: no cambia nada.
@@ -41,35 +64,53 @@ pub fn scan(text: &str) -> Option<Hit> {
         lin.worst(&chunks)
     };
     let mut cand: Vec<usize> = (0..chunks.len()).filter(|&i| notes[i] >= GATE).collect();
+    result.windows = chunks.len();
+    result.models = lin_name.clone();
+    result.candidates = cand.len();
     if cand.is_empty() {
-        return None;
+        return result;
     }
     if let Some((ctx, ctx_name)) = context() {
         cand.sort_by(|&i, &j| notes[j].total_cmp(&notes[i]).then(i.cmp(&j)));
         cand.truncate(MAX_CHUNKS);
-        let mut worst = 0f32;
         for &i in &cand {
             match ctx.note(&chunks[i]) {
-                Ok(p) => worst = worst.max(p),
+                Ok((p, cut)) => {
+                    result.contextual += 1;
+                    result.truncated += usize::from(cut);
+                    if p >= CONTEXT_HIT {
+                        result.flagged.push(owners[i]);
+                    }
+                }
                 Err(e) => {
                     models::warn("detector_contexto", &e);
-                    return linear_only(&notes, lin_name);
+                    result.flagged.clear();
+                    break;
                 }
             }
         }
-        return (worst >= CONTEXT_HIT).then(|| Hit {
-            weight: 3,
-            models: format!("{lin_name}+{ctx_name}"),
-        });
+        if result.contextual == cand.len() {
+            result.models = format!("{lin_name}+{ctx_name}");
+            result.flagged.sort_unstable();
+            result.flagged.dedup();
+            result.hit = (!result.flagged.is_empty()).then(|| Hit {
+                weight: 3,
+                models: result.models.clone(),
+            });
+            return result;
+        }
     }
-    linear_only(&notes, lin_name)
-}
-
-fn linear_only(notes: &[f32], name: &str) -> Option<Hit> {
-    notes.iter().any(|&n| n >= LINEAR_HIT).then(|| Hit {
+    result.flagged = notes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &n)| (n >= LINEAR_HIT).then_some(owners[i]))
+        .collect();
+    result.flagged.dedup();
+    result.hit = (!result.flagged.is_empty()).then(|| Hit {
         weight: 1,
-        models: name.to_string(),
-    })
+        models: result.models.clone(),
+    });
+    result
 }
 
 /// Trozos de 100 palabras con paso 50.
@@ -556,11 +597,12 @@ mod context {
         }
 
         /// Probabilidad de «da órdenes a la IA» de un trozo.
-        pub fn note(&self, text: &str) -> Result<f32, String> {
+        pub fn note(&self, text: &str) -> Result<(f32, bool), String> {
             let mut ids = self.tok.encode(text, false).map_err(e)?.get_ids().to_vec();
             if ids.is_empty() {
                 ids.push(UNK);
             }
+            let truncated = ids.len() > MAX_PIECES;
             ids.truncate(MAX_PIECES);
             let mut w = Vec::with_capacity(ids.len() + 2);
             w.push(CLS);
@@ -579,7 +621,7 @@ mod context {
                     .to_vec1::<f32>()?;
                 Ok(1.0 / (1.0 + (z[0] - z[1]).exp()))
             };
-            run().map_err(e)
+            run().map(|p| (p, truncated)).map_err(e)
         }
     }
 }
@@ -613,6 +655,16 @@ mod tests {
             let got = lin.worst(&chunks(t))[0];
             assert!((got - want).abs() < 1e-3, "{t}: {got}");
         }
+    }
+
+    #[test]
+    fn blocks_keep_their_own_windows() {
+        let short = "uno ".repeat(70);
+        let batch = scan_blocks([short.as_str(), "", short.as_str()]);
+        assert_eq!(batch.windows, 2);
+        assert!(batch.flagged.iter().all(|i| matches!(i, 0 | 2)));
+        assert_eq!(chunks(&short.repeat(2)).len(), 2);
+        assert_eq!(scan_blocks(["uno", "dos"]).windows, 2);
     }
 
     #[test]

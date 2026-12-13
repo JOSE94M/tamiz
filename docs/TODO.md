@@ -6,7 +6,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 
 - [x] 1. Contrastar m5-frec con otras fuentes y controles de escritura. Falta repetir en otra CPU física.
 - [x] 2. Portar el preprocesamiento OCR opcional a Rust con presupuesto compartido.
-- [ ] 3. Analizar bloques con selección contextual acotada por documento.
+- [x] 3. Analizar bloques con selección contextual acotada por documento.
 - [ ] 4. Entregar inspección local con ubicaciones y cobertura.
 - [ ] 5. Entrenar y evaluar m7 en el laboratorio privado.
 
