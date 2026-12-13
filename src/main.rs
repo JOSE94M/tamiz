@@ -141,6 +141,9 @@ struct ExtractArgs {
     /// Read the text inside detected images (PDF, DOCX, PPTX) with the local reader: model role `ocr`.
     #[arg(long)]
     ocr: bool,
+    /// With --ocr, correct lighting and rotation and try two columns (experimental).
+    #[arg(long, requires = "ocr")]
+    ocr_auto: bool,
     /// With --ocr: at most this many images per file; the rest stay in UNREAD_IMAGES.
     #[arg(long, default_value_t = 20)]
     ocr_max_images: usize,
@@ -198,6 +201,7 @@ impl OutArgs {
             on_injection: self.on_injection,
             page_marks: false,
             ocr: false,
+            ocr_auto: false,
             ocr_max_images: 0,
             ocr_threads: 2,
         }
@@ -415,6 +419,7 @@ fn run() -> i32 {
         }
         lim.ocr_max = x.ocr_max_images;
         lim.ocr_threads = x.ocr_threads.into();
+        lim.ocr_auto = x.ocr_auto;
         if let Some(p) = &x.pages {
             match select::parse_pages(p, u32::MAX) {
                 Ok(r) => lim.ocr_pages = r,

@@ -151,6 +151,7 @@ pub struct Limits {
     pub ocr_left: std::cell::Cell<usize>,
     pub ocr_max: usize,
     pub ocr_threads: usize,
+    pub ocr_auto: bool,
     /// Páginas cuyas imágenes se leen (`--pages`).
     pub ocr_pages: (u32, u32),
 }
@@ -167,6 +168,7 @@ impl Default for Limits {
             ocr_left: std::cell::Cell::new(0),
             ocr_max: 0,
             ocr_threads: 2,
+            ocr_auto: false,
             ocr_pages: (1, u32::MAX),
         }
     }

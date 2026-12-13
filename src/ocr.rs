@@ -6,6 +6,7 @@
 //! (`lines::MAX_MANCHAS`); la que los pasa, o no se puede descodificar, queda sin leer.
 //! Medidas y decisiones: `docs/research/ocr.md`.
 
+mod auto;
 mod lines;
 mod net;
 mod scale;
@@ -73,7 +74,13 @@ pub fn read_image(lim: &Limits, page: u32, pixels: impl FnOnce() -> Result<Gray,
         return Read::Failed;
     };
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        pixels().and_then(|g| reader.read(&g, lim.ocr_threads))
+        pixels().and_then(|g| {
+            if lim.ocr_auto {
+                auto::read(reader, g, lim.ocr_threads)
+            } else {
+                reader.read(&g, lim.ocr_threads, &mut { MAX_IMAGE_COLS })
+            }
+        })
     })) {
         Ok(Ok(lines)) if !lines.is_empty() => Read::Text(lines),
         _ => Read::Failed,
@@ -125,7 +132,7 @@ pub fn decode(bytes: &[u8]) -> Result<Gray, String> {
 
 impl Reader {
     /// Líneas de texto de la imagen, de arriba abajo. `threads` no cambia la salida.
-    pub fn read(&self, g: &Gray, threads: usize) -> Result<Vec<String>, String> {
+    fn read(&self, g: &Gray, threads: usize, left: &mut usize) -> Result<Vec<String>, String> {
         Gray::check(g.w, g.h)?;
         // Las líneas se buscan con medidas pensadas para páginas: una franja baja (una
         // captura de una línea) se completa con blanco por debajo hasta la mitad del ancho.
@@ -144,9 +151,11 @@ impl Reader {
         let cols =
             |c: &lines::Linea| ((c.x1 - c.x0) as f32 * net::H as f32 / c.h().max(1.0)) as usize;
         boxes.retain(|c| cols(c) <= MAX_COLS);
-        if boxes.iter().map(cols).sum::<usize>() > MAX_IMAGE_COLS {
+        let needed = boxes.iter().map(cols).sum::<usize>();
+        if needed > *left {
             return Err("too much text in one image".into());
         }
+        *left -= needed;
         let next = std::sync::atomic::AtomicUsize::new(0);
         let res = std::sync::Mutex::new(vec![(String::new(), 0f32); boxes.len()]);
         std::thread::scope(|s| {

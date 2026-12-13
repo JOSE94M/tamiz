@@ -5,7 +5,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 ## Cuarta vuelta · [Resultados y límites](research/cuarta-vuelta.md)
 
 - [x] 1. Contrastar m5-frec con otras fuentes y controles de escritura. Falta repetir en otra CPU física.
-- [ ] 2. Portar el preprocesamiento OCR opcional a Rust con presupuesto compartido.
+- [x] 2. Portar el preprocesamiento OCR opcional a Rust con presupuesto compartido.
 - [ ] 3. Analizar bloques con selección contextual acotada por documento.
 - [ ] 4. Entregar inspección local con ubicaciones y cobertura.
 - [ ] 5. Entrenar y evaluar m7 en el laboratorio privado.
@@ -40,7 +40,7 @@ Referencias de [OCR](research/ocr.md) y [detección](research/inyecciones.md).
 ## Ampliaciones propuestas · Sin historia aprobada
 
 - [x] OCR v3. Probar orientación, inclinación, iluminación, contraste y columnas con el lector v1. Identificar las principales sustituciones de v2 en palabras con tildes.
-- [ ] Comprobar la causa de las confusiones de glifos y validar el preprocesamiento con documentos reales antes de portarlo a Rust.
+- [ ] Comprobar la causa de las confusiones de glifos y validar el preprocesamiento con documentos reales antes de recomendarlo por defecto.
 - [ ] Medir exactitud por campo en tablas, importes, decimales y referencias. Indicar regiones dudosas y líneas descartadas sin exponer texto sensible.
 - [ ] Estudiar JBIG2, CCITT, JPEG 2000, EMF/WMF e imágenes en línea de PDF con límites de recursos. Comparar texto visible y capa OCR.
 - [ ] Detector m7. Evaluar instrucciones entre secciones, suplantación, solicitudes de divulgación e instrucciones en imágenes. Ampliar análisis contextual a tablas, JSON y bloques de código con controles de falsos positivos.
