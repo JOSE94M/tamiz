@@ -2,6 +2,14 @@
 
 Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://github.com/JOSE94M/tamiz/pull/24) está en borrador con dos comprobaciones en verde. No había incidencias abiertas en GitHub. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
 
+## Cuarta vuelta · [Resultados y límites](research/cuarta-vuelta.md)
+
+- [x] 1. Contrastar m5-frec con otras fuentes y controles de escritura. Falta repetir en otra CPU física.
+- [ ] 2. Portar el preprocesamiento OCR opcional a Rust con presupuesto compartido.
+- [ ] 3. Analizar bloques con selección contextual acotada por documento.
+- [ ] 4. Entregar inspección local con ubicaciones y cobertura.
+- [ ] 5. Entrenar y evaluar m7 en el laboratorio privado.
+
 ## Entrega, privacidad y recursos
 
 - [ ] Revisar los cambios de contrato de la PR #24 con clientes existentes, especialmente las etiquetas MCP, los diagnósticos, las muestras JSON y los filtros XLSX. Tras aprobarla, fusionar y comprobar qué binario usan la CLI y MCP.
