@@ -1,6 +1,15 @@
 # Tamiz · Tareas pendientes
 
-La [PR #25](https://github.com/JOSE94M/tamiz/pull/25) en borrador parte de la [PR #24](https://github.com/JOSE94M/tamiz/pull/24). La sexta vuelta continúa en local sobre `1e13409`. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
+La [PR #25](https://github.com/JOSE94M/tamiz/pull/25) en borrador parte de la [PR #24](https://github.com/JOSE94M/tamiz/pull/24). La sexta vuelta está en la [PR #26](https://github.com/JOSE94M/tamiz/pull/26) sobre la #25. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
+
+## Séptima vuelta · [Pruebas y decisiones](research/septima-vuelta.md)
+
+- [x] R-28. Perfiles de lectura para facturas y contratos verticales.
+- [ ] R-29. Localizar importes, decimales, fechas y referencias sin divulgar valores en inspect.
+- [ ] R-30. Entrenar y contrastar m9 sin aprender los 242 fallos del examen.
+- [ ] R-31. Contrastar imágenes y texto en la inspección de amenazas.
+- [ ] R-32. Medir y reducir memoria y tiempo de inferencia.
+- [ ] Sol ligero. Validar en facturas y contratos reales autorizados con transcripción independiente. La otra CPU sigue aplazada.
 
 ## Sexta vuelta · [Precisión y resultados](research/sexta-vuelta.md)
 

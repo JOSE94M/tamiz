@@ -226,7 +226,7 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
         "pair_gate":detector::GATE,"pairs":pairs.windows,"pairs_omitted":pairs.omitted,"pair_candidates":pairs.candidates,"pair_contextual":pairs.contextual,
         "windows":scan.windows+pairs.windows,"candidates":scan.candidates+pairs.candidates,"contextual":scan.contextual+pairs.contextual,"truncated":scan.truncated,
         "hidden":doc.hidden,"hidden_unicode":doc.hidden_unicode,"unread_images":doc.images,"needs_ocr":doc.needs_ocr,
-        "attachments":doc.attachments.len(),"ocr_enabled":ocr,"ocr_auto":lim.ocr_auto,"ocr_photo":lim.ocr_photo,"ocr_attempts":lim.ocr_max-lim.ocr_left.get()}});
+        "attachments":doc.attachments.len(),"ocr_enabled":ocr,"ocr_auto":lim.ocr_auto,"ocr_document":lim.ocr_document,"ocr_photo":lim.ocr_photo,"ocr_attempts":lim.ocr_max-lim.ocr_left.get()}});
     Ok(report)
 }
 

@@ -153,6 +153,7 @@ pub struct Limits {
     pub ocr_threads: usize,
     pub ocr_auto: bool,
     pub ocr_photo: bool,
+    pub ocr_document: Option<crate::ocr::Document>,
     /// Páginas cuyas imágenes se leen (`--pages`).
     pub ocr_pages: (u32, u32),
 }
@@ -171,6 +172,7 @@ impl Default for Limits {
             ocr_threads: 2,
             ocr_auto: false,
             ocr_photo: false,
+            ocr_document: None,
             ocr_pages: (1, u32::MAX),
         }
     }

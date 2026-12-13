@@ -1532,3 +1532,24 @@ fn schema_zero_samples_keeps_types_and_scans_omitted_values() {
         assert!(!out.contains(value), "{out}");
     }
 }
+
+#[test]
+fn document_profiles_require_ocr_and_exclude_other_modes() {
+    let schema: serde_json::Value = serde_json::from_slice(&run(&["schema"]).stdout).unwrap();
+    for cmd in ["inspect", "extract"] {
+        assert_eq!(
+            schema["commands"][cmd]["flags"]["--ocr-document"]["values"][0],
+            "invoice"
+        );
+        for extra in [
+            vec![],
+            vec!["--ocr", "--ocr-auto"],
+            vec!["--ocr", "--ocr-photo"],
+        ] {
+            let mut args = vec![cmd, "-", "--ocr-document", "contract"];
+            args.extend(extra);
+            let out = run(&args);
+            assert!(!out.status.success() && out.stdout.is_empty());
+        }
+    }
+}

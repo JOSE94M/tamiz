@@ -339,8 +339,8 @@ pub fn buscar(p: &[f32], w: usize, h: usize, remaining: &mut usize) -> Option<Ve
 
 /// R-26. Busca dos columnas de prosa entre títulos de ancho completo.
 /// Un salto de lado aislado no demuestra que las columnas se intercalen.
-pub(super) fn by_column(lines: &mut [(usize, usize, String)], width: usize) {
-    if lines.len() < 10 {
+pub(super) fn by_column(lines: &mut [(usize, usize, String)], width: usize, min_pairs: usize) {
+    if lines.len() < 2 * min_pairs {
         return;
     }
     let prose: Vec<_> = lines
@@ -368,7 +368,7 @@ pub(super) fn by_column(lines: &mut [(usize, usize, String)], width: usize) {
         for i in 0..=lines.len() {
             if i == lines.len() || (lines[i].0 < cut && lines[i].1 > cut) {
                 let pairs = count[0].min(count[1]);
-                if pairs >= 5 && changes >= 4 {
+                if pairs >= min_pairs && changes >= 4 {
                     score += pairs;
                     spans.push((start, i, cut));
                 }
@@ -414,9 +414,12 @@ mod tests {
             }
         }
         let original = table.clone();
-        by_column(&mut table, 100);
+        by_column(&mut table, 100, 3);
         assert_eq!(table, original);
-        by_column(&mut lines, 100);
+        let mut short = lines[1..7].to_vec();
+        by_column(&mut short, 100, 3);
+        assert!(short[..3].iter().all(|l| l.0 == 5));
+        by_column(&mut lines, 100, 5);
         assert_eq!(lines[0], heading);
         assert_eq!(lines[13], heading);
         assert!(lines[1..7].iter().all(|l| l.0 == 5));
