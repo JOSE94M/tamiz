@@ -102,6 +102,15 @@ pub(super) fn render(reports: &[Value], summary: &Value) -> String {
             )
             .unwrap();
         }
+        if let Some(fields) = r["fields"].as_array() {
+            write!(
+                s,
+                "<p>Campos localizados · {} · Omitidos · {}</p>",
+                fields.len(),
+                r["fields_omitted"]
+            )
+            .unwrap();
+        }
         if c["ocr_enabled"] == true {
             write!(s, "<p>Intentos de lectura OCR · {}</p>", c["ocr_attempts"]).unwrap();
         }

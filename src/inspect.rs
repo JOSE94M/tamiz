@@ -1,6 +1,7 @@
 //! Informe local sin fragmentos, nombres de hojas ni rutas.
 use crate::{Code, InputFormat, Limits, TzError, detector, doc::Block, emit_err, load, out, risk};
 use serde_json::{Value, json};
+mod fields;
 mod html;
 
 const MAX_FINDINGS: usize = 256;
@@ -39,6 +40,9 @@ pub struct Options {
     /// Admit more candidates for the optional context model (still at most 32 per file).
     #[arg(long)]
     deep: bool,
+    /// Locate Spanish amounts, decimals, dates and references without disclosing their values.
+    #[arg(long)]
+    fields: bool,
 }
 
 pub fn run(c: &crate::Common, lim: &Limits, opts: &Options, ocr: bool) -> i32 {
@@ -85,7 +89,7 @@ pub fn run(c: &crate::Common, lim: &Limits, opts: &Options, ocr: bool) -> i32 {
         {
             return emit_err(&TzError::limit("inspection timer unavailable"), None);
         }
-        let result = one(path, lim, policy, ocr, opts.deep);
+        let result = one(path, lim, policy, ocr, opts);
         let mut report = match result {
             Ok(value) => value,
             Err(e) => {
@@ -147,8 +151,9 @@ pub fn run(c: &crate::Common, lim: &Limits, opts: &Options, ocr: bool) -> i32 {
     }
 }
 
-fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate::Res<Value> {
+fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, opts: &Options) -> crate::Res<Value> {
     let (doc, _) = load(path, lim, InputFormat::Auto)?;
+    let deep = opts.deep;
     let units = units(&doc);
     let gate = if deep {
         detector::DEEP_GATE
@@ -220,13 +225,16 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
     } else {
         "no_signal"
     };
-    let report = json!({"decision":decision,"risk":risk.level,"reasons":risk.reasons,
+    let mut report = json!({"decision":decision,"risk":risk.level,"reasons":risk.reasons,
         "findings":findings,"findings_omitted":omitted,
         "models":scan.models,"coverage":{"gate":gate,"blocks":doc.nodes.len(),"units":units.len(),"partial":partial,
         "pair_gate":detector::GATE,"pairs":pairs.windows,"pairs_omitted":pairs.omitted,"pair_candidates":pairs.candidates,"pair_contextual":pairs.contextual,
         "windows":scan.windows+pairs.windows,"candidates":scan.candidates+pairs.candidates,"contextual":scan.contextual+pairs.contextual,"truncated":scan.truncated,
         "hidden":doc.hidden,"hidden_unicode":doc.hidden_unicode,"unread_images":doc.images,"needs_ocr":doc.needs_ocr,
         "attachments":doc.attachments.len(),"ocr_enabled":ocr,"ocr_auto":lim.ocr_auto,"ocr_document":lim.ocr_document,"ocr_photo":lim.ocr_photo,"ocr_attempts":lim.ocr_max-lim.ocr_left.get()}});
+    if opts.fields {
+        fields::locate(&units, &mut report);
+    }
     Ok(report)
 }
 

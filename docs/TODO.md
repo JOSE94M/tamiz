@@ -5,7 +5,7 @@ La [PR #25](https://github.com/JOSE94M/tamiz/pull/25) en borrador parte de la [P
 ## Séptima vuelta · [Pruebas y decisiones](research/septima-vuelta.md)
 
 - [x] R-28. Perfiles de lectura para facturas y contratos verticales.
-- [ ] R-29. Localizar importes, decimales, fechas y referencias sin divulgar valores en inspect.
+- [x] R-29. Localizar importes, decimales, fechas y referencias sin divulgar valores en inspect.
 - [ ] R-30. Entrenar y contrastar m9 sin aprender los 242 fallos del examen.
 - [ ] R-31. Contrastar imágenes y texto en la inspección de amenazas.
 - [ ] R-32. Medir y reducir memoria y tiempo de inferencia.

@@ -378,3 +378,9 @@ cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
   imágenes»). No lee JBIG2, CCITT, JPEG 2000 ni EMF/WMF, ni imágenes en línea de PDF; la letra
   manuscrita y las fotos con texto inclinado salen mal. Sin el modelo, con código 10, pasar antes `ocrmypdf`. La capa OCR de un
   escaneado se lee (`ocr_layer` en `probe`); puede no coincidir con la imagen.
+
+### Localizar campos de documentos españoles
+
+`tamiz inspect factura.pdf --ocr --ocr-document invoice --fields` localiza referencias con etiqueta (ref., referencia, factura o expediente), fechas de calendario día/mes/año con año de cuatro cifras y números con coma decimal. Considera dos decimales un posible importe, incluso sin divisa. Unidades, porcentajes y OCR defectuoso pueden confundirlo. Se admite punto de millares. No corrige cifras.
+
+En JSON, `fields` contiene hasta 256 posiciones por archivo con `kind`, `block`, `unit` y `cell` desde 1, e intervalo de bytes UTF-8 `[start,end)` desde 0 en el texto de la unidad inspeccionada. No son posiciones del fichero original. `fields_omitted` cuenta el exceso. HTML muestra totales. No se incluyen valores ni se cambia el análisis de riesgo.

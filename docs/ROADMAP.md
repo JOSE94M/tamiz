@@ -669,6 +669,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-26 · Orden y fotos | Implementada en `codex/r26-precision-ocr`. [Resultados](research/sexta-vuelta.md). | Validar columnas en otros impresos y verificar importes en facturas españolas. |
 | R-27 · Contexto entre párrafos | Implementada en `codex/r27-precision-detector`. [Calibración](research/sexta-vuelta.md). | Validar en documentos reales de autores independientes. |
 | R-28 · Orden OCR de facturas y contratos | [Implementada y medida en 32 casos sintéticos.](research/septima-vuelta.md) | Validar con originales. |
+| R-29 · Localización privada de campos | [Implementada en inspect.](research/septima-vuelta.md) | Verificar valores originales. |
 
 **Revisión externa desde Windows, 2026-12-11:** tandas 1, 2 y 3 corregidas. Después, aviso de texto que apenas se ve, firma de texto dirigido a una IA y sobre en toda extracción (`--bare` lo quita, para programas); queda lo propio de Windows. Detalle y límites, en [REVISION.md](REVISION.md).
 
