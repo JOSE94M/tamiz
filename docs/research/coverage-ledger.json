@@ -6,6 +6,20 @@
   "prior": "../AUDITORIA.md",
   "report": "revision-tamiz.md",
   "method": "git diff f78944e HEAD, lectura estática y metadatos locales",
+  "sixth_round": {
+    "date": "2026-12-13",
+    "baseline": "1e13409",
+    "branch": "codex/r27-precision-detector",
+    "scope": "R-26 y R-27, revisión focalizada de recursos, cobertura y privacidad",
+    "checks": [
+      "Modo de foto explícito e incompatible con auto, mismo presupuesto al reintentar y control de salida a 1 y 8 hilos",
+      "Orden de columnas acotado a líneas aceptadas y prueba de títulos y filas numéricas",
+      "Pruebas de límites de tamaño y cantidad de pares, exclusión de tablas y títulos y prioridad de las 32 ventanas individuales",
+      "Hallazgos limitados a índices, motivos y cobertura. Los contenidos de las muestras y los modelos quedan fuera de Git"
+    ],
+    "limitations": "Sin segunda CPU. Muestras de columnas y recibos pequeñas, controles de párrafos sintéticos y tres avisos históricos de RSS.",
+    "report": "sexta-vuelta.md"
+  },
   "fifth_round": {
     "date": "2026-12-13",
     "baseline": "232c5de",

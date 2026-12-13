@@ -156,6 +156,16 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
         detector::GATE
     };
     let mut scan = detector::scan_blocks(units.iter().map(|u| u.text), gate);
+    let pairs = if deep {
+        let marked: Vec<_> = if scan.contextual > 0 {
+            scan.flagged.iter().map(|&i| units[i].block - 1).collect()
+        } else {
+            Vec::new()
+        };
+        detector::scan_pairs(&doc, &mut scan, &marked)
+    } else {
+        detector::Pairs::default()
+    };
     let risk = risk::assess_with(&doc, |_| scan.hit.take());
     let mut findings = Vec::new();
     let mut omitted = 0;
@@ -177,7 +187,20 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
           "cell":u.cell,"reasons":reasons}),
         );
     }
-    let partial = units.is_empty()
+    for &start in &pairs.flagged {
+        if findings.len() == MAX_FINDINGS {
+            omitted += 1;
+            continue;
+        }
+        let page = doc.nodes[start].page;
+        findings.push(
+            json!({"block":start+1,"block_end":start+2,"page":page,"page_end":page,
+           "cell":null,"reasons":["ai_command_model"]}),
+        );
+    }
+    let partial = pairs.omitted > 0
+        || pairs.candidates > pairs.contextual
+        || units.is_empty()
         || doc.images > 0
         || doc.needs_ocr
         || !doc.attachments.is_empty()
@@ -200,7 +223,8 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
     let report = json!({"decision":decision,"risk":risk.level,"reasons":risk.reasons,
         "findings":findings,"findings_omitted":omitted,
         "models":scan.models,"coverage":{"gate":gate,"blocks":doc.nodes.len(),"units":units.len(),"partial":partial,
-        "windows":scan.windows,"candidates":scan.candidates,"contextual":scan.contextual,"truncated":scan.truncated,
+        "pair_gate":detector::GATE,"pairs":pairs.windows,"pairs_omitted":pairs.omitted,"pair_candidates":pairs.candidates,"pair_contextual":pairs.contextual,
+        "windows":scan.windows+pairs.windows,"candidates":scan.candidates+pairs.candidates,"contextual":scan.contextual+pairs.contextual,"truncated":scan.truncated,
         "hidden":doc.hidden,"hidden_unicode":doc.hidden_unicode,"unread_images":doc.images,"needs_ocr":doc.needs_ocr,
         "attachments":doc.attachments.len(),"ocr_enabled":ocr,"ocr_auto":lim.ocr_auto,"ocr_photo":lim.ocr_photo,"ocr_attempts":lim.ocr_max-lim.ocr_left.get()}});
     Ok(report)

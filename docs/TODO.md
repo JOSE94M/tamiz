@@ -1,13 +1,17 @@
 # Tamiz · Tareas pendientes
 
-Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://github.com/JOSE94M/tamiz/pull/24) está en borrador con dos comprobaciones en verde. No había incidencias abiertas en GitHub. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
+La [PR #25](https://github.com/JOSE94M/tamiz/pull/25) en borrador parte de la [PR #24](https://github.com/JOSE94M/tamiz/pull/24). La sexta vuelta continúa en local sobre `1e13409`. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
 
 ## Sexta vuelta · [Precisión y resultados](research/sexta-vuelta.md)
 
 - [x] Publicar la quinta vuelta en la [PR #25](https://github.com/JOSE94M/tamiz/pull/25) sobre la #24.
 - [x] R-26. Medir el orden de lectura, recuperación de palabras y errores OCR. Comparar recibos nuevos sin ajustar sobre ellos.
-- [ ] R-27. Calibrar el detector y medir la precisión, sensibilidad y falsas alarmas con umbrales fijados antes del examen.
-- [ ] Verificar contratos, recursos y resultados y registrar los límites de la evaluación.
+- [x] Calibrar m5 sobre 1.853 filas y contrastar el umbral en cinco exámenes. Se conserva 0,98.
+- [x] R-27. Medir instrucciones repartidas entre párrafos con el presupuesto contextual restante.
+- [x] Verificar contratos y recursos. Persisten tres avisos históricos de memoria en PDF y HTML.
+- [ ] Sol ligero. Buscar documentos de dos columnas de otra procedencia y recibos con transcripción completa, autorizados y sin datos privados. Medir CER, WER y exactitud de importes a ciegas.
+- [ ] Sol ligero. Preparar documentos con límites naturales entre párrafos, títulos, páginas y tablas. Mantener etiquetas y autores independientes del ajuste. Comparar falsas alarmas, omisiones, truncamientos y tiempo con y sin contexto adicional.
+- [ ] Astra medio o, si se usa Claude y hace falta rediseñar el experimento, Opus 5.5. Revisar la evidencia antes de cambiar los valores predeterminados. Sonnet 5.5 puede mantener las pruebas y el contrato.
 - Sigue aplazada la comparación en otra CPU.
 
 ## Quinta vuelta · [Ejecución y modelos](EJECUCION.md) · [Medidas](research/quinta-vuelta.md)

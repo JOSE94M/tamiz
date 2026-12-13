@@ -208,3 +208,32 @@ fn docx_and_pptx_images_are_read_in_place() {
     );
     assert!(!err(&o).contains("UNREAD_IMAGES"), "{}", err(&o));
 }
+
+#[test]
+#[ignore = "necesita TAMIZ_TEST_OCR con los pesos del lector"]
+fn photo_mode_reports_its_coverage_without_returning_the_text() {
+    let (_tmp, cfg) = config().expect("TAMIZ_TEST_OCR");
+    let run = |threads| {
+        tamiz(
+            &cfg,
+            &[
+                "inspect",
+                "tests/fixtures/docx_ocr.docx",
+                "--ocr",
+                "--ocr-photo",
+                "--ocr-threads",
+                threads,
+            ],
+        )
+    };
+    let first = run("1");
+    assert!(first.status.success(), "{}", err(&first));
+    assert_eq!(first.stdout, run("8").stdout);
+    assert!(!out(&first).contains("Total de la factura"));
+    let v: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    let c = &v["coverage"];
+    assert_eq!(c["ocr_photo"], true);
+    assert_eq!(c["ocr_auto"], false);
+    assert_eq!(c["ocr_attempts"], 2);
+    assert_eq!(c["unread_images"], 0);
+}

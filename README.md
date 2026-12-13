@@ -41,6 +41,10 @@ Cada archivo tiene su propio límite de tamaño, tiempo, imágenes y ventanas co
 
 Con `inspect --deep` el filtro admite más candidatos para el modelo contextual opcional (−5 en vez de −3, máximo 32 por documento). Puede costar más tiempo y aumentar las falsas alarmas. Sin modelo contextual puede aumentar la cobertura marcada como parcial y activar la política estricta.
 
+En ese modo, si queda presupuesto, también se evalúan dos párrafos contiguos de la misma página como una unidad. Se excluyen tablas, código, listas, títulos y parejas con un positivo contextual individual. La comprobación adicional admite hasta 256 pares de 100 palabras y 8.192 bytes en conjunto por par. Una pareja debe alcanzar −3 en el filtro y 0,999 en el modelo contextual, sin truncamiento. Es una pista de peso 1 que por sí sola pide revisión. Las firmas y las ventanas individuales mantienen sus umbrales y tienen prioridad.
+
+Los hallazgos conjuntos indican `block` y `block_end` inclusivos. En `coverage`, los recuentos `windows`, `candidates` y `contextual` incluyen los pares. `pairs`, `pair_candidates` y `pair_contextual` detallan ese subconjunto. `pairs_omitted` cuenta los pares elegibles descartados por el límite de 256. Si se alcanza el tope de 32 ventanas contextuales y quedan candidatos, la cobertura es parcial.
+
 - `no_signal` solo indica ausencia de señales en lo analizado.
 - `findings` sitúa hasta 256 hallazgos por bloque, página (0 si se desconoce) y celda [fila, columna] de la tabla extraída, desde 1. `findings_omitted` cuenta el resto. Los motivos globales, como una firma entre párrafos, pueden carecer de ubicación individual.
 - `coverage` cuenta unidades de texto, ventanas, candidatos y ventanas leídas por el modelo contextual. `partial` avisa si faltó contexto para algún candidato, hubo truncamiento, contenido oculto, imágenes pendientes, adjuntos o falta de texto. El filtro lineal puede descartar señales y el OCR puede perder líneas incluso sin aviso.

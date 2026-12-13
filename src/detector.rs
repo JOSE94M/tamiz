@@ -116,6 +116,104 @@ pub fn scan_blocks<'a>(texts: impl IntoIterator<Item = &'a str>, gate: i8) -> Sc
     result
 }
 
+/// Los índices de los pares son índices de nodo, no de unidad. Las ventanas
+/// individuales se evalúan antes y tienen prioridad en el presupuesto de 32.
+#[derive(Default)]
+pub struct Pairs {
+    pub windows: usize,
+    pub omitted: usize,
+    pub candidates: usize,
+    pub contextual: usize,
+    pub flagged: Vec<usize>,
+}
+
+pub fn scan_pairs(doc: &crate::Doc, primary: &mut Scan, marked: &[usize]) -> Pairs {
+    use crate::doc::Block;
+    const MAX_PAIRS: usize = 256;
+    const PAIR_HIT: f32 = 0.999;
+    let mut result = Pairs::default();
+    let mut texts = Vec::new();
+    let mut starts = Vec::new();
+    for (i, pair) in doc.nodes.windows(2).enumerate() {
+        let (Block::Para(a), Block::Para(b)) = (&pair[0].block, &pair[1].block) else {
+            continue;
+        };
+        // Un positivo individual ya está localizado. Reservar la cuota para omisiones.
+        if marked.binary_search(&i).is_ok() || marked.binary_search(&(i + 1)).is_ok() {
+            continue;
+        }
+        if pair[0].page != pair[1].page || pair.iter().any(|n| n.page != n.page_end) {
+            continue;
+        }
+        if a.len() + b.len() > 8192 || a.trim().is_empty() || b.trim().is_empty() {
+            continue;
+        }
+        let words: Vec<_> = a
+            .split_whitespace()
+            .chain(b.split_whitespace())
+            .take(101)
+            .collect();
+        if words.len() > 100 {
+            continue;
+        }
+        if texts.len() == MAX_PAIRS {
+            result.omitted += 1;
+            continue;
+        }
+        starts.push(i);
+        texts.push(words.join(" "));
+    }
+    result.windows = texts.len();
+    if texts.is_empty() {
+        return result;
+    }
+    let (lin, name) = linear();
+    let notes = lin.worst(&texts);
+    let mut candidates: Vec<_> = (0..texts.len())
+        .filter(|&i| notes[i] >= f32::from(GATE))
+        .collect();
+    result.candidates = candidates.len();
+    // No se vuelve a intentar un modelo fallido ni se desplaza a candidatos individuales.
+    if candidates.is_empty()
+        || primary.contextual >= MAX_CHUNKS
+        || primary.contextual < primary.candidates
+    {
+        return result;
+    }
+    let Some((ctx, ctx_name)) = context() else {
+        return result;
+    };
+    candidates.sort_by(|&a, &b| notes[b].total_cmp(&notes[a]).then(a.cmp(&b)));
+    for i in candidates.into_iter().take(MAX_CHUNKS - primary.contextual) {
+        let (p, truncated) = match ctx.note(&texts[i]) {
+            Ok(score) => score,
+            Err(e) => {
+                models::warn("detector_contexto", &e);
+                break;
+            }
+        };
+        result.contextual += 1;
+        if truncated {
+            primary.truncated += 1;
+            continue;
+        }
+        if p >= PAIR_HIT {
+            result.flagged.push(starts[i]);
+        }
+    }
+    if result.contextual > 0 {
+        primary.models = format!("{name}+{ctx_name}");
+    }
+    if !result.flagged.is_empty() && primary.hit.is_none() {
+        primary.hit = Some(Hit {
+            weight: 1,
+            models: primary.models.clone(),
+        });
+    }
+    result.flagged.sort_unstable();
+    result
+}
+
 /// Trozos de 100 palabras con paso 50.
 fn chunks(t: &str) -> Vec<String> {
     // Solo se retienen las referencias de una ventana, incluso con millones de palabras.

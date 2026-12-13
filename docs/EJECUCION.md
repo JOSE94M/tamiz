@@ -71,7 +71,11 @@ Conservar localmente corpus, pesos, textos de detección, originales de OCR y tr
 
 Cada relevo indica revisión y condiciones de ejecución, rutas de artefactos, verificaciones y resultados, incertidumbres, decisión y primer paso reproducible. Una línea que cambie el contrato se convierte en historia R-NN antes de integrarse y actualiza la documentación que le corresponda.
 
-## Siguientes encargos tras la quinta vuelta
+## Punto de partida tras la sexta vuelta
+
+Leer los [resultados](research/sexta-vuelta.md) y el [TODO](TODO.md). Los comandos de reproducción y los hashes están en las carpetas privadas `ocr`, `detector` y `pares` de `~/PROYECTOS/tamiz-modelos/sexta-vuelta/`. En el próximo banco conservar como controles la lectura por filas, la lectura automática y el modo de foto. Comparar el detector por separado de las firmas. En `inspect --deep` distinguir hallazgos individuales de intervalos con `block_end`. Los controles anteriores siguen siendo útiles para detectar regresiones, pero ya sirvieron para elegir variantes.
+
+## Encargos de referencia tras la quinta vuelta
 
 Empezar por [resultados y límites](research/quinta-vuelta.md). La base funcional es `codex/r25-informes`. Comprobar la rama y el estado reales antes de reutilizar esta referencia. Los resultados privados viven en `~/PROYECTOS/tamiz-modelos/quinta-vuelta/`. Escribir las nuevas mediciones en una carpeta distinta. No sustituir los modelos instalados ni publicar datos del laboratorio.
 

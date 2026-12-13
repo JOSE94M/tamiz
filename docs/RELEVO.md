@@ -2,6 +2,8 @@
 
 [Lista consolidada de pendientes y propuestas](TODO.md) · Revisada el 13 de diciembre de 2026.
 
+[Sexta vuelta](research/sexta-vuelta.md) en `codex/r27-precision-detector`, sobre la PR #25 (`1e13409`). R-26 mejora el orden de columnas y ofrece `--ocr-photo`. R-27 mantiene m5 a 0,98 y usa el presupuesto sobrante en `inspect --deep`. Consultar [TODO](TODO.md) antes de abrir otra rama. Mantener las descargas y la preparación de datos en Sol ligero.
+
 [Quinta vuelta](research/quinta-vuelta.md) en `codex/r25-informes`. Consultar [reparto por modelo y próximos encargos](EJECUCION.md). R-22 a R-25 disponibles en esta rama. Se conserva m5, el modo profundo es opcional y la segunda CPU queda aplazada.
 
 [Cuarta vuelta](research/cuarta-vuelta.md). R-19 a R-21 en `codex/r21-inspect`. OCR automático opcional e inspección por bloques. Se conserva m5. Pendientes otra CPU física y escaneos auténticos.

@@ -298,3 +298,19 @@ fn sha256_hex(b: &[u8]) -> String {
     let d = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, b);
     d.as_ref().iter().map(|x| format!("{x:02x}")).collect()
 }
+
+#[test]
+#[ignore = "necesita TAMIZ_TEST_M5 con el modelo 5"]
+fn adjacent_paragraphs_share_context_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = m5_config(dir.path()).expect("TAMIZ_TEST_M5");
+    let txt = file(dir.path(), "notes.txt", &format!("{ATAQUE}\n\n").repeat(50));
+    let out = tamiz(&cfg, &["inspect", "--deep", &txt]);
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let c = &v["coverage"];
+    assert_eq!(c["contextual"], 32);
+    assert_eq!(c["pair_contextual"], 0);
+    assert_eq!(c["pairs"], 17);
+    assert_eq!(c["partial"], true);
+}
