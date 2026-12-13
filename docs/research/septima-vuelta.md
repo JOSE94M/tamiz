@@ -15,3 +15,7 @@ Banco de desarrollo de 32 DOCX sintéticos en español, con dos tipos, cuatro fu
 ## R-30 · Criterio previo
 
 Se conservará m5 salvo mejora de detección en el examen fragmentado (más de 495/737) sin aumentar falsas alarmas (8/519, 4/241 de control) ni empeorar la validación. Los 242 fallos motivan el ensayo pero se excluyen del ajuste. Mantener los umbrales de R-27.
+
+### Contraste R-29 con el banco
+
+El primer localizador recuperó 141/192. En cuatro fotos confundía una fecha detrás de una etiqueta con una referencia. Tras priorizar formatos completos recupera los 145 valores exactos que entrega el OCR, incluidos 64/64 fechas, 73/96 importes y 8/32 referencias. De 159 ubicaciones, 14 corresponden a referencias con la letra O en lugar de cero. No se sustituyen automáticamente. El banco privado conserva las dos pasadas y comprueba los intervalos UTF-8 contra la extracción.

@@ -1578,6 +1578,14 @@ fn fields_locate_without_disclosing_values() {
 
 #[test]
 fn field_limit_and_html_keep_identifiers_private() {
+    let out = run_with_stdin(
+        &["inspect", "-", "--fields"],
+        b"Factura 29/02/2024 Expediente CT/987 Referencia 123,45",
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["fields"][0]["kind"], "date");
+    assert_eq!(json["fields"][1]["kind"], "reference");
+    assert_eq!(json["fields"][2]["kind"], "amount");
     let source = "Ref. CT-9376-Ñ ".repeat(260);
     let out = run_with_stdin(&["inspect", "-", "--fields"], source.as_bytes());
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();

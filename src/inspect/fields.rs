@@ -5,11 +5,14 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 static FIELD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-    r"(?i)\b(?:referencia|expediente|factura|ref)\b\.?\s{0,8}[:#]?\s{0,8}(?P<reference>[\p{L}0-9][\p{L}0-9/_-]{1,39}\b)",
-    r"|\b(?P<date>[0-9]{1,2}[/.-][0-9]{1,2}[/.-][0-9]{4})\b",
-    r"|(?P<number>[-+]?\b(?:[0-9]{1,3}(?:\.[0-9]{3}){1,5}|[0-9]{1,18}),[0-9]{1,6})\b"
-)).unwrap()
+    let label = r"(?i)\b(?:referencia|expediente|factura|ref)\b\.?\s{0,8}[:#]?\s{0,8}";
+    let date = r"\b[0-9]{1,2}[/.-][0-9]{1,2}[/.-][0-9]{4}\b";
+    let number = r"[-+]?\b(?:[0-9]{1,3}(?:\.[0-9]{3}){1,5}|[0-9]{1,18}),[0-9]{1,6}\b";
+    let reference = r"[\p{L}0-9][\p{L}0-9/_-]{1,39}\b";
+    Regex::new(&format!(
+        r"(?:{label})?(?:(?P<date>{date})|(?P<number>{number}))|{label}(?P<reference>{reference})"
+    ))
+    .unwrap()
 });
 
 fn date(s: &str) -> bool {
