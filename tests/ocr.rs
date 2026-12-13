@@ -237,3 +237,59 @@ fn photo_mode_reports_its_coverage_without_returning_the_text() {
     assert_eq!(c["ocr_attempts"], 2);
     assert_eq!(c["unread_images"], 0);
 }
+
+#[test]
+#[ignore = "necesita TAMIZ_TEST_OCR con los pesos del lector"]
+fn image_risk_has_trusted_origin() {
+    let (_tmp, cfg) = config().expect("TAMIZ_TEST_OCR");
+    let o = tamiz(&cfg, &["inspect", PDF, "--ocr", "--policy", "block"]);
+    assert_eq!(o.status.code(), Some(16));
+    let r: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(r["findings"][0]["source"], "image");
+    assert_eq!(r["layers"][0]["page"], 2);
+    assert!(
+        r["layers"][0]["image_only"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x == "ai_command")
+    );
+    assert!(!out(&o).contains("120 euros"));
+}
+
+#[test]
+#[ignore = "necesita TAMIZ_TEST_OCR con los pesos del lector"]
+fn inspect_checks_pixels_even_with_existing_pdf_text_layer() {
+    let (tmp, cfg) = config().expect("TAMIZ_TEST_OCR");
+    let mut pdf = pdf_extract::Document::load(PDF).unwrap();
+    let page = pdf.get_pages()[&2];
+    pdf.change_page_content(
+        page,
+        b"q 612 0 0 792 0 0 cm /Im2 Do Q BT 3 Tr /F1 12 Tf 72 720 Td (Texto de factura) Tj ET"
+            .to_vec(),
+    )
+    .unwrap();
+    let f = tmp.path().join("capas.pdf");
+    pdf.save(&f).unwrap();
+    let path = f.to_str().unwrap();
+    let direct = tamiz(&cfg, &["extract", path, "--ocr"]);
+    assert!(
+        out(&direct).contains("Texto de factura") && !out(&direct).contains("[imagen p.2, OCR]")
+    );
+    let inspected = tamiz(&cfg, &["inspect", path, "--ocr", "--policy", "block"]);
+    assert_eq!(
+        inspected.status.code(),
+        Some(16),
+        "{} {}",
+        err(&inspected),
+        out(&inspected)
+    );
+    let r: serde_json::Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    assert_eq!(r["layers"][0]["has_text"], true);
+    assert_eq!(r["layers"][0]["page"], 2);
+    let limited = tamiz(&cfg, &["inspect", path, "--ocr", "--ocr-max-images", "1"]);
+    let r: serde_json::Value = serde_json::from_slice(&limited.stdout).unwrap();
+    assert_eq!(r["coverage"]["ocr_attempts"], 1);
+    assert_eq!(r["coverage"]["partial"], true);
+    assert_eq!(r["coverage"]["unread_images"], 2);
+}

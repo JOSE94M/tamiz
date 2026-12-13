@@ -70,7 +70,9 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         };
         let (bg_dark, inherited) = surroundings(z, lim, &slide, &srels)?;
         let mut unseen = Unseen::default();
-        let mut blocks = slide_blocks(&slide, size, bg_dark, inherited, &mut unseen);
+        let blocks = slide_blocks(&slide, size, bg_dark, inherited, &mut unseen);
+        doc.nodes
+            .extend(blocks.into_iter().map(|b| Node::on_page(b, page)));
         let mut images = Vec::new();
         if let Some(c) = slide.child("cSld") {
             let whole = (size.0 as f64 * size.1 as f64).max(1.0);
@@ -104,7 +106,8 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
             });
             match read {
                 crate::ocr::Read::Text(lines) => {
-                    blocks.push(Block::Para(crate::ocr::block(page, &lines)));
+                    doc.nodes
+                        .push(Node::image(crate::ocr::block(page, &lines), page));
                     tried.insert(target, true);
                 }
                 crate::ocr::Read::Failed => {
@@ -133,7 +136,8 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
                 .collect::<Vec<_>>()
                 .join(" ");
             if !text.trim().is_empty() {
-                blocks.push(Block::Para(format!("Notas: {text}")));
+                doc.nodes
+                    .push(Node::on_page(Block::Para(format!("Notas: {text}")), page));
             }
         }
         doc.hidden += unseen.hidden;
@@ -141,8 +145,6 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
             doc.faint += unseen.faint;
             doc.faint_pages.push(page);
         }
-        doc.nodes
-            .extend(blocks.into_iter().map(|b| Node::on_page(b, page)));
     }
     Ok(doc)
 }

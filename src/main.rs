@@ -460,6 +460,7 @@ fn run() -> i32 {
     } = &cmd
     {
         expanding.store(true, std::sync::atomic::Ordering::Release);
+        lim.compare_images = reader.ocr;
         return inspect::run(common, &lim, options, reader.ocr);
     }
     let expanded = if mcp_file_stdin() {

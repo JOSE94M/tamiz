@@ -65,8 +65,18 @@ pub fn hex_rgb(hex: &str) -> Option<[f32; 3]> {
     Some([n >> 16, n >> 8, n].map(|v| (v & 0xFF) as f32 / 255.0))
 }
 
+/// Procedencia asignada por el parser, nunca inferida del contenido.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    Text,
+    Image,
+    Mixed,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
+    pub origin: Origin,
     pub block: Block,
     /// Página (desde 1); 0 si el formato no es paginado.
     pub page: u32,
@@ -77,8 +87,16 @@ pub struct Node {
 }
 
 impl Node {
+    pub fn image(text: String, page: u32) -> Self {
+        Self {
+            origin: Origin::Image,
+            ..Self::on_page(Block::Para(text), page)
+        }
+    }
+
     pub fn new(block: Block) -> Self {
         Node {
+            origin: Origin::Text,
             block,
             page: 0,
             page_end: 0,
@@ -87,6 +105,7 @@ impl Node {
     }
     pub fn on_page(block: Block, page: u32) -> Self {
         Node {
+            origin: Origin::Text,
             block,
             page,
             page_end: page,
