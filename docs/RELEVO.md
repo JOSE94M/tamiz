@@ -1,6 +1,8 @@
-# Relevo para Claude · 2026-12-12
+# Relevo para Claude · 2026-12-13
 
 [Lista consolidada de pendientes y propuestas](TODO.md) · Revisada el 13 de diciembre de 2026.
+
+[Quinta vuelta](research/quinta-vuelta.md) en `codex/r25-informes`. Consultar [reparto por modelo y próximos encargos](EJECUCION.md). R-22 a R-25 disponibles en esta rama. Se conserva m5, el modo profundo es opcional y la segunda CPU queda aplazada.
 
 [Cuarta vuelta](research/cuarta-vuelta.md). R-19 a R-21 en `codex/r21-inspect`. OCR automático opcional e inspección por bloques. Se conserva m5. Pendientes otra CPU física y escaneos auténticos.
 

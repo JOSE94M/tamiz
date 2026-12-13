@@ -8,7 +8,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 - [x] 2. Entrenar m8 y separar las pérdidas del filtro y del clasificador. Se conserva m5.
 - [x] 3. Medir OCR sobre nueve imágenes reales. Pendientes facturas españolas y contratos.
 - [x] 4. Aislar el coste de memoria en PDF y HTML.
-- [ ] 5. Añadir a inspect lotes, informes visuales y políticas locales.
+- [x] 5. Añadir a inspect lotes, informes visuales y políticas locales.
 - **Aplazado por Chema**. Otra CPU física queda fuera de esta fase.
 
 ## Cuarta vuelta · [Resultados y límites](research/cuarta-vuelta.md)
@@ -68,7 +68,7 @@ Referencias de [OCR](research/ocr.md) y [detección](research/inyecciones.md).
 
 ## Producto · Hipótesis comerciales
 
-- [ ] Validar [tarifas y márgenes](research/revision-tamiz.md) con diez entrevistas, tres demostraciones y pilotos de pago. Medir ahorro, errores críticos y coste de soporte antes de construir una interfaz.
+- [ ] Validar [tarifas y márgenes](research/revision-tamiz.md) con diez entrevistas, tres demostraciones y pilotos de pago. Medir ahorro, errores críticos y coste de soporte antes de desarrollar una aplicación de escritorio.
 - [ ] Si se valida, definir salida estructurada de cambios con trazabilidad, decimales exactos, perfiles de proveedor y exportación aprobada al ERP.
 - [ ] Contrastar la alternativa de [revisión de expedientes](research/mercado-tamiz.md) y la de inspección local para IA. Evaluar escritorio, integración y licencias según el comprador.
 - [ ] Antes de distribuir, verificar instalación y actualizaciones, licencias y soporte. Si se aloja el servicio, definir aislamiento, borrado y retención por cliente.

@@ -274,19 +274,44 @@ pub fn watchdog(ms: u64) -> Arc<AtomicBool> {
         if off.load(Ordering::Acquire) {
             return;
         }
-        let e = TzError::new(
-            Code::Timeout,
-            format!("processing exceeded {ms} ms"),
-            "narrow the request (--pages/--section/fewer files) or raise --timeout-ms (several files: --batch-timeout-ms)",
-        );
-        let _ = writeln!(
-            std::io::stderr(),
-            "{}",
-            serde_json::json!({ "error": e.to_json(None) })
-        );
-        std::process::exit(Code::Timeout.exit());
+        timeout(ms);
     });
     done
+}
+
+/// Un solo temporizador reiniciable para todo el lote. Al cerrar el canal, termina.
+pub fn file_timer(ms: u64) -> Res<std::sync::mpsc::Sender<std::time::Instant>> {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::time::{Duration, Instant};
+    let (tx, rx) = channel::<Instant>();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let Ok(mut start) = rx.recv() else { return };
+            loop {
+                let remaining = Duration::from_millis(ms).saturating_sub(start.elapsed());
+                match rx.recv_timeout(remaining) {
+                    Ok(next) => start = next,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => timeout(ms),
+                }
+            }
+        })
+        .map_err(|_| TzError::limit("cannot start inspection timer"))?;
+    Ok(tx)
+}
+
+fn timeout(ms: u64) -> ! {
+    let e = TzError::new(
+        Code::Timeout,
+        format!("processing exceeded {ms} ms"),
+        "narrow the request (--pages/--section/fewer files) or raise --timeout-ms (several files: --batch-timeout-ms)",
+    );
+    let _ = writeln!(
+        std::io::stderr(),
+        "{}",
+        serde_json::json!({ "error": e.to_json(None) })
+    );
+    std::process::exit(Code::Timeout.exit());
 }
 
 /// Redirige el fd 1 a /dev/null mientras vive: ninguna librería de parseo

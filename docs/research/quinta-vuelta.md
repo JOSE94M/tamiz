@@ -53,3 +53,17 @@ Mediana del pico de RSS en KiB, tres ejecuciones alternas por binario de release
 | HTML de 5 MB | 63.288 | 52.960 | −16,3 % |
 
 Los bytes coinciden. El ahorro conjunto se observa sobre todo en HTML. La pequeña diferencia de extracción PDF puede incluir ruido. No se asigna un porcentaje individual a cada cambio ni se atribuye toda la diferencia histórica a este código. Se conserva la base histórica.
+
+## 5. R-25 · Informe de inspección y lotes
+
+La CLI procesa hasta 32 entradas literales con presupuesto por archivo y plazo de lote. El HTML en castellano se genera desde los mismos resultados que el JSON, sin insertar rutas, fragmentos ni nombres configurables de modelos. Las políticas v1 son perfiles fijos, descritos en el [contrato](../../README.md#inspección-local). El bloqueo tiene precedencia en el código de salida. Los errores parciales siguen visibles. El recuento de revisión excluye los bloqueos.
+
+En la primera implementación, con 32 entradas y 64 MiB quedaban temporizadores dormidos y el proceso terminaba con error interno. Un único temporizador reiniciable por lote corrigió el caso. Se verificaron orden, repeticiones, límites, entradas mixtas con error, bloqueo, conflicto de opciones, cobertura parcial y privacidad. El informe se comprobó en navegador sin red a 390 y 1440 píxeles de ancho.
+
+La repetición de R-23 con el ajuste definitivo mantiene los 155/160 y 141/160 campos sintéticos y los 27/32 y 18/32 documentos en orden exacto. Los nueve casos reales produjeron texto. Ni la lectura de recibos ni la detección de amenazas justifican decisiones autónomas en pagos.
+
+## Comprobaciones y límites
+
+Pasaron formato, Clippy con avisos como errores, 373 pruebas ordinarias, seis con modelos locales y dos de red aislada. Tras ajustar el espaciado móvil se repitieron las once pruebas de inspección y Clippy.
+
+El banco de 14 casos completó cinco repeticiones por caso. El comparador histórico salió con código 1. Mantiene seis avisos frente a la base antigua, con tiempos mínimos en tres variantes de PDF entre un 10 y un 11 % mayores, RSS máxima entre un 11 y un 13 % mayor en dos variantes PDF y un 12 % más de RSS en HTML. También cambian las salidas en los 14 casos frente al contrato antiguo. La comparación intercalada de R-24 aísla los cambios de memoria en tres casos. No se ha actualizado la base.

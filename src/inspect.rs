@@ -1,6 +1,7 @@
 //! Informe local sin fragmentos, nombres de hojas ni rutas.
 use crate::{Code, InputFormat, Limits, TzError, detector, doc::Block, emit_err, load, out, risk};
-use serde_json::json;
+use serde_json::{Value, json};
+mod html;
 
 const MAX_FINDINGS: usize = 256;
 
@@ -11,20 +12,143 @@ struct Unit<'a> {
     prose: bool,
 }
 
-pub fn run(path: &str, lim: &Limits, block: bool, ocr: bool, deep: bool) -> i32 {
-    let doc = match load(path, lim, InputFormat::Auto) {
-        Ok((d, _)) => d,
-        Err(e) => {
-            return emit_err(
-                &TzError::new(
+#[derive(Clone, Copy, clap::ValueEnum, PartialEq)]
+enum Policy {
+    Review,
+    Block,
+    Strict,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum, PartialEq)]
+enum Report {
+    Json,
+    Html,
+}
+
+#[derive(clap::Args)]
+pub struct Options {
+    /// Alias for --policy block.
+    #[arg(long, conflicts_with = "policy")]
+    block: bool,
+    /// Review, block medium/high risk, or block all review cases including partial coverage.
+    #[arg(long, value_enum)]
+    policy: Option<Policy>,
+    /// Emit a local static HTML report or machine-readable JSON.
+    #[arg(long, value_enum, default_value = "json")]
+    report: Report,
+    /// Admit more candidates for the optional context model (still at most 32 per file).
+    #[arg(long)]
+    deep: bool,
+}
+
+pub fn run(c: &crate::Common, lim: &Limits, opts: &Options, ocr: bool) -> i32 {
+    let count = c.paths.len();
+    let batch = count > 1;
+    if count > 32 || (batch && (c.mcp_child || c.paths.iter().any(|s| s == "-"))) {
+        return emit_err(
+            &TzError::new(
+                Code::Args,
+                "invalid inspection batch",
+                "pass 1 to 32 literal paths or stdin alone",
+            ),
+            None,
+        );
+    }
+    let policy = if opts.block {
+        Policy::Block
+    } else {
+        opts.policy.unwrap_or(Policy::Review)
+    };
+    let total_ms = c.timeout_ms.saturating_mul(count as u64);
+    crate::safety::watchdog(if batch {
+        total_ms.min(
+            c.batch_timeout_ms
+                .unwrap_or(crate::BATCH_MS.max(c.timeout_ms)),
+        )
+    } else {
+        total_ms
+    });
+    let mut reports = Vec::with_capacity(count);
+    let mut first_error = None;
+    let (mut blocked, mut review, mut errors) = (0, 0, 0);
+    let timer = if batch {
+        match crate::safety::file_timer(c.timeout_ms) {
+            Ok(tx) => Some(tx),
+            Err(e) => return emit_err(&e, None),
+        }
+    } else {
+        None
+    };
+    for (i, path) in c.paths.iter().enumerate() {
+        if let Some(tx) = &timer
+            && tx.send(std::time::Instant::now()).is_err()
+        {
+            return emit_err(&TzError::limit("inspection timer unavailable"), None);
+        }
+        let result = one(path, lim, policy, ocr, opts.deep);
+        let mut report = match result {
+            Ok(value) => value,
+            Err(e) => {
+                let error = TzError::new(
                     e.code,
                     "document inspection failed",
                     "check format, input and resource limits",
-                ),
-                None,
-            );
+                );
+                if !batch {
+                    return emit_err(&error, None);
+                }
+                first_error.get_or_insert(error);
+                errors += 1;
+                json!({"decision":"error","error":e.code.name()})
+            }
+        };
+        if report["decision"] == "block" {
+            blocked += 1;
         }
+        if report["decision"] == "review" {
+            review += 1;
+        }
+        if batch {
+            report["index"] = json!(i + 1);
+        }
+        reports.push(report);
+    }
+    drop(timer);
+    let policy = match policy {
+        Policy::Review => "review",
+        Policy::Block => "block",
+        Policy::Strict => "strict",
     };
+    let summary = json!({"total":count,"blocked":blocked,"review":review,"errors":errors,"policy":policy,"version":1});
+    match opts.report {
+        Report::Html => out(&html::render(&reports, &summary)),
+        Report::Json => {
+            let value = if batch {
+                json!({"summary":summary,"reports":reports})
+            } else {
+                reports.pop().unwrap()
+            };
+            out(&format!("{value}\n"));
+        }
+    }
+    if blocked > 0 {
+        emit_err(
+            &TzError::new(
+                Code::Injection,
+                "inspection blocked by policy",
+                "review findings locally",
+            ),
+            None,
+        )
+    } else if let Some(error) = first_error {
+        emit_err(&error, None)
+    } else {
+        0
+    }
+}
+
+fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate::Res<Value> {
+    let (doc, _) = load(path, lim, InputFormat::Auto)?;
     let units = units(&doc);
     let gate = if deep {
         detector::DEEP_GATE
@@ -60,10 +184,15 @@ pub fn run(path: &str, lim: &Limits, block: bool, ocr: bool, deep: bool) -> i32 
         || doc.hidden > 0
         || scan.contextual < scan.candidates
         || scan.truncated > 0;
-    let blocked = block && risk.at_least_medium();
+    let review = partial || !risk.is_none() || !findings.is_empty();
+    let blocked = match policy {
+        Policy::Review => false,
+        Policy::Block => risk.at_least_medium(),
+        Policy::Strict => review,
+    };
     let decision = if blocked {
         "block"
-    } else if partial || !risk.is_none() || !findings.is_empty() {
+    } else if review {
         "review"
     } else {
         "no_signal"
@@ -74,19 +203,7 @@ pub fn run(path: &str, lim: &Limits, block: bool, ocr: bool, deep: bool) -> i32 
         "windows":scan.windows,"candidates":scan.candidates,"contextual":scan.contextual,"truncated":scan.truncated,
         "hidden":doc.hidden,"hidden_unicode":doc.hidden_unicode,"unread_images":doc.images,"needs_ocr":doc.needs_ocr,
         "attachments":doc.attachments.len(),"ocr_enabled":ocr,"ocr_auto":lim.ocr_auto,"ocr_attempts":lim.ocr_max-lim.ocr_left.get()}});
-    out(&format!("{report}\n"));
-    if blocked {
-        emit_err(
-            &TzError::new(
-                Code::Injection,
-                "inspection blocked document",
-                "review findings locally",
-            ),
-            None,
-        )
-    } else {
-        0
-    }
+    Ok(report)
 }
 
 fn units<'a>(doc: &'a crate::Doc) -> Vec<Unit<'a>> {

@@ -59,18 +59,14 @@ enum Cmd {
     },
     /// Fast profile of each file (no content).
     Probe(Common),
-    /// Inspect one local document without printing its contents.
+    /// Inspect up to 32 local documents without printing their contents.
     Inspect {
         #[command(flatten)]
         c: Common,
         #[command(flatten)]
         reader: OcrArgs,
-        /// Return exit 16 for medium or high risk.
-        #[arg(long)]
-        block: bool,
-        /// Admit more candidates for the optional context model (still at most 32).
-        #[arg(long)]
-        deep: bool,
+        #[command(flatten)]
+        options: inspect::Options,
     },
     /// Structural map: sections, tables, sheets, page costs.
     Outline(Common),
@@ -451,20 +447,12 @@ fn run() -> i32 {
         }
     }
     MCP_CHILD.store(common.mcp_child, std::sync::atomic::Ordering::Relaxed);
-    if let Cmd::Inspect { block, deep, .. } = &cmd {
-        let [path] = common.paths.as_slice() else {
-            return emit_err(
-                &TzError::new(Code::Args, "expected one input", "pass one file"),
-                None,
-            );
-        };
-        return inspect::run(
-            path,
-            &lim,
-            *block,
-            reader.is_some_and(|(x, _)| x.ocr),
-            *deep,
-        );
+    if let Cmd::Inspect {
+        reader, options, ..
+    } = &cmd
+    {
+        expanding.store(true, std::sync::atomic::Ordering::Release);
+        return inspect::run(common, &lim, options, reader.ocr);
     }
     let expanded = if mcp_file_stdin() {
         match common.paths.as_slice() {

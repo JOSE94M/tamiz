@@ -12,6 +12,7 @@ license: MIT
 
 For a local report without document text, run `tamiz inspect FILE`. Check coverage.partial and decision. A no_signal result does not guarantee safety.
 With a context model installed, `inspect --deep` widens the first filter while retaining the 32-window cap.
+For batches pass up to 32 literal paths in order. Check every reports entry, including errors. Use --report html for an offline summary. --policy block blocks medium and high risk. --policy strict also blocks partial coverage and low risk. Exit 16 takes precedence over batch read errors.
 
 1. `tamiz probe FILE` → `tokens_est`, `pages`, `sections`, `tables`, `sheets`, `needs_ocr`, `risk`, and `next`.
    For a concrete question in a long document, use `tamiz FILE --query "terms" --max-tokens 2000` to retrieve relevant fragments directly; `--section` and `--pages` can narrow the search.
