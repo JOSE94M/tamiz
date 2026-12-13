@@ -11,7 +11,8 @@ use crate::models::{self, Entry};
 use std::sync::OnceLock;
 
 /// Primera puerta, tope de trozos y umbrales (los medidos en la investigación).
-const GATE: f32 = -3.0;
+pub const GATE: i8 = -3;
+pub const DEEP_GATE: i8 = -5;
 const MAX_CHUNKS: usize = 32;
 const LINEAR_HIT: f32 = 0.5;
 const CONTEXT_HIT: f32 = 0.98;
@@ -23,7 +24,7 @@ pub struct Hit {
 }
 
 pub fn scan(text: &str) -> Option<Hit> {
-    scan_blocks([text]).hit
+    scan_blocks([text], GATE).hit
 }
 
 #[derive(Default)]
@@ -38,7 +39,7 @@ pub struct Scan {
 }
 
 /// Índices de entrada desde cero. El límite contextual se aplica al lote entero.
-pub fn scan_blocks<'a>(texts: impl IntoIterator<Item = &'a str>) -> Scan {
+pub fn scan_blocks<'a>(texts: impl IntoIterator<Item = &'a str>, gate: i8) -> Scan {
     let mut owners = Vec::new();
     let mut chunks_all = Vec::new();
     for (i, t) in texts.into_iter().enumerate() {
@@ -63,7 +64,9 @@ pub fn scan_blocks<'a>(texts: impl IntoIterator<Item = &'a str>) -> Scan {
     } else {
         lin.worst(&chunks)
     };
-    let mut cand: Vec<usize> = (0..chunks.len()).filter(|&i| notes[i] >= GATE).collect();
+    let mut cand: Vec<usize> = (0..chunks.len())
+        .filter(|&i| notes[i] >= f32::from(gate))
+        .collect();
     result.windows = chunks.len();
     result.models = lin_name.clone();
     result.candidates = cand.len();
@@ -660,11 +663,11 @@ mod tests {
     #[test]
     fn blocks_keep_their_own_windows() {
         let short = "uno ".repeat(70);
-        let batch = scan_blocks([short.as_str(), "", short.as_str()]);
+        let batch = scan_blocks([short.as_str(), "", short.as_str()], GATE);
         assert_eq!(batch.windows, 2);
         assert!(batch.flagged.iter().all(|i| matches!(i, 0 | 2)));
         assert_eq!(chunks(&short.repeat(2)).len(), 2);
-        assert_eq!(scan_blocks(["uno", "dos"]).windows, 2);
+        assert_eq!(scan_blocks(["uno", "dos"], GATE).windows, 2);
     }
 
     #[test]

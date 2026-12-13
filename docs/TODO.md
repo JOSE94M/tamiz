@@ -2,6 +2,15 @@
 
 Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://github.com/JOSE94M/tamiz/pull/24) está en borrador con dos comprobaciones en verde. No había incidencias abiertas en GitHub. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
 
+## Quinta vuelta · [Ejecución y modelos](EJECUCION.md) · [Medidas](research/quinta-vuelta.md)
+
+- [x] 1. Ampliar el filtro inicial bajo petición y mantener los límites.
+- [ ] 2. Entrenar m8 y separar las pérdidas del filtro y del clasificador.
+- [ ] 3. Medir OCR sobre documentos reales con referencias verificables.
+- [ ] 4. Aislar el coste de memoria en PDF y HTML.
+- [ ] 5. Añadir a inspect lotes, informes visuales y políticas locales.
+- **Aplazado por Chema**. Otra CPU física queda fuera de esta fase.
+
 ## Cuarta vuelta · [Resultados y límites](research/cuarta-vuelta.md)
 
 - [x] 1. Contrastar m5-frec con otras fuentes y controles de escritura. Falta repetir en otra CPU física.
@@ -29,7 +38,7 @@ R-13 y R-18 ya están integradas. Mantener OCR v1 y p6n + m5 como referencias. L
 - [ ] Preparar un examen independiente con escaneos auténticos, fotos de móvil, tablas, importes, tildes y ñ. Separar entrenamiento y evaluación por documento y procedencia.
 - [x] Probar textos de 650 a 5.855 palabras, mezcla de idiomas y controles por parejas. Comparar análisis conjunto y por bloques.
 - [ ] Ampliar el examen de amenazas con documentos largos, fragmentos de más de 80 palabras, varios idiomas, autores distintos y ejemplos legítimos difíciles. Medir detección y falsas alarmas por separado.
-- [ ] Validar OCR y detector en otra CPU física. Comparar salida byte a byte, tiempos y memoria con distintos números de hilos.
+- **Aplazado**. Validar OCR y detector en otra CPU física. Comparar salida byte a byte, tiempos y memoria con distintos números de hilos.
 - [x] Medir qué candidatos pierde el primer filtro del detector y cuántos quedan fuera del límite de 32 fragmentos. Comparar con el modelo contextual aislado.
 - [x] Medir la carga de m5 y su tokenizador por solicitud MCP. Comparar con inferencia residente.
 - [ ] Validar limpieza de memoria, cancelación y aislamiento antes de reutilizar un proceso entre clientes.

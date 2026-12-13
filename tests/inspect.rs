@@ -76,3 +76,22 @@ fn errors_do_not_echo_the_input() {
     assert!(out.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("private-document"));
 }
+
+#[test]
+fn deep_only_expands_the_context_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("control.txt");
+    std::fs::write(&path, "Documento de prueba para el equipo.").unwrap();
+    for (deep, gate) in [(false, -3), (true, -5)] {
+        let mut cmd = tamiz();
+        cmd.arg("inspect").arg(&path);
+        if deep {
+            cmd.arg("--deep");
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success());
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["coverage"]["gate"], gate);
+        assert_eq!(v["coverage"]["contextual"], 0);
+    }
+}

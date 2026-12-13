@@ -20,6 +20,8 @@ una página pública cuando se lo pides de forma explícita.
 
 ## Inspección local
 
+Con `inspect --deep` el filtro admite más candidatos para el modelo contextual opcional (−5 en vez de −3, máximo 32 por documento). Puede costar más tiempo y aumentar las falsas alarmas. Sin modelo contextual solo cambia la cobertura declarada.
+
 `tamiz inspect archivo.pdf` devuelve JSON sin texto del documento ni ruta. Acepta un archivo literal o stdin con `-`, los límites habituales y las opciones de OCR de extract. Para imágenes usa `tamiz inspect archivo.pdf --ocr --ocr-auto` con un lector configurado.
 
 - `review` indica señales o cobertura parcial. `no_signal` solo indica ausencia de señales en lo analizado. Con `--block`, un riesgo medio o alto devuelve `block`, conserva el informe y sale con código 16.

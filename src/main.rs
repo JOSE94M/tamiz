@@ -68,6 +68,9 @@ enum Cmd {
         /// Return exit 16 for medium or high risk.
         #[arg(long)]
         block: bool,
+        /// Admit more candidates for the optional context model (still at most 32).
+        #[arg(long)]
+        deep: bool,
     },
     /// Structural map: sections, tables, sheets, page costs.
     Outline(Common),
@@ -448,14 +451,20 @@ fn run() -> i32 {
         }
     }
     MCP_CHILD.store(common.mcp_child, std::sync::atomic::Ordering::Relaxed);
-    if let Cmd::Inspect { block, .. } = &cmd {
+    if let Cmd::Inspect { block, deep, .. } = &cmd {
         let [path] = common.paths.as_slice() else {
             return emit_err(
                 &TzError::new(Code::Args, "expected one input", "pass one file"),
                 None,
             );
         };
-        return inspect::run(path, &lim, *block, reader.is_some_and(|(x, _)| x.ocr));
+        return inspect::run(
+            path,
+            &lim,
+            *block,
+            reader.is_some_and(|(x, _)| x.ocr),
+            *deep,
+        );
     }
     let expanded = if mcp_file_stdin() {
         match common.paths.as_slice() {
