@@ -41,6 +41,10 @@ Cada archivo tiene su propio límite de tamaño, tiempo, imágenes y ventanas co
 
 Con `inspect --deep` el filtro admite más candidatos para el modelo contextual opcional (−5 en vez de −3, máximo 32 por documento). Puede costar más tiempo y aumentar las falsas alarmas. Sin modelo contextual puede aumentar la cobertura marcada como parcial y activar la política estricta.
 
+En ese modo, si queda presupuesto, también se evalúan dos párrafos contiguos de la misma página como una unidad. Se excluyen tablas, código, listas, títulos y parejas con un positivo contextual individual. La comprobación adicional admite hasta 256 pares de 100 palabras y 8.192 bytes en conjunto por par. Una pareja debe alcanzar −3 en el filtro y 0,999 en el modelo contextual, sin truncamiento. Es una pista de peso 1 que por sí sola pide revisión. Las firmas y las ventanas individuales mantienen sus umbrales y tienen prioridad.
+
+Los hallazgos conjuntos indican `block` y `block_end` inclusivos. En `coverage`, los recuentos `windows`, `candidates` y `contextual` incluyen los pares. `pairs`, `pair_candidates` y `pair_contextual` detallan ese subconjunto. `pairs_omitted` cuenta los pares elegibles descartados por el límite de 256. Si se alcanza el tope de 32 ventanas contextuales y quedan candidatos, la cobertura es parcial.
+
 - `no_signal` solo indica ausencia de señales en lo analizado.
 - `findings` sitúa hasta 256 hallazgos por bloque, página (0 si se desconoce) y celda [fila, columna] de la tabla extraída, desde 1. `findings_omitted` cuenta el resto. Los motivos globales, como una firma entre párrafos, pueden carecer de ubicación individual.
 - `coverage` cuenta unidades de texto, ventanas, candidatos y ventanas leídas por el modelo contextual. `partial` avisa si faltó contexto para algún candidato, hubo truncamiento, contenido oculto, imágenes pendientes, adjuntos o falta de texto. El filtro lineal puede descartar señales y el OCR puede perder líneas incluso sin aviso.
@@ -320,6 +324,10 @@ defecto: leer cuesta ~0,03 s por imagen más ~0,05 s por línea de texto. Topes:
 por imagen (las líneas de más de 8192 se saltan). Lo que no se lee, o se lee sin texto legible, sigue
 en `UNREAD_IMAGES`; una imagen repetida se lee una vez. Con `--pages`, solo esas páginas. `--ocr-threads` (2) no cambia la salida.
 Con `tamiz extract archivo.docx --ocr --ocr-auto` se prueba la corrección experimental de sombras, giro, inclinación y dos columnas. Admite hasta 12 millones de píxeles y 8192 por lado, con 16 millones tras girar. La lectura original y las dos orientaciones comparten 60.000 manchas y 400.000 columnas de inferencia. Si se agota el presupuesto al corregir, se conserva la lectura original cuando existe. Se conserva también si la corrección no recupera texto. Puede ser más lento y favorecer texto espurio. Verifica los importes y el orden.
+En prosa de dos columnas, el modo automático ordena las líneas de izquierda a derecha por columna y reinicia el orden cuando un título cruza el centro. Es una heurística. Las tablas de texto pueden confundirse con columnas.
+
+Para fotos verticales de recibos prueba `tamiz extract archivo.docx --ocr --ocr-photo`. Ajusta el contraste descartando el 1 % de cada extremo del histograma al estimar el rango. Conserva el orden por filas y las dimensiones, sin corregir la perspectiva. Si no obtiene texto, intenta la imagen original con el presupuesto restante. Tiene los mismos límites de entrada que el modo automático. Es incompatible con `--ocr-auto` y también está disponible en `inspect`. No abre archivos JPEG directamente. Comprueba los importes contra el original.
+
 El modelo (rol `ocr`, formato `lector-v1`, ~4 MB) no va en el binario: se declara en `modelos.json`.
 
 ### Modelos

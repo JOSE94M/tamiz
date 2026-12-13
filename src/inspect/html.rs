@@ -94,6 +94,14 @@ pub(super) fn render(reports: &[Value], summary: &Value) -> String {
         if c["candidates"] != c["contextual"] {
             s.push_str("<p>Quedaron candidatos sin comprobar con el modelo contextual.</p>");
         }
+        if c["pairs_omitted"] != 0 {
+            write!(
+                s,
+                "<p>Pares de párrafos omitidos · {}</p>",
+                c["pairs_omitted"]
+            )
+            .unwrap();
+        }
         if c["ocr_enabled"] == true {
             write!(s, "<p>Intentos de lectura OCR · {}</p>", c["ocr_attempts"]).unwrap();
         }
@@ -118,6 +126,9 @@ pub(super) fn render(reports: &[Value], summary: &Value) -> String {
             .unwrap();
             for f in items {
                 write!(s, "<li>Bloque {}", f["block"]).unwrap();
+                if let Some(end) = f["block_end"].as_u64() {
+                    write!(s, "–{end}").unwrap();
+                }
                 if f["page"] != 0 {
                     write!(s, " · Página {}", f["page"]).unwrap();
                 }
