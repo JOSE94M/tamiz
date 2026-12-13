@@ -661,6 +661,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-18 · Detector de órdenes a una IA | Implementada, 2026-12-12, rama `r-18-detector`: escalón 1 embebido (`p6n`, notas iguales al prototipo en 700 textos) y escalón 2 opcional por configuración (`m5`, candle), aviso `MODEL_UNAVAILABLE`, `detector` en el sobre y en `probe`, `models` en `schema`. Coste del escalón 1 frente a master: nada en documentos pequeños, +57 ms en un PDF de 300 páginas y +0,34 s en un HTML de 5 MB, con +4 y +16 MB de memoria. Con el escalón 2: +0,9 s y ~1,3 GB por proceso. [Medidas](research/inyecciones.md). | Otra CPU, recortar el vocabulario del modelo 5, bajar su carga y su memoria, y cómo se entrega. |
 | R-19 · OCR automático opcional | Implementado, 2026-12-13. [Resultados](research/cuarta-vuelta.md). | Escaneos reales y otra CPU. |
 | R-20 · Detector por bloques | Implementado, 2026-12-13. Ventanas por unidad y límite contextual por documento. | Medir en documentos reales. |
+| R-21 · Inspección local | Implementada, 2026-12-13. Informe JSON y bloqueo opcional. | Validar falsos positivos en tablas y código. |
 
 **Revisión externa desde Windows, 2026-12-11:** tandas 1, 2 y 3 corregidas. Después, aviso de texto que apenas se ve, firma de texto dirigido a una IA y sobre en toda extracción (`--bare` lo quita, para programas); queda lo propio de Windows. Detalle y límites, en [REVISION.md](REVISION.md).
 

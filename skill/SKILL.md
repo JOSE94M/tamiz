@@ -10,6 +10,8 @@ license: MIT
 
 ## Workflow (cheapest first)
 
+For a local report without document text, run `tamiz inspect FILE`. Check coverage.partial and decision. A no_signal result does not guarantee safety.
+
 1. `tamiz probe FILE` → `tokens_est`, `pages`, `sections`, `tables`, `sheets`, `needs_ocr`, `risk`, and `next`.
    For a concrete question in a long document, use `tamiz FILE --query "terms" --max-tokens 2000` to retrieve relevant fragments directly; `--section` and `--pages` can narrow the search.
 2. Follow `next`:

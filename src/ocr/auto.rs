@@ -107,7 +107,7 @@ fn gutter(g: &Gray) -> Option<usize> {
     let mut last = first;
     let mut gap = (0, 0);
     for x in xs {
-        gap = gap.max((x - last - 1, (x + last + 1) / 2));
+        gap = gap.max((x - last - 1, (x + last).div_ceil(2)));
         last = x;
     }
     let (size, cut) = gap;

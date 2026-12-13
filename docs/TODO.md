@@ -7,7 +7,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 - [x] 1. Contrastar m5-frec con otras fuentes y controles de escritura. Falta repetir en otra CPU física.
 - [x] 2. Portar el preprocesamiento OCR opcional a Rust con presupuesto compartido.
 - [x] 3. Analizar bloques con selección contextual acotada por documento.
-- [ ] 4. Entregar inspección local con ubicaciones y cobertura.
+- [x] 4. Entregar inspección local con ubicaciones y cobertura.
 - [ ] 5. Entrenar y evaluar m7 en el laboratorio privado.
 
 ## Entrega, privacidad y recursos
@@ -37,7 +37,7 @@ R-13 y R-18 ya están integradas. Mantener OCR v1 y p6n + m5 como referencias. L
 
 Referencias de [OCR](research/ocr.md) y [detección](research/inyecciones.md).
 
-## Ampliaciones propuestas · Sin historia aprobada
+## Ampliaciones y experimentos
 
 - [x] OCR v3. Probar orientación, inclinación, iluminación, contraste y columnas con el lector v1. Identificar las principales sustituciones de v2 en palabras con tildes.
 - [ ] Comprobar la causa de las confusiones de glifos y validar el preprocesamiento con documentos reales antes de recomendarlo por defecto.
@@ -45,8 +45,8 @@ Referencias de [OCR](research/ocr.md) y [detección](research/inyecciones.md).
 - [ ] Estudiar JBIG2, CCITT, JPEG 2000, EMF/WMF e imágenes en línea de PDF con límites de recursos. Comparar texto visible y capa OCR.
 - [ ] Detector m7. Evaluar instrucciones entre secciones, suplantación, solicitudes de divulgación e instrucciones en imágenes. Ampliar análisis contextual a tablas, JSON y bloques de código con controles de falsos positivos.
 - [x] Probar tres reducciones de vocabulario y comparar decisiones, tiempo y memoria con m5.
-- [ ] Validar m5-frec en muestras independientes, incluidas otras escrituras. Investigar destilación y cuantización determinista. Rechazar variantes que cambien las decisiones según el lote.
-- [ ] Diseñar `tamiz inspect` con hallazgos por página o celda, cobertura parcial, modelos usados, contenido omitido y políticas de revisión o bloqueo.
+- [ ] Ampliar la validación de m5-frec con positivos en otras escrituras. Investigar destilación y cuantización determinista. Rechazar variantes que cambien las decisiones según el lote.
+- [x] Diseñar `tamiz inspect` con hallazgos por página o celda, cobertura parcial, modelos usados, contenido omitido y políticas de revisión o bloqueo.
 - [ ] Evaluar detección local de datos personales y secretos, campos permitidos, vista previa y aprobación humana. La opción `redact` actual solo trata firmas de inyección.
 - [ ] Valorar inspección estática de enlaces, macros y contenido activo sin ejecutarlos ni abrir conexiones.
 - [ ] Dejar para una evaluación posterior códigos QR y barras, escritura manuscrita y fórmulas matemáticas.

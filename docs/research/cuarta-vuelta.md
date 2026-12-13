@@ -17,3 +17,7 @@ En los 32 DOCX sintéticos de desarrollo, Rust recuperó 155/160 campos frente a
 ## 3. R-20 · Bloques
 
 Cada unidad conserva ventanas de 100 palabras con paso 50. El detector lineal procesa juntas todas las ventanas. El contexto recibe hasta 32 por documento, por nota y después por posición. Si falla el segundo modelo se descartan sus marcas y decide el lineal. Se cuenta el truncamiento a 254 piezas. La extracción habitual sigue pasando la prosa conjunta como una unidad para preservar su comportamiento.
+
+## 4. R-21 · Inspección
+
+`inspect` usa las firmas del documento entero y clasifica por unidad sin duplicar la inferencia. Las coordenadas de tabla corresponden al contenido extraído. Las etiquetas globales pueden abarcar varias unidades. La cobertura se refiere a lo que entregan los parsers y no certifica que todo el archivo sea legible. Se verifican determinismo, ausencia de texto y ruta, error de apertura, bloqueo y recuento de 300 hallazgos con límite de 256.

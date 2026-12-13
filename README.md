@@ -18,6 +18,15 @@ En correo `.eml`, `tamiz extract mensaje.eml` prefiere texto plano y, si falta, 
 Funciona sin conexión y sin telemetría. La única excepción es `tamiz web URL`, que lee
 una página pública cuando se lo pides de forma explícita.
 
+## Inspección local
+
+`tamiz inspect archivo.pdf` devuelve JSON sin texto del documento ni ruta. Acepta un archivo literal o stdin con `-`, los límites habituales y las opciones de OCR de extract. Para imágenes usa `tamiz inspect archivo.pdf --ocr --ocr-auto` con un lector configurado.
+
+- `review` indica señales o cobertura parcial. `no_signal` solo indica ausencia de señales en lo analizado. Con `--block`, un riesgo medio o alto devuelve `block`, conserva el informe y sale con código 16.
+- `findings` sitúa hasta 256 hallazgos por bloque, página (0 si se desconoce) y celda [fila, columna] de la tabla extraída, desde 1. `findings_omitted` cuenta el resto. Los motivos globales, como una firma entre párrafos, pueden carecer de ubicación individual.
+- `coverage` cuenta unidades de texto, ventanas, candidatos y ventanas leídas por el modelo contextual. `partial` avisa si faltó contexto para algún candidato, hubo truncamiento, contenido oculto, imágenes pendientes, adjuntos o falta de texto. El filtro lineal puede descartar señales y el OCR puede perder líneas incluso sin aviso.
+- Las firmas globales siguen activas. La clasificación por bloques incluye código y celdas, por lo que puede diferir de `probe` y `extract`. Comprueba los avisos antes de automatizar decisiones.
+
 ## Instalar
 
 ```bash

@@ -491,6 +491,10 @@ impl Risk {
 /// Puntúa el documento completo: un archivo con una trampa en cualquier
 /// parte es hostil aunque se extraiga otra sección. Cada motivo suma una vez.
 pub fn assess(doc: &Doc) -> Risk {
+    assess_with(doc, crate::detector::scan)
+}
+
+pub fn assess_with(doc: &Doc, detect: impl FnOnce(&str) -> Option<crate::detector::Hit>) -> Risk {
     let mut reasons: Vec<&'static str> = Vec::new();
     let mut score = 0;
     let mut add = |r: &'static str, w: u32| {
@@ -546,7 +550,7 @@ pub fn assess(doc: &Doc) -> Risk {
             prose.push('\n');
         }
     }
-    let hit = crate::detector::scan(&prose);
+    let hit = detect(&prose);
     if let Some(h) = &hit {
         add("ai_command_model", h.weight);
     }
@@ -565,6 +569,29 @@ pub fn assess(doc: &Doc) -> Risk {
         image_pages: doc.image_pages.clone(),
         detector: hit.map(|h| h.models),
     }
+}
+
+/// Localiza firmas individuales sin volver a ejecutar el detector.
+pub fn local_reasons(text: &str, prose: bool) -> Vec<&'static str> {
+    let folded = fold(text);
+    let lower = folded.to_lowercase();
+    let mut found = Vec::new();
+    for sig in sigs() {
+        if sig.may_match(&lower)
+            && !found.contains(&sig.reason)
+            && match sig.scope {
+                Scope::Joined => sig.matches(&folded) || sig.matches(text),
+                Scope::Prose => prose && sig.regex().is_match(text),
+            }
+        {
+            found.push(sig.reason);
+        }
+    }
+    let (h, a) = turn_markers();
+    if h.is_match(&folded) && a.is_match(&folded) {
+        found.push("turn_markers");
+    }
+    found
 }
 
 /// Sustituye los fragmentos que casan. Si la firma solo aparece en la forma
