@@ -1,5 +1,7 @@
 # R-13 · OCR embebido: resultado de la prueba
 
+> [Tercera vuelta del 13 de diciembre](tercera-vuelta.md). Este documento conserva las decisiones históricas previas a la integración y sus mediciones.
+
 Fecha: 2026-12-11. **Decisión: viable, con un lector propio en Rust. Aún no está en tamiz**:
 faltan las comprobaciones del final y la orden de incorporarlo.
 

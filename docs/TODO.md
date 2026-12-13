@@ -1,0 +1,63 @@
+# Tamiz · Tareas pendientes
+
+Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://github.com/JOSE94M/tamiz/pull/24) está en borrador con dos comprobaciones en verde. No había incidencias abiertas en GitHub. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
+
+## Entrega, privacidad y recursos
+
+- [ ] Revisar los cambios de contrato de la PR #24 con clientes existentes, especialmente las etiquetas MCP, los diagnósticos, las muestras JSON y los filtros XLSX. Tras aprobarla, fusionar y comprobar qué binario usan la CLI y MCP.
+- [ ] XLS y ODS. Probar filas y columnas ocultas con marcadores ficticios. Excluirlas antes de buscar, comparar o exportar. Señalar cuándo no se puede comprobar la visibilidad.
+- [ ] Comprobar qué retienen y reenvían los clientes MCP con datos ficticios. Incluir claves JSON, nombres de hojas y registros de errores. Documentar la configuración por cliente.
+- [ ] Revisar dependencias con Cargo Audit, incluido el estado de ttf-parser, rustls, webpki-roots y rusqlite. Registrar resultados y probar las actualizaciones necesarias.
+- [ ] Aislar el incremento de memoria de PDF y HTML frente a la base histórica. Comparar revisiones en el mismo equipo y medir por separado los modelos. Conservar la base.
+- [ ] Medir memoria, CPU, cancelación, hijos y descriptores con varias instancias. Antes de ofrecer un servicio compartido, fijar cuota global y cola acotada en el supervisor.
+- [ ] Validar los límites de memoria fuera de Linux antes de prometer soporte en otras plataformas.
+
+Consultar la [revisión de privacidad](research/revision-tamiz.md) y el [registro de cobertura](research/coverage-ledger.json) antes de repetir pruebas. La PR ya corrige las rutas y consultas identificadas, las celdas ocultas de XLSX y la limpieza de temporales nuevos en los tests de modelos.
+
+## OCR y detector · Evaluación
+
+R-13 y R-18 ya están integradas. Mantener OCR v1 y p6n + m5 como referencias. La [tercera vuelta](research/tercera-vuelta.md) se ejecutó en tamiz-modelos con pesos existentes. Las variantes son experimentales y no cambian los valores por defecto.
+
+- [ ] Preparar un examen independiente con escaneos auténticos, fotos de móvil, tablas, importes, tildes y ñ. Separar entrenamiento y evaluación por documento y procedencia.
+- [x] Probar textos de 650 a 5.855 palabras, mezcla de idiomas y controles por parejas. Comparar análisis conjunto y por bloques.
+- [ ] Ampliar el examen de amenazas con documentos largos, fragmentos de más de 80 palabras, varios idiomas, autores distintos y ejemplos legítimos difíciles. Medir detección y falsas alarmas por separado.
+- [ ] Validar OCR y detector en otra CPU física. Comparar salida byte a byte, tiempos y memoria con distintos números de hilos.
+- [x] Medir qué candidatos pierde el primer filtro del detector y cuántos quedan fuera del límite de 32 fragmentos. Comparar con el modelo contextual aislado.
+- [x] Medir la carga de m5 y su tokenizador por solicitud MCP. Comparar con inferencia residente.
+- [ ] Validar limpieza de memoria, cancelación y aislamiento antes de reutilizar un proceso entre clientes.
+- [ ] Revisar licencias, distribución, versiones y hashes de los pesos antes de publicarlos o incorporarlos al binario.
+
+Referencias de [OCR](research/ocr.md) y [detección](research/inyecciones.md).
+
+## Ampliaciones propuestas · Sin historia aprobada
+
+- [x] OCR v3. Probar orientación, inclinación, iluminación, contraste y columnas con el lector v1. Identificar las principales sustituciones de v2 en palabras con tildes.
+- [ ] Comprobar la causa de las confusiones de glifos y validar el preprocesamiento con documentos reales antes de portarlo a Rust.
+- [ ] Medir exactitud por campo en tablas, importes, decimales y referencias. Indicar regiones dudosas y líneas descartadas sin exponer texto sensible.
+- [ ] Estudiar JBIG2, CCITT, JPEG 2000, EMF/WMF e imágenes en línea de PDF con límites de recursos. Comparar texto visible y capa OCR.
+- [ ] Detector m7. Evaluar instrucciones entre secciones, suplantación, solicitudes de divulgación e instrucciones en imágenes. Ampliar análisis contextual a tablas, JSON y bloques de código con controles de falsos positivos.
+- [x] Probar tres reducciones de vocabulario y comparar decisiones, tiempo y memoria con m5.
+- [ ] Validar m5-frec en muestras independientes, incluidas otras escrituras. Investigar destilación y cuantización determinista. Rechazar variantes que cambien las decisiones según el lote.
+- [ ] Diseñar `tamiz inspect` con hallazgos por página o celda, cobertura parcial, modelos usados, contenido omitido y políticas de revisión o bloqueo.
+- [ ] Evaluar detección local de datos personales y secretos, campos permitidos, vista previa y aprobación humana. La opción `redact` actual solo trata firmas de inyección.
+- [ ] Valorar inspección estática de enlaces, macros y contenido activo sin ejecutarlos ni abrir conexiones.
+- [ ] Dejar para una evaluación posterior códigos QR y barras, escritura manuscrita y fórmulas matemáticas.
+
+## Formatos y compatibilidad
+
+- [ ] Medir [diff](DIFF.md) con parejas reales de DOCX, XLSX y PDF. Validar altas, bajas, cambios y omisiones frente a una revisión manual.
+- [ ] Revisar los [límites conocidos](REVISION.md#límites-conocidos) de PDF, incluidas capas OCR con sellos, flujos dañados, adjuntos, recortes y tablas entre páginas.
+- [ ] Evaluar contraste y texto oculto en HTML, DOCX y PPTX, imágenes sin avisar, cabeceras, pies y notas. Validar porcentajes y ceros iniciales en XLS y ODS.
+
+## Producto · Hipótesis comerciales
+
+- [ ] Validar [tarifas y márgenes](research/revision-tamiz.md) con diez entrevistas, tres demostraciones y pilotos de pago. Medir ahorro, errores críticos y coste de soporte antes de construir una interfaz.
+- [ ] Si se valida, definir salida estructurada de cambios con trazabilidad, decimales exactos, perfiles de proveedor y exportación aprobada al ERP.
+- [ ] Contrastar la alternativa de [revisión de expedientes](research/mercado-tamiz.md) y la de inspección local para IA. Evaluar escritorio, integración y licencias según el comprador.
+- [ ] Antes de distribuir, verificar instalación y actualizaciones, licencias y soporte. Si se aloja el servicio, definir aislamiento, borrado y retención por cliente.
+
+## Aplazado por decisión previa
+
+- [ ] Windows. Reproducir W-02, W-03 y los demás casos W de la [revisión externa](REVISION.md#pendiente-sin-historia-abierta) cuando se solicite.
+- [ ] R-12, análisis de repositorios y ampliaciones de MCP o SQLite. Retomar únicamente con demanda demostrada.
+- [ ] **R-02, última en la cola.** Clasificar el pico de memoria instrumentado según la [guía de fuzzing](../fuzz/README.md). Completar prueba corta y 30 minutos por objetivo para PDF, DOCX, PPTX, hojas, EPUB, HTML, datos y texto. Guardar revisión, duración y resultado de cada campaña.

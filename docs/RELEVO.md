@@ -1,5 +1,9 @@
 # Relevo para Claude · 2026-12-12
 
+[Lista consolidada de pendientes y propuestas](TODO.md) · Revisada el 13 de diciembre de 2026.
+
+[Tercera vuelta de OCR y detector](research/tercera-vuelta.md). Prototipos en `~/PROYECTOS/tamiz-modelos/tercera-vuelta/`. Perfil experimental m5-frec verificado, sin activar en la instalación. Validar en otra CPU y con documentos independientes antes de cambiar los valores predeterminados.
+
 **Estado.** La PR #1 está fusionada en `master` (`adf550a`, 2026-12-10) con todos los
 entregables anteriores. Parte de `master` en una rama nueva. Ejecuta `git status -sb` y
 `git log -5 --oneline` antes de editar. No tocar `.codex/` ni `docs/research/mcp.md`:

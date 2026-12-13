@@ -1,5 +1,7 @@
 # Detector de órdenes a una IA: especificación y primera prueba
 
+> [Tercera vuelta del 13 de diciembre](tercera-vuelta.md). Este documento conserva las decisiones históricas previas a la integración y sus mediciones.
+
 Fecha: 2026-12-11; segunda vuelta, 2026-12-12. **Prueba, no incorporada a tamiz.** Complementa las firmas de `src/risk.rs`,
 que van por patrones y solo cubren castellano e inglés.
 
