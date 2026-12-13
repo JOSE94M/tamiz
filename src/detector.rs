@@ -127,7 +127,7 @@ pub struct Pairs {
     pub flagged: Vec<usize>,
 }
 
-pub fn scan_pairs(doc: &crate::Doc, primary: &mut Scan, marked: &[usize]) -> Pairs {
+pub fn scan_pairs(doc: &crate::doc::Doc, primary: &mut Scan, marked: &[usize]) -> Pairs {
     use crate::doc::Block;
     const MAX_PAIRS: usize = 256;
     const PAIR_HIT: f32 = 0.999;
