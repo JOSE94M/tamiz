@@ -43,12 +43,24 @@ Con `inspect --deep` el filtro admite más candidatos para el modelo contextual 
 
 En ese modo, si queda presupuesto, también se evalúan dos párrafos contiguos de la misma página como una unidad. Se excluyen tablas, código, listas, títulos y parejas con un positivo contextual individual. La comprobación adicional admite hasta 256 pares de 100 palabras y 8.192 bytes en conjunto por par. Una pareja debe alcanzar −3 en el filtro y 0,999 en el modelo contextual, sin truncamiento. Es una pista de peso 1 que por sí sola pide revisión. Las firmas y las ventanas individuales mantienen sus umbrales y tienen prioridad.
 
+Los cálculos contextuales idénticos se reutilizan solo durante la misma pasada de un archivo. La cobertura cuenta las ventanas atendidas, aunque el modelo haya calculado el resultado una sola vez.
+
 Los hallazgos conjuntos indican `block` y `block_end` inclusivos. En `coverage`, los recuentos `windows`, `candidates` y `contextual` incluyen los pares. `pairs`, `pair_candidates` y `pair_contextual` detallan ese subconjunto. `pairs_omitted` cuenta los pares elegibles descartados por el límite de 256. Si se alcanza el tope de 32 ventanas contextuales y quedan candidatos, la cobertura es parcial.
 
 - `no_signal` solo indica ausencia de señales en lo analizado.
 - `findings` sitúa hasta 256 hallazgos por bloque, página (0 si se desconoce) y celda [fila, columna] de la tabla extraída, desde 1. `findings_omitted` cuenta el resto. Los motivos globales, como una firma entre párrafos, pueden carecer de ubicación individual.
 - `coverage` cuenta unidades de texto, ventanas, candidatos y ventanas leídas por el modelo contextual. `partial` avisa si faltó contexto para algún candidato, hubo truncamiento, contenido oculto, imágenes pendientes, adjuntos o falta de texto. El filtro lineal puede descartar señales y el OCR puede perder líneas incluso sin aviso.
 - Las firmas globales siguen activas. La clasificación por bloques incluye código y celdas, por lo que puede diferir de `probe` y `extract`. Comprueba los avisos antes de automatizar decisiones.
+
+### Localizar campos de documentos españoles
+
+`tamiz inspect factura.pdf --ocr --ocr-document invoice --fields` localiza referencias con etiqueta (ref., referencia, factura o expediente), fechas de calendario día/mes/año con año de cuatro cifras y números con coma decimal. Considera dos decimales un posible importe, incluso sin divisa. Unidades, porcentajes y OCR defectuoso pueden confundirlo. Se admite punto de millares. No corrige cifras.
+
+En JSON, `fields` contiene hasta 256 posiciones por archivo con `kind`, `block`, `unit` y `cell` desde 1, e intervalo de bytes UTF-8 `[start,end)` desde 0 en el texto de la unidad inspeccionada. No son posiciones del fichero original. `fields_omitted` cuenta el exceso. HTML muestra totales. No se incluyen valores ni se cambia el análisis de riesgo.
+
+### Comparar señales de imagen y texto
+
+`tamiz inspect archivo.pdf --ocr --policy block` también intenta leer los píxeles de los escaneos con capa OCR preexistente. Se aplican los mismos topes y política. En `extract` se sigue aprovechando la capa existente. Cada hallazgo de inspect lleva `source` (text, image o mixed). Con OCR, `layers` compara motivos de riesgo por página con imagen leída o para todo el DOCX (página 0). Informa de los exclusivos de imagen, exclusivos de texto y compartidos, hasta 256 ámbitos con señales. `has_text` indica si había texto independiente comparable. Las tablas mixtas de Word, los pares y los bloques multipágina no aportan motivos al contraste. Se inspeccionan igualmente. Este contraste no verifica la igualdad literal de las capas.
 
 ## Instalar
 
@@ -378,13 +390,3 @@ cifrados, escaneados). Se regeneran con `tests/fixtures/pdf_fixtures.py`.
   imágenes»). No lee JBIG2, CCITT, JPEG 2000 ni EMF/WMF, ni imágenes en línea de PDF; la letra
   manuscrita y las fotos con texto inclinado salen mal. Sin el modelo, con código 10, pasar antes `ocrmypdf`. La capa OCR de un
   escaneado se lee (`ocr_layer` en `probe`); puede no coincidir con la imagen.
-
-### Localizar campos de documentos españoles
-
-`tamiz inspect factura.pdf --ocr --ocr-document invoice --fields` localiza referencias con etiqueta (ref., referencia, factura o expediente), fechas de calendario día/mes/año con año de cuatro cifras y números con coma decimal. Considera dos decimales un posible importe, incluso sin divisa. Unidades, porcentajes y OCR defectuoso pueden confundirlo. Se admite punto de millares. No corrige cifras.
-
-En JSON, `fields` contiene hasta 256 posiciones por archivo con `kind`, `block`, `unit` y `cell` desde 1, e intervalo de bytes UTF-8 `[start,end)` desde 0 en el texto de la unidad inspeccionada. No son posiciones del fichero original. `fields_omitted` cuenta el exceso. HTML muestra totales. No se incluyen valores ni se cambia el análisis de riesgo.
-
-### Comparar señales de imagen y texto
-
-`tamiz inspect archivo.pdf --ocr --policy block` también intenta leer los píxeles de los escaneos con capa OCR preexistente. Se aplican los mismos topes y política. En `extract` se sigue aprovechando la capa existente. Cada hallazgo de inspect lleva `source` (text, image o mixed). Con OCR, `layers` compara motivos de riesgo por página con imagen leída o para todo el DOCX (página 0). Informa de los exclusivos de imagen, exclusivos de texto y compartidos, hasta 256 ámbitos con señales. `has_text` indica si había texto independiente comparable. Las tablas mixtas de Word, los pares y los bloques multipágina no aportan motivos al contraste. Se inspeccionan igualmente. Este contraste no verifica la igualdad literal de las capas.

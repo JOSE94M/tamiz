@@ -12,13 +12,13 @@ Banco de desarrollo de 32 DOCX sintéticos en español, con dos tipos, cuatro fu
 
 `inspect --fields` recorre las mismas unidades visibles después de analizar el riesgo. Mantiene los valores dentro del documento. Pruebas de UTF-8 con Ñ, miles, decimales, años bisiestos, fecha imposible, separadores mal formados y 260 referencias con informe limitado a 256. Una coincidencia de formato no verifica el valor ni su significado contable. Los errores O/0 siguen siendo ambiguos.
 
+### Contraste con el banco
+
+El primer localizador recuperó 141/192. En cuatro fotos confundía una fecha detrás de una etiqueta con una referencia. Tras priorizar formatos completos recupera los 145 valores exactos que entrega el OCR, incluidos 64/64 fechas, 73/96 importes y 8/32 referencias. De 159 ubicaciones, 14 corresponden a referencias con la letra O en lugar de cero. No se sustituyen automáticamente. El banco privado conserva las dos pasadas y comprueba los intervalos UTF-8 contra la extracción.
+
 ## R-30 · Criterio previo
 
 Se conservará m5 salvo mejora de detección en el examen fragmentado (más de 495/737) sin aumentar falsas alarmas (8/519, 4/241 de control) ni empeorar la validación. Los 242 fallos motivan el ensayo pero se excluyen del ajuste. Mantener los umbrales de R-27.
-
-## Contraste R-29 con el banco
-
-El primer localizador recuperó 141/192. En cuatro fotos confundía una fecha detrás de una etiqueta con una referencia. Tras priorizar formatos completos recupera los 145 valores exactos que entrega el OCR, incluidos 64/64 fechas, 73/96 importes y 8/32 referencias. De 159 ubicaciones, 14 corresponden a referencias con la letra O en lugar de cero. No se sustituyen automáticamente. El banco privado conserva las dos pasadas y comprueba los intervalos UTF-8 contra la extracción.
 
 ## R-30 · Entrenamiento local de m9
 
@@ -45,3 +45,28 @@ Los parsers conservan el origen por bloque. La comparación agrupa motivos indiv
 Pruebas con lector local y PDF de control. Una capa de texto inocua superpuesta a la imagen ya no impide que inspect detecte su orden y bloquee con la política de riesgo medio. Con una sola lectura disponible las otras dos imágenes constan sin leer. Las etiquetas escritas por el autor no crean procedencia de imagen. Las ocho pruebas OCR con pesos pasaron.
 
 La prueba de presión a 32 MiB reprodujo un error interno al crear el segundo temporizador. Se confirmó ENOMEM en la reserva de la pila del hilo. Si no se puede arrancar el vigilante, se interrumpe el proceso con el error de recursos 13. La prueba se mantuvo sin relajar su límite.
+
+## R-32 · Memoria y tiempo
+
+Se libera el mapeo de los pesos una vez cargados los tensores de CPU y antes de construir el tokenizador. Cada pasada contextual conserva temporalmente las puntuaciones de ventanas idénticas con su indicador de truncamiento. No se comparten entre documentos ni entre pasadas. Se conserva la cuota de 32 y la cobertura cuenta ventanas analizadas, aunque se reutilice el cálculo.
+
+Comparación del binario conservado antes de R-28 con el de la séptima vuelta. Procesos CLI completos con p6n y m5 en esta máquina, tres repeticiones intercaladas por variante y caso. Las medianas de RSS se expresan en KiB.
+
+| Caso | Tiempo anterior | Tiempo actual | RSS anterior | RSS actual |
+|---|---:|---:|---:|---:|
+| 32 párrafos repetidos | 1,623 s | 0,888 s | 1.274.696 | 930.732 |
+| 32 párrafos distintos | 1,679 s | 1,649 s | 1.274.640 | 930.676 |
+
+Ambos casos dieron JSON idéntico byte a byte. El pico bajó aproximadamente un 27 %. La ganancia de tiempo del 45 % se limita al caso repetitivo. La diferencia del 1,8 % con párrafos distintos es demasiado pequeña para atribuirla al cambio. No se ajustó el límite de memoria ni se cambió de modelo.
+
+### Banco general y coste pendiente
+
+Se descartó una variante adicional que evitaba copiar algunas cadenas en `risk::fold`. Con ella el pico de RSS en la extracción del PDF grande llegó a superar en un 10,8 % el del binario anterior. Al retirarla y repetir cinco parejas intercaladas, pasó de 28.840 a 30.940 KiB (+7,3 %), con la misma salida y tiempos mínimos de 0,393 y 0,392 segundos. Son comparaciones de binarios completos. No aíslan el efecto de una única función.
+
+El banco final `TAMIZ_MODELOS= python3 -I scripts/bench.py --compare` completó 14 casos y devolvió 1. Sin alertas de tiempo. Persisten cuatro de RSS frente a la referencia histórica, PDF completo (+23 %), PDF limitado a 60.000 y 2.000 tokens (+12 % en ambos) y HTML de 5 MB (+12 %). El binario anterior también superó la referencia de memoria en estos casos en la comparación intercalada. Se mantienen los umbrales y la referencia. Los 14 cambios de salida se comparan con un contrato histórico anterior al actual.
+
+La evidencia privada se conserva en las carpetas `banco`, `m9` y `perf` de `~/PROYECTOS/tamiz-modelos/septima-vuelta/`. En particular, `r32-final.json`, `bench-final.json` e `intercalado-pdf-sin-fold.json` separan el candidato final de las pruebas intermedias.
+
+### Verificación final
+
+Pasaron formato, Clippy con y sin la característica `fuzzing` y avisos como errores, 384 pruebas ordinarias, 10 con pesos locales y dos de red aislada. Las 148 pruebas de biblioteca con `fuzzing` también pasaron. Esta ejecución adicional comparte pruebas con el binario, no es una campaña de fuzzing. La comparación histórica de rendimiento sigue abierta.

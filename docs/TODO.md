@@ -10,7 +10,9 @@ La [PR #25](https://github.com/JOSE94M/tamiz/pull/25) en borrador parte de la [P
 - [x] Contrastar m9 y m5 con el protocolo congelado de R-27. Se conserva m5 por las falsas alarmas.
 - [ ] Sol ligero. Preparar positivos de entrenamiento difíciles con cortes naturales y ejemplos benignos independientes. Astra medio decidirá si compensa otro ajuste tras revisar los errores y la procedencia.
 - [x] R-31. Contrastar imágenes y texto en la inspección de amenazas.
-- [ ] R-32. Medir y reducir memoria y tiempo de inferencia.
+- [x] R-32. Medir y reducir memoria y tiempo de inferencia.
+- [ ] Sol ligero. Ampliar controles de PDF con capas discrepantes y casos DOCX con tablas mixtas. Astra medio revisará si procede comparar texto literal además de motivos.
+- [ ] Sol ligero. Repetir las mediciones de PDF y HTML en la misma máquina con la referencia intacta. Astra medio debe aislar el origen de la memoria adicional sin reducir cobertura.
 - [ ] Sol ligero. Validar en facturas y contratos reales autorizados con transcripción independiente. La otra CPU sigue aplazada.
 
 ## Sexta vuelta · [Precisión y resultados](research/sexta-vuelta.md)

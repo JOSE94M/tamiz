@@ -6,6 +6,21 @@
   "prior": "../AUDITORIA.md",
   "report": "revision-tamiz.md",
   "method": "git diff f78944e HEAD, lectura estática y metadatos locales",
+  "seventh_round": {
+    "date": "2026-12-13",
+    "baseline": "41a0282",
+    "branch": "codex/r32-inferencia",
+    "scope": "Revisión puntual de R-28 a R-32 en la CLI local",
+    "checks": [
+      "Los perfiles se excluyen entre sí y reutilizan el presupuesto de lectura.",
+      "Los campos se limitan a 256 por archivo. JSON conserva ubicaciones y HTML solo cantidades.",
+      "Procedencia de imagen asignada por el parser, sin confiar en marcadores del documento. Pruebas con capa PDF divergente y presupuesto de una imagen.",
+      "Error 13 al fallar el inicio del temporizador por falta de memoria. Prueba de presión de 32 MiB sin modificar.",
+      "Las puntuaciones se conservan solo por pasada, distinguen mayúsculas y no guardan fallos. Contraste de salida con m5 en ventanas repetidas y distintas."
+    ],
+    "limitations": "Comparación de motivos, no de contenido literal. Sin verificación en otra CPU ni validación OCR independiente en documentos comerciales.",
+    "report": "septima-vuelta.md"
+  },
   "sixth_round": {
     "date": "2026-12-13",
     "baseline": "1e13409",

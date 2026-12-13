@@ -71,6 +71,15 @@ Conservar localmente corpus, pesos, textos de detección, originales de OCR y tr
 
 Cada relevo indica revisión y condiciones de ejecución, rutas de artefactos, verificaciones y resultados, incertidumbres, decisión y primer paso reproducible. Una línea que cambie el contrato se convierte en historia R-NN antes de integrarse y actualiza la documentación que le corresponda.
 
+## Continuación de la séptima vuelta
+
+Leer la [medición](research/septima-vuelta.md) y el [TODO](TODO.md). El laboratorio privado conserva `septima-vuelta/banco`, `m9` y `perf`. No versionar documentos, pesos ni transcripciones.
+
+1. GPT-6.2 Sol ligero prepara un banco independiente autorizado de facturas y contratos reales, registra procedencia y separa originales por emisor. Ejecuta las cuatro lecturas compatibles por separado y compara campos por tipo, incluidas las confusiones entre O y 0. Entrega recuentos por formato y diseño.
+2. Sol ligero selecciona textos de entrenamiento por baja puntuación real, longitud y cortes naturales. Excluye duplicados de todas las reservas y entrega la distribución antes de entrenar. Astra medio decide si los datos justifican otro candidato. Mantener m5 si aumentan las falsas alarmas.
+3. Sol ligero prepara pruebas de capas OCR con señales coincidentes, divergentes y ausentes. Sonnet 5.5 puede mantener pruebas y documentación. Astra medio revisa políticas y cambios de procedencia. En Claude, reservar Opus 5.5 para rediseños excepcionales.
+4. Sol ligero repite el banco intercalado con informes largos y lotes. Registrar RSS, tiempo y diferencias de salida. Mantener la otra CPU aplazada.
+
 ## Punto de partida tras la sexta vuelta
 
 Leer los [resultados](research/sexta-vuelta.md) y el [TODO](TODO.md). Los comandos de reproducción y los hashes están en las carpetas privadas `ocr`, `detector` y `pares` de `~/PROYECTOS/tamiz-modelos/sexta-vuelta/`. En el próximo banco conservar como controles la lectura por filas, la lectura automática y el modo de foto. Comparar el detector por separado de las firmas. En `inspect --deep` distinguir hallazgos individuales de intervalos con `block_end`. Los controles anteriores siguen siendo útiles para detectar regresiones, pero ya sirvieron para elegir variantes.

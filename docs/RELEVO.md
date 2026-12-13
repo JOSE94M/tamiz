@@ -2,6 +2,8 @@
 
 [Lista consolidada de pendientes y propuestas](TODO.md) · Revisada el 13 de diciembre de 2026.
 
+[Séptima vuelta](research/septima-vuelta.md) local en `codex/r32-inferencia`, sobre la [PR #26](https://github.com/JOSE94M/tamiz/pull/26) de la sexta fase. R-28 y R-29 añaden perfiles documentales y ubicaciones privadas. R-30 deja m9 en el laboratorio y conserva m5. R-31 contrasta señales en imágenes y texto. R-32 reduce memoria al cargar m5 y evita repetir inferencias idénticas. Consultar [TODO](TODO.md) y [reparto por modelo](EJECUCION.md). Ningún peso nuevo activado.
+
 [Sexta vuelta](research/sexta-vuelta.md) en `codex/r27-precision-detector`, sobre la PR #25 (`1e13409`). R-26 mejora el orden de columnas y ofrece `--ocr-photo`. R-27 mantiene m5 a 0,98 y usa el presupuesto sobrante en `inspect --deep`. Consultar [TODO](TODO.md) antes de abrir otra rama. Mantener las descargas y la preparación de datos en Sol ligero.
 
 [Quinta vuelta](research/quinta-vuelta.md) en `codex/r25-informes`. Consultar [reparto por modelo y próximos encargos](EJECUCION.md). R-22 a R-25 disponibles en esta rama. Se conserva m5, el modo profundo es opcional y la segunda CPU queda aplazada.
