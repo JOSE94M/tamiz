@@ -6,6 +6,18 @@
   "prior": "../AUDITORIA.md",
   "report": "revision-tamiz.md",
   "method": "git diff f78944e HEAD, lectura estática y metadatos locales",
+  "fourth_round": {
+    "date": "2026-12-13",
+    "baseline": "70f6f9c",
+    "ref": "5ed35c8",
+    "scope": "Revisión puntual de OCR opcional, selección por bloques e informe local",
+    "checks": [
+      "tests/inspect.rs comprueba ausencia de texto y ruta, error de apertura, bloqueo y 256 de 300 hallazgos",
+      "tests/ocr_auto.rs exige OCR explícito. passes_share_the_ink_limit comprueba el presupuesto acumulado",
+      "cpu.py del laboratorio privado comprueba 32 ventanas con 40 bloques y estabilidad a uno y ocho hilos"
+    ],
+    "limitations": "Sin segunda CPU ni escaneos auténticos. Ver cuarta-vuelta.md"
+  },
   "checks": [
     {
       "paths": [

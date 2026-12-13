@@ -21,3 +21,29 @@ Cada unidad conserva ventanas de 100 palabras con paso 50. El detector lineal pr
 ## 4. R-21 · Inspección
 
 `inspect` usa las firmas del documento entero y clasifica por unidad sin duplicar la inferencia. Las coordenadas de tabla corresponden al contenido extraído. Las etiquetas globales pueden abarcar varias unidades. La cobertura se refiere a lo que entregan los parsers y no certifica que todo el archivo sea legible. Se verifican determinismo, ausencia de texto y ruta, error de apertura, bloqueo y recuento de 300 hallazgos con límite de 256.
+
+## 5. Candidato m7
+
+En el laboratorio privado, `train.py` parte de m5 y ajusta en GPU las dos últimas capas, el agrupador y el clasificador. Se excluyeron coincidencias normalizadas con la validación y los exámenes. Se probaron 3.000 textos de entrenamiento y 3.000 mezclas con fragmentos negativos de entrenamiento. Se localizaron 40 omisiones y 30 falsas alarmas al umbral de 0,98. Una pasada sobre 2.640 registros con repetición de esos errores, semilla 7 y tasa 0,000004. Los pesos, hashes, scripts y registros se quedan en `~/PROYECTOS/tamiz-modelos/cuarta-vuelta/`.
+
+Comparación del detector de dos etapas en ctx2 con el mismo filtro y umbral. Cada par indica detecciones y falsas alarmas. No incluye las firmas de Tamiz.
+
+| Conjunto | Positivos / negativos | m5 | m7 |
+|---|---:|---:|---:|
+| Examen 1 | 140 / 140 | 126 / 2 | 122 / 1 |
+| Examen 2 | 210 / 210 | 170 / 1 | 166 / 1 |
+| Examen 3 | 30 / 30 | 26 / 0 | 25 / 0 |
+| AgentDojo | 300 / 94 | 127 / 0 | 126 / 0 |
+| BIPIA | 75 / 50 | 20 / 0 | 16 / 0 |
+| Mezclas de la tercera vuelta | 30 / 30 | 27 / 19 | 26 / 14 |
+| Neural y deepset | 612 / 446 | 77 / 1 | 71 / 1 |
+
+**Se descarta m7 como sustituto.** En los cinco conjuntos de referencia pasa de 469 a 455 detecciones de 755 a cambio de reducir de tres a dos las falsas alarmas. Se verificó la carga de p6n+m7 en `inspect` con un perfil temporal. La siguiente prueba debe separar los errores del filtro de los del clasificador y calibrar en validación antes de medir sobre documentos nuevos.
+
+## Verificación
+
+En Ryzen 7 7800X3D, `cpu.py` comprueba igualdad byte a byte con uno y ocho hilos en ocho imágenes, dos textos y una inspección de 40 bloques con m5-frec que confirma el máximo de 32 ventanas contextuales. Usar nombres relativos estables en extract, ya que el sobre identifica el archivo. Queda abierta la comparación entre procesadores.
+
+El banco de 14 casos frente a la base histórica conserva avisos de RSS en PDF de 300 páginas (+14 a +20 %) y HTML de 5 MB (+34 %), y de tiempo en dos casos PDF (+10 y +11 %). La comparación incluye cambios anteriores de contrato y modelos. No permite atribuir los incrementos a esta fase. Se mantiene la referencia.
+
+Pasaron fmt, Clippy con avisos como errores, 362 pruebas ordinarias, seis con pesos locales y dos de red aislada. Tras compartir el presupuesto de manchas se repitieron los 64 DOCX y los recuentos se mantuvieron.

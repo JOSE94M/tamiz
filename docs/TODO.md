@@ -8,7 +8,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 - [x] 2. Portar el preprocesamiento OCR opcional a Rust con presupuesto compartido.
 - [x] 3. Analizar bloques con selección contextual acotada por documento.
 - [x] 4. Entregar inspección local con ubicaciones y cobertura.
-- [ ] 5. Entrenar y evaluar m7 en el laboratorio privado.
+- [x] 5. Entrenar y evaluar m7 en el laboratorio privado. Descartado como sustituto por perder 14 detecciones.
 
 ## Entrega, privacidad y recursos
 
@@ -43,7 +43,7 @@ Referencias de [OCR](research/ocr.md) y [detección](research/inyecciones.md).
 - [ ] Comprobar la causa de las confusiones de glifos y validar el preprocesamiento con documentos reales antes de recomendarlo por defecto.
 - [ ] Medir exactitud por campo en tablas, importes, decimales y referencias. Indicar regiones dudosas y líneas descartadas sin exponer texto sensible.
 - [ ] Estudiar JBIG2, CCITT, JPEG 2000, EMF/WMF e imágenes en línea de PDF con límites de recursos. Comparar texto visible y capa OCR.
-- [ ] Detector m7. Evaluar instrucciones entre secciones, suplantación, solicitudes de divulgación e instrucciones en imágenes. Ampliar análisis contextual a tablas, JSON y bloques de código con controles de falsos positivos.
+- [ ] Próximo detector. Evaluar instrucciones entre secciones, suplantación, solicitudes de divulgación e instrucciones en imágenes. Medir falsos positivos de inspect en tablas, JSON y bloques de código.
 - [x] Probar tres reducciones de vocabulario y comparar decisiones, tiempo y memoria con m5.
 - [ ] Ampliar la validación de m5-frec con positivos en otras escrituras. Investigar destilación y cuantización determinista. Rechazar variantes que cambien las decisiones según el lote.
 - [x] Diseñar `tamiz inspect` con hallazgos por página o celda, cobertura parcial, modelos usados, contenido omitido y políticas de revisión o bloqueo.

@@ -2,6 +2,8 @@
 
 [Lista consolidada de pendientes y propuestas](TODO.md) · Revisada el 13 de diciembre de 2026.
 
+[Cuarta vuelta](research/cuarta-vuelta.md). R-19 a R-21 en `codex/r21-inspect`. OCR automático opcional e inspección por bloques. Se conserva m5. Pendientes otra CPU física y escaneos auténticos.
+
 [Tercera vuelta de OCR y detector](research/tercera-vuelta.md). Prototipos en `~/PROYECTOS/tamiz-modelos/tercera-vuelta/`. Perfil experimental m5-frec verificado, sin activar en la instalación. Validar en otra CPU y con documentos independientes antes de cambiar los valores predeterminados.
 
 **Estado.** La PR #1 está fusionada en `master` (`adf550a`, 2026-12-10) con todos los
