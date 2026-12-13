@@ -663,6 +663,7 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-20 · Detector por bloques | Implementado, 2026-12-13. Ventanas por unidad y límite contextual por documento. | Medir en documentos reales. |
 | R-21 · Inspección local | Implementada, 2026-12-13. Informe JSON y bloqueo opcional. | Validar falsos positivos en tablas y código. |
 | R-22 · Inspección profunda | Implementada. Selección opcional −5 y tope global 32. | [Medición](research/quinta-vuelta.md). |
+| R-23 · OCR con lectura original | Implementada y probada con nueve imágenes reales. | [Medición](research/quinta-vuelta.md). Pendientes contratos y facturas. |
 
 **Revisión externa desde Windows, 2026-12-11:** tandas 1, 2 y 3 corregidas. Después, aviso de texto que apenas se ve, firma de texto dirigido a una IA y sobre en toda extracción (`--bare` lo quita, para programas); queda lo propio de Windows. Detalle y límites, en [REVISION.md](REVISION.md).
 

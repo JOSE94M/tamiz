@@ -51,7 +51,7 @@
         "--ocr": {"type": "bool", "desc": "read the text of detected images (PDF, DOCX, PPTX, scanned pages) with the local reader, model role `ocr` (exit 2 if none); the text goes where the image was, as `[imagen p.N, OCR] lines`, and is screened for risk like any text; low-confidence lines are dropped; ~0.03 s per image plus ~0.05 s per line of text; an image over the pixel, ink or text limits, with no legible text, or in an unsupported format (JBIG2, CCITT, JPEG 2000, EMF, PDF filters other than Flate/LZW/ASCII85/DCT), stays in UNREAD_IMAGES; the same image is read once; with --pages only those pages are read"},
         "--ocr-max-images": {"type": "int", "default": 20, "desc": "with --ocr: images read per file at most; the rest stay in UNREAD_IMAGES"},
         "--ocr-threads": {"type": "int", "default": 2, "range": "1..64", "desc": "with --ocr: reader threads; the output does not depend on them"},
-        "--ocr-auto": {"type":"bool","default":false,"desc":"requires --ocr, experimental lighting, rotation and columns"},
+        "--ocr-auto": {"type":"bool","default":false,"desc":"requires --ocr, experimental lighting, rotation and columns with original reading as fallback"},
         "--page-marks": {"type": "bool", "desc": "insert [p.N] line when the page/slide changes (paginated formats) to cite exact pages; [p.N-M] before a block that spans pages"},
         "--on-injection": {"enum": ["tag", "redact", "block"], "default": "tag", "desc": "tag=mark risk; redact=replace matched injection signatures with [REDACTED_SUSPECT_PAYLOAD] (personal data is not anonymized); block=exit 16 if risk>=medium"},
         "--max-file-mb": {"type": "int", "default": 256},

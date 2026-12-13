@@ -1,11 +1,16 @@
 //! R-19. Se estima el ángulo en una cuadrícula pequeña y se remuestrea una sola vez.
 use super::{Budget, Gray, Reader};
 
-fn correct(mut g: Gray) -> Result<Gray, String> {
-    let (w, h) = (g.w, g.h);
+fn check(w: usize, h: usize) -> Result<(), String> {
     if w.max(h) > 8192 || w * h > 12_000_000 {
         return Err("auto OCR input limit".into());
     }
+    Ok(())
+}
+
+fn correct(mut g: Gray) -> Result<Gray, String> {
+    let (w, h) = (g.w, g.h);
+    check(w, h)?;
     let step = w.max(h).div_ceil(400);
     let stride = w.div_ceil(step);
     let mut bg = vec![0f32; stride * h.div_ceil(step)];
@@ -116,8 +121,38 @@ fn gutter(g: &Gray) -> Option<usize> {
 }
 
 pub(super) fn read(reader: &Reader, g: Gray, threads: usize) -> Result<Vec<String>, String> {
-    let mut page = correct(g)?;
+    check(g.w, g.h)?;
     let mut left = Budget::new();
+    let original = reader.read(&g, threads, &mut left)?;
+    let corrected = correct(g).and_then(|page| orient(reader, page, threads, &mut left));
+    choose(original, corrected)
+}
+
+fn score(lines: &[String]) -> usize {
+    lines
+        .iter()
+        .flat_map(|s| s.chars())
+        .filter(|c| c.is_alphanumeric())
+        .count()
+}
+
+fn choose(
+    original: Vec<String>,
+    corrected: Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
+    match corrected {
+        Ok(lines) if score(&lines) > score(&original) => Ok(lines),
+        Err(e) if original.is_empty() => Err(e),
+        _ => Ok(original),
+    }
+}
+
+fn orient(
+    reader: &Reader,
+    mut page: Gray,
+    threads: usize,
+    left: &mut Budget,
+) -> Result<Vec<String>, String> {
     let mut best = Vec::new();
     let mut high = 0;
     for _ in 0..2 {
@@ -136,18 +171,14 @@ pub(super) fn read(reader: &Reader, g: Gray, threads: usize) -> Result<Vec<Strin
                         h: page.h,
                     },
                     threads,
-                    &mut left,
+                    left,
                 )?);
             }
             lines
         } else {
-            reader.read(&page, threads, &mut left)?
+            reader.read(&page, threads, left)?
         };
-        let score = lines
-            .iter()
-            .flat_map(|s| s.chars())
-            .filter(|c| c.is_alphanumeric())
-            .count();
+        let score = score(&lines);
         if score > high {
             best = lines;
             high = score;
@@ -160,6 +191,15 @@ pub(super) fn read(reader: &Reader, g: Gray, threads: usize) -> Result<Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preserve_original_when_transform_fails_or_loses_text() {
+        let raw = vec!["Total factura".to_owned()];
+        assert_eq!(choose(raw.clone(), Err("limit".into())).unwrap(), raw);
+        assert_eq!(choose(raw.clone(), Ok(vec!["T".into()])).unwrap(), raw);
+        assert!(choose(vec![], Err("limit".into())).is_err());
+        assert_eq!(choose(vec![], Ok(raw.clone())).unwrap(), raw);
+    }
+
     #[test]
     fn rejects_extreme_shapes_before_work() {
         assert!(

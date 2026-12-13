@@ -6,7 +6,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 
 - [x] 1. Ampliar el filtro inicial bajo petición y mantener los límites.
 - [x] 2. Entrenar m8 y separar las pérdidas del filtro y del clasificador. Se conserva m5.
-- [ ] 3. Medir OCR sobre documentos reales con referencias verificables.
+- [x] 3. Medir OCR sobre nueve imágenes reales. Pendientes facturas españolas y contratos.
 - [ ] 4. Aislar el coste de memoria en PDF y HTML.
 - [ ] 5. Añadir a inspect lotes, informes visuales y políticas locales.
 - **Aplazado por Chema**. Otra CPU física queda fuera de esta fase.
@@ -35,7 +35,7 @@ Consultar la [revisión de privacidad](research/revision-tamiz.md) y el [registr
 
 R-13 y R-18 ya están integradas. Mantener OCR v1 y p6n + m5 como referencias. La [tercera vuelta](research/tercera-vuelta.md) se ejecutó en tamiz-modelos con pesos existentes. Las variantes son experimentales y no cambian los valores por defecto.
 
-- [ ] Preparar un examen independiente con escaneos auténticos, fotos de móvil, tablas, importes, tildes y ñ. Separar entrenamiento y evaluación por documento y procedencia.
+- [ ] Ampliar el examen a contratos y facturas españolas con escaneos auténticos, fotos de móvil, tablas, importes, tildes y ñ. Separar entrenamiento y evaluación por documento y procedencia.
 - [x] Probar textos de 650 a 5.855 palabras, mezcla de idiomas y controles por parejas. Comparar análisis conjunto y por bloques.
 - [ ] Ampliar el examen de amenazas con documentos largos, fragmentos de más de 80 palabras, varios idiomas, autores distintos y ejemplos legítimos difíciles. Medir detección y falsas alarmas por separado.
 - **Aplazado**. Validar OCR y detector en otra CPU física. Comparar salida byte a byte, tiempos y memoria con distintos números de hilos.
