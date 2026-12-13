@@ -5,7 +5,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 ## Quinta vuelta · [Ejecución y modelos](EJECUCION.md) · [Medidas](research/quinta-vuelta.md)
 
 - [x] 1. Ampliar el filtro inicial bajo petición y mantener los límites.
-- [ ] 2. Entrenar m8 y separar las pérdidas del filtro y del clasificador.
+- [x] 2. Entrenar m8 y separar las pérdidas del filtro y del clasificador. Se conserva m5.
 - [ ] 3. Medir OCR sobre documentos reales con referencias verificables.
 - [ ] 4. Aislar el coste de memoria en PDF y HTML.
 - [ ] 5. Añadir a inspect lotes, informes visuales y políticas locales.
