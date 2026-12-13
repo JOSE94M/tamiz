@@ -141,7 +141,7 @@ fn choose(
     corrected: Result<Vec<String>, String>,
 ) -> Result<Vec<String>, String> {
     match corrected {
-        Ok(lines) if score(&lines) > score(&original) => Ok(lines),
+        Ok(lines) if !lines.is_empty() => Ok(lines),
         Err(e) if original.is_empty() => Err(e),
         _ => Ok(original),
     }
@@ -192,10 +192,10 @@ fn orient(
 mod tests {
     use super::*;
     #[test]
-    fn preserve_original_when_transform_fails_or_loses_text() {
+    fn preserve_original_when_transform_fails_or_is_empty() {
         let raw = vec!["Total factura".to_owned()];
         assert_eq!(choose(raw.clone(), Err("limit".into())).unwrap(), raw);
-        assert_eq!(choose(raw.clone(), Ok(vec!["T".into()])).unwrap(), raw);
+        assert_eq!(choose(raw.clone(), Ok(vec![])).unwrap(), raw);
         assert!(choose(vec![], Err("limit".into())).is_err());
         assert_eq!(choose(vec![], Ok(raw.clone())).unwrap(), raw);
     }
