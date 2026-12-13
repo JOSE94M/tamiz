@@ -7,7 +7,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 - [x] 1. Ampliar el filtro inicial bajo petición y mantener los límites.
 - [x] 2. Entrenar m8 y separar las pérdidas del filtro y del clasificador. Se conserva m5.
 - [x] 3. Medir OCR sobre nueve imágenes reales. Pendientes facturas españolas y contratos.
-- [ ] 4. Aislar el coste de memoria en PDF y HTML.
+- [x] 4. Aislar el coste de memoria en PDF y HTML.
 - [ ] 5. Añadir a inspect lotes, informes visuales y políticas locales.
 - **Aplazado por Chema**. Otra CPU física queda fuera de esta fase.
 
@@ -25,7 +25,7 @@ Revisión del 13 de diciembre de 2026 sobre `b155180`. La [PR #24](https://githu
 - [ ] XLS y ODS. Probar filas y columnas ocultas con marcadores ficticios. Excluirlas antes de buscar, comparar o exportar. Señalar cuándo no se puede comprobar la visibilidad.
 - [ ] Comprobar qué retienen y reenvían los clientes MCP con datos ficticios. Incluir claves JSON, nombres de hojas y registros de errores. Documentar la configuración por cliente.
 - [ ] Revisar dependencias con Cargo Audit, incluido el estado de ttf-parser, rustls, webpki-roots y rusqlite. Registrar resultados y probar las actualizaciones necesarias.
-- [ ] Aislar el incremento de memoria de PDF y HTML frente a la base histórica. Comparar revisiones en el mismo equipo y medir por separado los modelos. Conservar la base.
+- [ ] Perfilar el coste residual de PDF y HTML frente a la base histórica después de R-24. Medir aparte los modelos externos. Conservar la base.
 - [ ] Medir memoria, CPU, cancelación, hijos y descriptores con varias instancias. Antes de ofrecer un servicio compartido, fijar cuota global y cola acotada en el supervisor.
 - [ ] Validar los límites de memoria fuera de Linux antes de prometer soporte en otras plataformas.
 

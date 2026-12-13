@@ -532,6 +532,8 @@ pub fn assess_with(doc: &Doc, detect: impl FnOnce(&str) -> Option<crate::detecto
     if h.is_match(&joined) && a.is_match(&joined) {
         add("turn_markers", 3);
     }
+    // El detector genera ventanas solapadas. No necesita las tres copias de firmas.
+    drop((raw_joined, joined, joined_lower));
     let mut prose = String::new();
     for n in &doc.nodes {
         match &n.block {

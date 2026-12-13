@@ -118,18 +118,20 @@ pub fn scan_blocks<'a>(texts: impl IntoIterator<Item = &'a str>, gate: i8) -> Sc
 
 /// Trozos de 100 palabras con paso 50.
 fn chunks(t: &str) -> Vec<String> {
-    let w: Vec<&str> = t.split_whitespace().collect();
-    if w.len() <= 100 {
-        return if w.is_empty() {
-            Vec::new()
-        } else {
-            vec![w.join(" ")]
-        };
+    // Solo se retienen las referencias de una ventana, incluso con millones de palabras.
+    let mut words = t.split_whitespace();
+    let mut window: Vec<_> = words.by_ref().take(100).collect();
+    if window.is_empty() {
+        return Vec::new();
     }
-    (0..w.len() - 50)
-        .step_by(50)
-        .map(|i| w[i..(i + 100).min(w.len())].join(" "))
-        .collect()
+    let mut chunks = vec![window.join(" ")];
+    while let Some(next) = words.next() {
+        window.drain(..50);
+        window.push(next);
+        window.extend(words.by_ref().take(49));
+        chunks.push(window.join(" "));
+    }
+    chunks
 }
 
 static EMBEDDED: &[u8] = include_bytes!("../assets/detector/p6n.bin");
@@ -284,8 +286,8 @@ mod linear {
             // Los rasgos propios de una palabra no dependen de dónde esté: una vez por documento.
             let mut own: HashMap<String, Vec<usize>> = HashMap::new();
             // Marca de la última ventana que usó cada rasgo: cuenta cada uno una vez sin ordenar.
-            let mut seen = vec![0u32; N];
-            let mut stamp = 0u32;
+            let mut seen = vec![0u16; N];
+            let mut stamp = 0u16;
             chunks
                 .iter()
                 .map(|t| {
@@ -324,6 +326,10 @@ mod linear {
                         .collect();
                     windows(p.len())
                         .map(|(a, b)| {
+                            if stamp == u16::MAX {
+                                seen.fill(0);
+                                stamp = 0;
+                            }
                             stamp += 1;
                             let (mut sum, mut n) = (0i32, 0u32);
                             let mut add = |f: usize| {
@@ -668,6 +674,26 @@ mod tests {
         assert!(batch.flagged.iter().all(|i| matches!(i, 0 | 2)));
         assert_eq!(chunks(&short.repeat(2)).len(), 2);
         assert_eq!(scan_blocks(["uno", "dos"], GATE).windows, 2);
+    }
+
+    #[test]
+    fn stamps_repeat_without_losing_features() {
+        let input = vec!["documento de control".to_owned(); 65538];
+        let scores = linear().0.worst(&input);
+        assert!(scores.iter().all(|v| *v == scores[0]));
+    }
+
+    #[test]
+    fn boundary_windows_keep_normalized_whitespace() {
+        for n in [1usize, 49, 50, 51, 99, 100, 101, 149, 150, 151, 200, 201] {
+            let words: Vec<_> = (0..n).map(|i| format!("w{i}")).collect();
+            let text = words.join(" \n\t");
+            let expected: Vec<_> = (0..n.saturating_sub(50usize).max(1))
+                .step_by(50)
+                .map(|i| words[i..(i + 100).min(n)].join(" "))
+                .collect();
+            assert_eq!(chunks(&text), expected);
+        }
     }
 
     #[test]
