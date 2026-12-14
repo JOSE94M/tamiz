@@ -1,19 +1,56 @@
-#![cfg(feature = "fuzzing")]
-// The harness compiles the parser stack, including helpers unused by dispatch alone.
+//! Biblioteca de tamiz. La CLI es `src/main.rs` (característica `nativo`).
+//! - `nucleo`: interfaz de bytes versionada para incrustar (WASM). Ver `nucleo.rs`.
+//! - `fuzzing`: entrada acotada para `cargo-fuzz`.
+#![cfg(any(feature = "fuzzing", feature = "nucleo"))]
+// Comparte módulos con la CLI; aquí solo se usa una parte de cada uno.
 #![allow(dead_code, clippy::new_without_default)]
 
-mod detector;
 mod doc;
 mod error;
-mod formats;
-mod models;
-mod ocr;
+mod limits;
+mod render;
 mod risk;
-mod safety;
+mod tokens;
 
+#[cfg(feature = "nativo")]
+mod detector;
+#[cfg(not(feature = "nativo"))]
+#[path = "detector_ausente.rs"]
+mod detector;
+
+#[cfg(feature = "nativo")]
+mod ocr;
+#[cfg(not(feature = "nativo"))]
+#[path = "ocr_ausente.rs"]
+mod ocr;
+
+#[cfg(feature = "nativo")]
+mod formats;
+#[cfg(not(feature = "nativo"))]
+mod formats {
+    //! Solo el lector PDF y lo que necesita.
+    pub mod pdf;
+    pub mod pdf_inflate;
+    pub mod text;
+}
+
+#[cfg(feature = "nativo")]
+mod models;
+#[cfg(feature = "nativo")]
+mod safety;
+#[cfg(not(feature = "nativo"))]
+mod safety {
+    pub use crate::limits::Limits;
+}
+
+#[cfg(feature = "nucleo")]
+pub mod nucleo;
+
+#[cfg(feature = "fuzzing")]
 use std::path::Path;
 
 /// Entrada acotada para los objetivos de `cargo-fuzz`.
+#[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 pub fn fuzz_parse(format: &str, bytes: &[u8]) {
     let path = match format {
@@ -37,7 +74,7 @@ pub fn fuzz_parse(format: &str, bytes: &[u8]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "fuzzing"))]
 mod fuzz_entry_tests {
     use super::fuzz_parse;
 

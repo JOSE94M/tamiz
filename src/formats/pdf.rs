@@ -76,6 +76,14 @@ pub fn parse(bytes: &[u8], lim: &Limits) -> Res<Doc> {
     // imágenes no se decodifican nunca, salvo que se usen como /Contents de
     // una página: la reescritura las leería sin mirar su /Subtype.
     let pages: Vec<(u32, ObjectId)> = pdf.get_pages().into_iter().collect();
+    if let Some(max) = lim.max_pages
+        && pages.len() > max as usize
+    {
+        return Err(TzError::limit(format!(
+            "pdf has {} pages (max {max})",
+            pages.len()
+        )));
+    }
     let contents: BTreeSet<ObjectId> = pages
         .iter()
         .flat_map(|&(_, pid)| pdf.get_page_contents(pid))
