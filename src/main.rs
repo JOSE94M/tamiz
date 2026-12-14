@@ -8,6 +8,7 @@ mod diff;
 mod doc;
 mod error;
 mod formats;
+mod limits;
 mod mcp;
 mod mcp_tools;
 mod models;
