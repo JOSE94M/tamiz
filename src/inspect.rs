@@ -1,7 +1,9 @@
 //! Informe local sin fragmentos, nombres de hojas ni rutas.
 use crate::{Code, InputFormat, Limits, TzError, detector, doc::Block, emit_err, load, out, risk};
 use serde_json::{Value, json};
+mod fields;
 mod html;
+mod layers;
 
 const MAX_FINDINGS: usize = 256;
 
@@ -39,6 +41,9 @@ pub struct Options {
     /// Admit more candidates for the optional context model (still at most 32 per file).
     #[arg(long)]
     deep: bool,
+    /// Locate Spanish amounts, decimals, dates and references without disclosing their values.
+    #[arg(long)]
+    fields: bool,
 }
 
 pub fn run(c: &crate::Common, lim: &Limits, opts: &Options, ocr: bool) -> i32 {
@@ -85,7 +90,7 @@ pub fn run(c: &crate::Common, lim: &Limits, opts: &Options, ocr: bool) -> i32 {
         {
             return emit_err(&TzError::limit("inspection timer unavailable"), None);
         }
-        let result = one(path, lim, policy, ocr, opts.deep);
+        let result = one(path, lim, policy, ocr, opts);
         let mut report = match result {
             Ok(value) => value,
             Err(e) => {
@@ -147,8 +152,9 @@ pub fn run(c: &crate::Common, lim: &Limits, opts: &Options, ocr: bool) -> i32 {
     }
 }
 
-fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate::Res<Value> {
+fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, opts: &Options) -> crate::Res<Value> {
     let (doc, _) = load(path, lim, InputFormat::Auto)?;
+    let deep = opts.deep;
     let units = units(&doc);
     let gate = if deep {
         detector::DEEP_GATE
@@ -167,6 +173,7 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
         detector::Pairs::default()
     };
     let risk = risk::assess_with(&doc, |_| scan.hit.take());
+    let mut layers = layers::Layers::new(&doc);
     let mut findings = Vec::new();
     let mut omitted = 0;
     for (i, u) in units.iter().enumerate() {
@@ -174,6 +181,8 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
         if scan.flagged.binary_search(&i).is_ok() {
             reasons.push("ai_command_model");
         }
+        let node = &doc.nodes[u.block - 1];
+        layers.observe(node, &reasons);
         if reasons.is_empty() {
             continue;
         }
@@ -181,9 +190,8 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
             omitted += 1;
             continue;
         }
-        let node = &doc.nodes[u.block - 1];
         findings.push(
-            json!({"block":u.block,"page":node.page,"page_end":node.page_end,
+            json!({"source":node.origin,"block":u.block,"page":node.page,"page_end":node.page_end,
           "cell":u.cell,"reasons":reasons}),
         );
     }
@@ -193,8 +201,9 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
             continue;
         }
         let page = doc.nodes[start].page;
+        let source = layers::pair(&doc.nodes[start], &doc.nodes[start + 1]);
         findings.push(
-            json!({"block":start+1,"block_end":start+2,"page":page,"page_end":page,
+            json!({"source":source,"block":start+1,"block_end":start+2,"page":page,"page_end":page,
            "cell":null,"reasons":["ai_command_model"]}),
         );
     }
@@ -220,13 +229,22 @@ fn one(path: &str, lim: &Limits, policy: Policy, ocr: bool, deep: bool) -> crate
     } else {
         "no_signal"
     };
-    let report = json!({"decision":decision,"risk":risk.level,"reasons":risk.reasons,
+    let mut report = json!({"decision":decision,"risk":risk.level,"reasons":risk.reasons,
         "findings":findings,"findings_omitted":omitted,
         "models":scan.models,"coverage":{"gate":gate,"blocks":doc.nodes.len(),"units":units.len(),"partial":partial,
         "pair_gate":detector::GATE,"pairs":pairs.windows,"pairs_omitted":pairs.omitted,"pair_candidates":pairs.candidates,"pair_contextual":pairs.contextual,
         "windows":scan.windows+pairs.windows,"candidates":scan.candidates+pairs.candidates,"contextual":scan.contextual+pairs.contextual,"truncated":scan.truncated,
         "hidden":doc.hidden,"hidden_unicode":doc.hidden_unicode,"unread_images":doc.images,"needs_ocr":doc.needs_ocr,
         "attachments":doc.attachments.len(),"ocr_enabled":ocr,"ocr_auto":lim.ocr_auto,"ocr_photo":lim.ocr_photo,"ocr_attempts":lim.ocr_max-lim.ocr_left.get()}});
+    if ocr {
+        if let Some(profile) = lim.ocr_document {
+            report["coverage"]["ocr_document"] = json!(profile);
+        }
+        layers.report(&mut report);
+    }
+    if opts.fields {
+        fields::locate(&units, &mut report);
+    }
     Ok(report)
 }
 

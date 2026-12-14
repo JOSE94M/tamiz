@@ -7,6 +7,20 @@
 //! Medidas y decisiones: `docs/research/ocr.md`.
 
 mod auto;
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Document {
+    Invoice,
+    Contract,
+}
+
+enum Layout {
+    Plain,
+    Auto,
+    Document(Document),
+}
+
 mod lines;
 mod net;
 mod scale;
@@ -94,7 +108,12 @@ pub fn read_image(lim: &Limits, page: u32, pixels: impl FnOnce() -> Result<Gray,
             } else if lim.ocr_auto {
                 auto::read(reader, g, lim.ocr_threads)
             } else {
-                reader.read(&g, lim.ocr_threads, &mut Budget::new(), false)
+                reader.read(
+                    &g,
+                    lim.ocr_threads,
+                    &mut Budget::new(),
+                    lim.ocr_document.map_or(Layout::Plain, Layout::Document),
+                )
             }
         })
     })) {
@@ -153,7 +172,7 @@ impl Reader {
         g: &Gray,
         threads: usize,
         left: &mut Budget,
-        columns: bool,
+        layout: Layout,
     ) -> Result<Vec<String>, String> {
         Gray::check(g.w, g.h)?;
         // Las líneas se buscan con medidas pensadas para páginas: una franja baja (una
@@ -203,13 +222,76 @@ impl Reader {
             .into_iter()
             .zip(boxes)
             .filter(|((s, c), _)| *c > MIN_CONFIDENCE && plausible(s))
-            .map(|((s, _), line)| (line.x0, line.x1, s))
+            .map(|((s, _), line)| (line, s))
             .collect();
-        if columns {
-            lines::by_column(&mut accepted, w);
+        if matches!(layout, Layout::Document(Document::Invoice)) {
+            return Ok(invoice_rows(&mut accepted));
+        }
+        let mut accepted: Vec<_> = accepted
+            .into_iter()
+            .map(|(line, s)| (line.x0, line.x1, s))
+            .collect();
+        match layout {
+            Layout::Auto => lines::by_column(&mut accepted, w, 5),
+            Layout::Document(Document::Contract) => lines::by_column(&mut accepted, w, 3),
+            _ => {}
         }
         Ok(accepted.into_iter().map(|(_, _, s)| s).collect())
     }
+}
+
+// Mantener el ancla de cada fila fija evita unir filas por solapamiento transitivo.
+fn invoice_rows(cells: &mut [(lines::Linea, String)]) -> Vec<String> {
+    let center = |c: &lines::Linea| (c.y0 + c.y1 + c.m * (c.x0 + c.x1) as f32) / 2.0;
+    cells.sort_by(|a, b| center(&a.0).total_cmp(&center(&b.0)));
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < cells.len() {
+        let anchor = cells[start].0;
+        let mut end = start + 1;
+        while end < cells.len() {
+            let c = cells[end].0;
+            if center(&c) - center(&anchor) > 0.45 * c.h().min(anchor.h()) {
+                break;
+            }
+            end += 1;
+        }
+        let row = &mut cells[start..end];
+        row.sort_by_key(|(c, _)| c.x0);
+        rows.push(
+            row.iter()
+                .map(|(_, s)| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        start = end;
+    }
+    rows
+}
+
+#[test]
+fn invoice_keeps_amounts_with_their_labels() {
+    let cell = |x, y, s: &str| {
+        (
+            lines::Linea {
+                x0: x,
+                x1: x + 30,
+                y0: y,
+                y1: y + 12.,
+                m: 0.,
+            },
+            s.to_string(),
+        )
+    };
+    assert_eq!(
+        invoice_rows(&mut [
+            cell(120, 1., "12,30"),
+            cell(0, 4., "Base"),
+            cell(0, 19., "Total"),
+            cell(120, 17., "14,88")
+        ]),
+        ["Base 12,30", "Total 14,88"]
+    );
 }
 
 /// Una línea con una palabra de 3 letras o un número de 2 cifras: lo que no lo tiene

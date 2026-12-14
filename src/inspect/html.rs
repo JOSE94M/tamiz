@@ -102,8 +102,43 @@ pub(super) fn render(reports: &[Value], summary: &Value) -> String {
             )
             .unwrap();
         }
+        if let Some(fields) = r["fields"].as_array() {
+            write!(
+                s,
+                "<p>Campos localizados · {} · Omitidos · {}</p>",
+                fields.len(),
+                r["fields_omitted"]
+            )
+            .unwrap();
+        }
         if c["ocr_enabled"] == true {
             write!(s, "<p>Intentos de lectura OCR · {}</p>", c["ocr_attempts"]).unwrap();
+        }
+        if let Some(layers) = r["layers"].as_array() {
+            for layer in layers {
+                let scope = if layer["page"] == 0 {
+                    "Documento".to_owned()
+                } else {
+                    format!("Página {}", layer["page"])
+                };
+                write!(s, "<p>{scope} · Comparación de señales</p>").unwrap();
+                if layer["has_text"] == false {
+                    s.push_str("<p>Sin texto independiente para contrastar.</p>");
+                }
+                for (key, label) in [
+                    ("image_only", "Solo imagen"),
+                    ("text_only", "Solo texto"),
+                    ("shared", "Ambas capas"),
+                ] {
+                    let signals = reasons(&layer[key]);
+                    if !signals.is_empty() {
+                        write!(s, "<p>{label} · {signals}</p>").unwrap();
+                    }
+                }
+            }
+            if r["layers_omitted"] != 0 {
+                write!(s, "<p>Comparaciones omitidas · {}</p>", r["layers_omitted"]).unwrap();
+            }
         }
         if c["hidden"] != 0 || c["truncated"] != 0 {
             write!(
@@ -126,6 +161,11 @@ pub(super) fn render(reports: &[Value], summary: &Value) -> String {
             .unwrap();
             for f in items {
                 write!(s, "<li>Bloque {}", f["block"]).unwrap();
+                match f["source"].as_str() {
+                    Some("image") => s.push_str(" · Imagen"),
+                    Some("mixed") => s.push_str(" · Origen mixto"),
+                    _ => {}
+                }
                 if let Some(end) = f["block_end"].as_u64() {
                     write!(s, "–{end}").unwrap();
                 }

@@ -38,6 +38,21 @@ pub struct Scan {
     pub flagged: Vec<usize>,
 }
 
+// La caché toma prestada la ventana exacta y se descarta al acabar la pasada.
+// Solo entran las ventanas ya seleccionadas dentro de MAX_CHUNKS.
+fn score_once<'a>(
+    scores: &mut std::collections::BTreeMap<&'a str, (f32, bool)>,
+    text: &'a str,
+    compute: impl FnOnce() -> Result<(f32, bool), String>,
+) -> Result<(f32, bool), String> {
+    if let Some(&score) = scores.get(text) {
+        return Ok(score);
+    }
+    let score = compute()?;
+    scores.insert(text, score);
+    Ok(score)
+}
+
 /// Índices de entrada desde cero. El límite contextual se aplica al lote entero.
 pub fn scan_blocks<'a>(texts: impl IntoIterator<Item = &'a str>, gate: i8) -> Scan {
     let mut owners = Vec::new();
@@ -76,8 +91,9 @@ pub fn scan_blocks<'a>(texts: impl IntoIterator<Item = &'a str>, gate: i8) -> Sc
     if let Some((ctx, ctx_name)) = context() {
         cand.sort_by(|&i, &j| notes[j].total_cmp(&notes[i]).then(i.cmp(&j)));
         cand.truncate(MAX_CHUNKS);
+        let mut scores = Default::default();
         for &i in &cand {
-            match ctx.note(&chunks[i]) {
+            match score_once(&mut scores, &chunks[i], || ctx.note(&chunks[i])) {
                 Ok((p, cut)) => {
                     result.contextual += 1;
                     result.truncated += usize::from(cut);
@@ -184,8 +200,9 @@ pub fn scan_pairs(doc: &crate::doc::Doc, primary: &mut Scan, marked: &[usize]) -
         return result;
     };
     candidates.sort_by(|&a, &b| notes[b].total_cmp(&notes[a]).then(a.cmp(&b)));
+    let mut scores = Default::default();
     for i in candidates.into_iter().take(MAX_CHUNKS - primary.contextual) {
-        let (p, truncated) = match ctx.note(&texts[i]) {
+        let (p, truncated) = match score_once(&mut scores, &texts[i], || ctx.note(&texts[i])) {
             Ok(score) => score,
             Err(e) => {
                 models::warn("detector_contexto", &e);
@@ -690,6 +707,8 @@ mod context {
             let pooler =
                 linear(cfg.hidden_size, cfg.hidden_size, vb.pp("bert.pooler.dense")).map_err(e)?;
             let clas = linear(cfg.hidden_size, 2, vb.pp("classifier")).map_err(e)?;
+            // Los tensores de CPU ya son propios. Liberar el mapeo antes de construir el vocabulario.
+            drop(vb);
             let mut tok =
                 tokenizers::Tokenizer::from_file(dir.join("tokenizer.json")).map_err(e)?;
             // El tokenizer.json del entrenamiento trae truncado y relleno: hay que ver el trozo entero.
@@ -803,4 +822,25 @@ mod tests {
         assert!(c[3].starts_with("w150 ") && c[3].ends_with("w249"));
         assert!(chunks("  \n ").is_empty());
     }
+}
+
+#[test]
+fn identical_windows_reuse_success_only_within_one_pass() {
+    let mut scores = std::collections::BTreeMap::new();
+    let mut calls = 0;
+    for text in ["A", "A", "a", "A"] {
+        let result = score_once(&mut scores, text, || {
+            calls += 1;
+            if calls == 1 {
+                Err("error".into())
+            } else {
+                Ok((0.99, text == "A"))
+            }
+        });
+        if let Ok((_, cut)) = result {
+            assert_eq!(cut, text == "A");
+        }
+    }
+    assert_eq!(calls, 3);
+    assert_eq!(scores.len(), 2);
 }

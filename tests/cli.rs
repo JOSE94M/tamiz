@@ -1532,3 +1532,69 @@ fn schema_zero_samples_keeps_types_and_scans_omitted_values() {
         assert!(!out.contains(value), "{out}");
     }
 }
+
+#[test]
+fn document_profiles_require_ocr_and_exclude_other_modes() {
+    let schema: serde_json::Value = serde_json::from_slice(&run(&["schema"]).stdout).unwrap();
+    for cmd in ["inspect", "extract"] {
+        assert_eq!(
+            schema["commands"][cmd]["flags"]["--ocr-document"]["values"][0],
+            "invoice"
+        );
+        for extra in [
+            vec![],
+            vec!["--ocr", "--ocr-auto"],
+            vec!["--ocr", "--ocr-photo"],
+        ] {
+            let mut args = vec![cmd, "-", "--ocr-document", "contract"];
+            args.extend(extra);
+            let out = run(&args);
+            assert!(!out.status.success() && out.stdout.is_empty());
+        }
+    }
+}
+
+#[test]
+fn fields_locate_without_disclosing_values() {
+    let source = "Referencia FV-0047-Ñ. Total 1.234,56 EUR el 29/02/2024. Peso 2,345 kg. 31/02/2024 y 1.2.234,00";
+    let out = run_with_stdin(&["inspect", "-", "--fields"], source.as_bytes());
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let items = json["fields"].as_array().unwrap();
+    assert_eq!(items.len(), 4, "{items:?}");
+    for (f, (kind, val)) in items.iter().zip([
+        ("reference", "FV-0047-Ñ"),
+        ("amount", "1.234,56"),
+        ("date", "29/02/2024"),
+        ("decimal", "2,345"),
+    ]) {
+        assert_eq!(f["kind"], kind);
+        let a = f["start"].as_u64().unwrap() as usize;
+        let b = f["end"].as_u64().unwrap() as usize;
+        assert_eq!(&source[a..b], val);
+        assert!(!String::from_utf8_lossy(&out.stdout).contains(val));
+    }
+}
+
+#[test]
+fn field_limit_and_html_keep_identifiers_private() {
+    let out = run_with_stdin(
+        &["inspect", "-", "--fields"],
+        b"Factura 29/02/2024 Expediente CT/987 Referencia 123,45",
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["fields"][0]["kind"], "date");
+    assert_eq!(json["fields"][1]["kind"], "reference");
+    assert_eq!(json["fields"][2]["kind"], "amount");
+    let source = "Ref. CT-9376-Ñ ".repeat(260);
+    let out = run_with_stdin(&["inspect", "-", "--fields"], source.as_bytes());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["fields"].as_array().unwrap().len(), 256);
+    assert_eq!(json["fields_omitted"], 4);
+    let html = run_with_stdin(
+        &["inspect", "-", "--fields", "--report", "html"],
+        source.as_bytes(),
+    );
+    let text = String::from_utf8(html.stdout).unwrap();
+    assert!(text.contains("Campos localizados · 256") && !text.contains("CT-9376"));
+}

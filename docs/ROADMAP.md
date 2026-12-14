@@ -635,7 +635,9 @@ Objetivos que hay que medir con R-01, no promesas:
 
 ## Estado
 
-Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `15969b1`). «Cerrada» describe la historia en esta línea de trabajo, no una publicación ni una fusión en `master`. Los commits y resultados son evidencia histórica, no pruebas reejecutadas en esta revisión.
+R-28 a R-32 corresponden al 13 de diciembre de 2026 y permanecen en local sobre la PR #26.
+
+Corte histórico: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `15969b1`). «Cerrada» describe la historia en esta línea de trabajo, no una publicación ni una fusión en `master`. Los commits y resultados son evidencia histórica, no pruebas reejecutadas en esta revisión.
 
 **Prioridad del usuario (2026-12-08): R-10 primero y R-02 última en la cola.** El seguimiento de fuzzing queda aplazado, con sus fallos abiertos; no bloquea el trabajo en tablas PDF.
 
@@ -668,6 +670,11 @@ Corte: **2026-12-10**, sobre `revision-pr1` (hija de `r-15-contrato-web` en `159
 | R-25 · Informes de inspección | Implementada. Lotes de hasta 32 entradas, tres políticas v1 y salida HTML autónoma. | [Medición](research/quinta-vuelta.md). Validar con usuarios. |
 | R-26 · Orden y fotos | Implementada en `codex/r26-precision-ocr`. [Resultados](research/sexta-vuelta.md). | Validar columnas en otros impresos y verificar importes en facturas españolas. |
 | R-27 · Contexto entre párrafos | Implementada en `codex/r27-precision-detector`. [Calibración](research/sexta-vuelta.md). | Validar en documentos reales de autores independientes. |
+| R-28 · Orden OCR de facturas y contratos | [Implementada y medida en 32 casos sintéticos.](research/septima-vuelta.md) | Validar con originales. |
+| R-29 · Localización privada de campos | [Implementada en inspect.](research/septima-vuelta.md) | Verificar valores originales. |
+| R-30 · Entrenamiento contextual m9 | [Entrenado localmente con 1.400 ejemplos.](research/septima-vuelta.md) | Se conserva m5 tras la evaluación. |
+| R-31 · Procedencia y contraste de señales OCR | [Implementada en inspect.](research/septima-vuelta.md) | Validar más documentos con capas divergentes. |
+| R-32 · Menor pico de memoria de m5 y reutilización de inferencias idénticas | [Medida con el modelo completo.](research/septima-vuelta.md) | Investigar cuatro avisos de RSS del banco general. |
 
 **Revisión externa desde Windows, 2026-12-11:** tandas 1, 2 y 3 corregidas. Después, aviso de texto que apenas se ve, firma de texto dirigido a una IA y sobre en toda extracción (`--bare` lo quita, para programas); queda lo propio de Windows. Detalle y límites, en [REVISION.md](REVISION.md).
 

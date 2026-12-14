@@ -44,12 +44,12 @@ pub(super) fn photo(reader: &Reader, g: Gray, threads: usize) -> Result<Vec<Stri
     check(g.w, g.h)?;
     let mut left = Budget::new();
     if let Some(adjusted) = stretch(&g) {
-        let lines = reader.read(&adjusted, threads, &mut left, false)?;
+        let lines = reader.read(&adjusted, threads, &mut left, super::Layout::Plain)?;
         if !lines.is_empty() {
             return Ok(lines);
         }
     }
-    reader.read(&g, threads, &mut left, false)
+    reader.read(&g, threads, &mut left, super::Layout::Plain)
 }
 
 fn correct(mut g: Gray) -> Result<Gray, String> {
@@ -167,7 +167,7 @@ fn gutter(g: &Gray) -> Option<usize> {
 pub(super) fn read(reader: &Reader, g: Gray, threads: usize) -> Result<Vec<String>, String> {
     check(g.w, g.h)?;
     let mut left = Budget::new();
-    let original = reader.read(&g, threads, &mut left, true)?;
+    let original = reader.read(&g, threads, &mut left, super::Layout::Auto)?;
     let corrected = correct(g).and_then(|page| orient(reader, page, threads, &mut left));
     choose(original, corrected)
 }
@@ -216,12 +216,12 @@ fn orient(
                     },
                     threads,
                     left,
-                    false,
+                    super::Layout::Plain,
                 )?);
             }
             lines
         } else {
-            reader.read(&page, threads, left, true)?
+            reader.read(&page, threads, left, super::Layout::Auto)?
         };
         let score = score(&lines);
         if score > high {

@@ -538,6 +538,7 @@ struct Para {
 
 #[derive(Default)]
 struct Table {
+    mixed: bool,
     rows: Vec<Vec<String>>,
     row: Vec<String>,
     cell: Option<Vec<String>>,
@@ -940,6 +941,7 @@ fn parse_document(
                         let read = std::mem::take(&mut p.ocr);
                         match tables.first_mut() {
                             Some(t) => {
+                                t.mixed |= !read.is_empty();
                                 let s = p.text.trim().to_string();
                                 if let Some(c) = t.cell.as_mut() {
                                     c.extend(
@@ -949,7 +951,10 @@ fn parse_document(
                             }
                             None => {
                                 cx.emit(p);
-                                read.into_iter().for_each(|t| cx.push(Block::Para(t)));
+                                if !read.is_empty() {
+                                    cx.flush_list();
+                                    cx.nodes.extend(read.into_iter().map(|t| Node::image(t, 0)));
+                                }
                             }
                         }
                     }
@@ -983,7 +988,12 @@ fn parse_document(
                             .filter(|r| r.iter().any(|c| !c.is_empty()))
                             .collect();
                         if !rows.is_empty() {
-                            cx.push(Block::Table { name: None, rows });
+                            cx.flush_list();
+                            let mut node = Node::new(Block::Table { name: None, rows });
+                            if t.mixed {
+                                node.origin = crate::doc::Origin::Mixed;
+                            }
+                            cx.nodes.push(node);
                         }
                     }
                 }

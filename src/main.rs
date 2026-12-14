@@ -163,6 +163,9 @@ struct OcrArgs {
     /// With --ocr, stretch contrast for upright photos, preserving row order.
     #[arg(long, requires = "ocr", conflicts_with = "ocr_auto")]
     ocr_photo: bool,
+    /// Upright documents: group invoice rows or read contract columns without resampling.
+    #[arg(long, value_enum, requires="ocr", conflicts_with_all=["ocr_auto","ocr_photo"])]
+    ocr_document: Option<ocr::Document>,
     /// With --ocr: at most this many images per file; the rest stay in UNREAD_IMAGES.
     #[arg(long, default_value_t = 20)]
     ocr_max_images: usize,
@@ -443,6 +446,7 @@ fn run() -> i32 {
         lim.ocr_threads = x.ocr_threads.into();
         lim.ocr_auto = x.ocr_auto;
         lim.ocr_photo = x.ocr_photo;
+        lim.ocr_document = x.ocr_document;
         if let Some(p) = pages {
             match select::parse_pages(p, u32::MAX) {
                 Ok(r) => lim.ocr_pages = r,
@@ -456,6 +460,7 @@ fn run() -> i32 {
     } = &cmd
     {
         expanding.store(true, std::sync::atomic::Ordering::Release);
+        lim.compare_images = reader.ocr;
         return inspect::run(common, &lim, options, reader.ocr);
     }
     let expanded = if mcp_file_stdin() {

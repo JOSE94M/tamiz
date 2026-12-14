@@ -156,7 +156,7 @@ pub fn parse(bytes: &[u8], lim: &Limits) -> Res<Doc> {
         let ocr = col.ocr_chars > 0;
         ocr_layer |= ocr;
         let mut read = Vec::new();
-        if !ocr {
+        if !ocr || lim.compare_images {
             let area = |r: &[f64; 4]| (r[2] - r[0]) * (r[3] - r[1]);
             let found = col
                 .images
@@ -1986,7 +1986,7 @@ fn build(doc: &mut Doc, pages: Vec<PageData>) {
             if let Some(t) = &l.ocr {
                 flush(cur.take(), doc);
                 dropped = None;
-                doc.nodes.push(Node::on_page(Block::Para(t.clone()), page));
+                doc.nodes.push(Node::image(t.clone(), page));
                 continue;
             }
             if let Some(rows) = &l.table {

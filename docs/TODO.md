@@ -1,6 +1,19 @@
 # Tamiz · Tareas pendientes
 
-La [PR #25](https://github.com/JOSE94M/tamiz/pull/25) en borrador parte de la [PR #24](https://github.com/JOSE94M/tamiz/pull/24). La sexta vuelta continúa en local sobre `1e13409`. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
+La [PR #25](https://github.com/JOSE94M/tamiz/pull/25) en borrador parte de la [PR #24](https://github.com/JOSE94M/tamiz/pull/24). La sexta vuelta está en la [PR #26](https://github.com/JOSE94M/tamiz/pull/26) sobre la #25. Este índice reúne pendientes y propuestas. El [roadmap](ROADMAP.md) conserva el estado de las historias y [Dirección](DIRECCION.md) delimita el alcance.
+
+## Séptima vuelta · [Pruebas y decisiones](research/septima-vuelta.md)
+
+- [x] R-28. Perfiles de lectura para facturas y contratos verticales.
+- [x] R-29. Localizar importes, decimales, fechas y referencias sin divulgar valores en inspect.
+- [x] R-30. Entrenar m9 excluyendo los 242 fallos del examen.
+- [x] Contrastar m9 y m5 con el protocolo congelado de R-27. Se conserva m5 por las falsas alarmas.
+- [ ] Sol ligero. Preparar positivos de entrenamiento difíciles con cortes naturales y ejemplos benignos independientes. Astra medio decidirá si compensa otro ajuste tras revisar los errores y la procedencia.
+- [x] R-31. Contrastar imágenes y texto en la inspección de amenazas.
+- [x] R-32. Medir y reducir memoria y tiempo de inferencia.
+- [ ] Sol ligero. Ampliar controles de PDF con capas discrepantes y casos DOCX con tablas mixtas. Astra medio revisará si procede comparar texto literal además de motivos.
+- [ ] Sol ligero. Repetir las mediciones de PDF y HTML en la misma máquina con la referencia intacta. Astra medio debe aislar el origen de la memoria adicional sin reducir cobertura.
+- [ ] Sol ligero. Validar en facturas y contratos reales autorizados con transcripción independiente. La otra CPU sigue aplazada.
 
 ## Sexta vuelta · [Precisión y resultados](research/sexta-vuelta.md)
 

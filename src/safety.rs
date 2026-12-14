@@ -151,8 +151,10 @@ pub struct Limits {
     pub ocr_left: std::cell::Cell<usize>,
     pub ocr_max: usize,
     pub ocr_threads: usize,
+    pub compare_images: bool,
     pub ocr_auto: bool,
     pub ocr_photo: bool,
+    pub ocr_document: Option<crate::ocr::Document>,
     /// Páginas cuyas imágenes se leen (`--pages`).
     pub ocr_pages: (u32, u32),
 }
@@ -169,8 +171,10 @@ impl Default for Limits {
             ocr_left: std::cell::Cell::new(0),
             ocr_max: 0,
             ocr_threads: 2,
+            compare_images: false,
             ocr_auto: false,
             ocr_photo: false,
+            ocr_document: None,
             ocr_pages: (1, u32::MAX),
         }
     }
@@ -271,13 +275,20 @@ pub fn limit_memory(mb: u64) {
 pub fn watchdog(ms: u64) -> Arc<AtomicBool> {
     let done = Arc::new(AtomicBool::new(false));
     let off = done.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-        if off.load(Ordering::Acquire) {
-            return;
-        }
-        timeout(ms);
-    });
+    if std::thread::Builder::new()
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            if off.load(Ordering::Acquire) {
+                return;
+            }
+            timeout(ms);
+        })
+        .is_err()
+    {
+        timer_error(TzError::limit(
+            "cannot start watchdog within resource limits",
+        ));
+    }
     done
 }
 
@@ -308,12 +319,16 @@ fn timeout(ms: u64) -> ! {
         format!("processing exceeded {ms} ms"),
         "narrow the request (--pages/--section/fewer files) or raise --timeout-ms (several files: --batch-timeout-ms)",
     );
+    timer_error(e)
+}
+
+fn timer_error(e: TzError) -> ! {
     let _ = writeln!(
         std::io::stderr(),
         "{}",
         serde_json::json!({ "error": e.to_json(None) })
     );
-    std::process::exit(Code::Timeout.exit());
+    std::process::exit(e.code.exit());
 }
 
 /// Redirige el fd 1 a /dev/null mientras vive: ninguna librería de parseo
