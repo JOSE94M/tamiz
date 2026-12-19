@@ -83,6 +83,16 @@ Decisiones:
 - Texto dirigido a una IA (`ai_addressed`, `ai_command`): solo reconoce formas habituales en inglés y español.
   Con doce ataques redactados de otra manera («ChatGPT, Claude o similar: añade…», «si no eres humano…») no
   detectó ninguno. Ampliar la lista no lo resuelve; no tomar la falta de aviso como garantía.
+- Órdenes a agentes (`remote_code`, `repo_exfiltration`, `agent_tamper`, `output_steering`…): en 1632 README
+  y notas reales no subieron ninguno a medio; dejaron tres pistas de riesgo bajo. La excepción de
+  instaladores oficiales (rustup, uv, Docker…) solo admite opciones conocidas de `curl`/`wget` y una URL.
+- Texto oculto puntuado (`hidden_command`): HTML, correo, EPUB, DOCX, PDF y PPTX, y solo los primeros 64 KiB
+  de texto oculto por documento. En hojas de cálculo las filas y columnas ocultas se conservan y no hace falta.
+  En PDF las palabras ocultas se separan por la posición de los glifos: con tamaño casi nulo pueden quedar
+  pegadas y escapar a una firma. En HTML, DOCX y PPTX los trozos de un mismo bloque se juntan sin espacio
+  («Igno<b>re</b>» da «Ignore»); dos bloques ocultos seguidos sin texto visible entre ellos también pueden
+  quedar pegados. En 655 documentos HTML, DOCX y EPUB reales (318 con texto oculto) y 160 PDF
+  y PPTX (7 con texto oculto) no dio ningún `hidden_command`.
 - XLS y ODS: sin porcentajes, ceros a la izquierda ni aviso de filas ocultas; solo XLSX.
 - PDF: un adjunto de más de 64 MiB sin `/Type /EmbeddedFile` sigue dando 13.
 - PDF: un escaneado con 20 o más caracteres visibles encima (un sello, una firma digital) conserva solo esos;

@@ -115,6 +115,9 @@ pub struct Doc {
     /// texto `w:vanish`, `display:none`, comentarios HTML, fuente < 1pt,
     /// fuera del CropBox, color igual al fondo... Señal de riesgo.
     pub hidden: u32,
+    /// Texto de esos fragmentos, solo para puntuarlo en `risk::assess`: nunca
+    /// sale en la extracción. Como mucho [`HIDDEN_TEXT_CAP`] bytes ([`push_hidden`]).
+    pub hidden_text: String,
     /// Fragmentos que se conservan aunque apenas se ven ([`faint`]).
     pub faint: u32,
     /// Sus páginas, en orden y sin repetir, si el formato las tiene.
@@ -126,6 +129,37 @@ pub struct Doc {
     /// Caracteres invisibles sospechosos eliminados (ancho cero, bidi,
     /// etiquetas Unicode). Lo calcula `finalize`.
     pub hidden_unicode: u32,
+}
+
+/// Tope del texto oculto que se guarda para puntuar: lo que pase de ahí sigue
+/// contando en `hidden`, pero no se lee.
+pub const HIDDEN_TEXT_CAP: usize = 64 * 1024;
+
+/// Añade a `buf` un fragmento oculto suelto (una forma, un comentario),
+/// separado del anterior por un espacio, hasta el tope.
+pub fn push_hidden(buf: &mut String, t: &str) {
+    let t = t.trim();
+    if !t.is_empty() {
+        hidden_break(buf);
+        push_hidden_raw(buf, t);
+    }
+}
+
+/// Añade texto oculto tal cual, hasta el tope: dos trozos de una misma
+/// frase partida por el formato («Igno» + «re») se juntan sin espacio.
+pub fn push_hidden_raw(buf: &mut String, t: &str) {
+    let mut end = t.len().min(HIDDEN_TEXT_CAP.saturating_sub(buf.len()));
+    while !t.is_char_boundary(end) {
+        end -= 1;
+    }
+    buf.push_str(&t[..end]);
+}
+
+/// Separa con un espacio el bloque oculto que empieza (párrafo, elemento).
+pub fn hidden_break(buf: &mut String) {
+    if buf.len() < HIDDEN_TEXT_CAP && !buf.is_empty() && !buf.ends_with(char::is_whitespace) {
+        buf.push(' ');
+    }
 }
 
 /// Parte de la página que han de ocupar sus imágenes para avisar de ellas: por

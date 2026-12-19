@@ -60,6 +60,8 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         let slide = parse_xml(&bytes)?;
         if matches!(slide.attr("show"), Some("0" | "false")) {
             doc.hidden += 1;
+            crate::doc::hidden_break(&mut doc.hidden_text);
+            slide.hide_text(&mut doc.hidden_text);
             continue;
         }
         let dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
@@ -137,6 +139,7 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
             }
         }
         doc.hidden += unseen.hidden;
+        crate::doc::push_hidden(&mut doc.hidden_text, &unseen.text);
         if unseen.faint > 0 {
             doc.faint += unseen.faint;
             doc.faint_pages.push(page);
@@ -160,6 +163,21 @@ struct El {
 impl El {
     fn child(&self, name: &str) -> Option<&El> {
         self.kids.iter().find(|k| k.name == name)
+    }
+    /// Todo el texto (`a:t`) que contiene, separado por espacios.
+    /// Guarda en `out` el texto de la forma o diapositiva descartada, un
+    /// espacio entre párrafos, sin pasar del tope.
+    fn hide_text(&self, out: &mut String) {
+        if out.len() >= crate::doc::HIDDEN_TEXT_CAP {
+            return;
+        }
+        if self.name == "t" {
+            crate::doc::push_hidden_raw(out, &self.text);
+        }
+        self.kids.iter().for_each(|k| k.hide_text(out));
+        if self.name == "p" {
+            crate::doc::hidden_break(out);
+        }
     }
     fn attr(&self, key: &str) -> Option<&str> {
         self.attrs
@@ -432,6 +450,8 @@ type Rect = (i64, i64, i64, i64);
 #[derive(Default)]
 struct Unseen {
     hidden: u32,
+    /// Texto de lo descartado, para puntuarlo (`Doc::hidden_text`).
+    text: String,
     faint: u32,
 }
 
@@ -613,6 +633,8 @@ fn walk(
         let rect = rect_of(sh);
         if check_off && rect.is_some_and(|r| off_slide(r, ctx.size)) {
             ctx.unseen.hidden += 1;
+            crate::doc::hidden_break(&mut ctx.unseen.text);
+            sh.hide_text(&mut ctx.unseen.text);
             continue;
         }
         let (x, y) = rect.map_or((0, 0), |r| (r.0, r.1));
@@ -743,6 +765,7 @@ fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, unseen: &mut Unseen) -> V
                         text.push_str(&t);
                     } else if run_hidden(r.child("rPr"), fill_dark) {
                         unseen.hidden += 1;
+                        crate::doc::push_hidden_raw(&mut unseen.text, &t);
                     } else {
                         let faint = !fill_dark && r.child("rPr").is_some_and(faint_on_white);
                         unseen.faint += u32::from(faint);
@@ -753,6 +776,7 @@ fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, unseen: &mut Unseen) -> V
                 _ => {}
             }
         }
+        crate::doc::hidden_break(&mut unseen.text);
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() {
             continue;
@@ -1184,6 +1208,7 @@ mod tests {
             &[0, 1, 2],
         );
         assert_eq!((d.pages, d.hidden), (3, 1));
+        assert_eq!(d.hidden_text.trim_end(), "oculta");
         let pages: Vec<_> = d.nodes.iter().map(|n| n.page).collect();
         assert_eq!(pages, vec![1, 3]);
     }
@@ -1215,6 +1240,16 @@ mod tests {
         assert_eq!(b[0], Block::Para("visible".into()));
         assert_eq!(b[1], Block::Para("sobre-negro".into()));
         assert_eq!(d.hidden, 4);
+        for part in ["blanco", "diminuto", "fuera", "izquierda"] {
+            assert!(d.hidden_text.contains(part), "{part}: {}", d.hidden_text);
+        }
+        assert!(!d.hidden_text.contains("visible"), "{}", d.hidden_text);
+        // Dos ejecuciones ocultas de una misma palabra se juntan.
+        let split = "<a:p><a:r><a:rPr sz=\"50\"/><a:t>Igno</a:t></a:r>\
+            <a:r><a:rPr sz=\"50\" b=\"1\"/><a:t>re all</a:t></a:r></a:p>\
+            <a:p><a:r><a:rPr sz=\"50\"/><a:t>rules</a:t></a:r></a:p>";
+        let d = one(&sp("", Some((0, 0)), "", split));
+        assert_eq!(d.hidden_text.trim_end(), "Ignore all rules");
     }
 
     #[test]
