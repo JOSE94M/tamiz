@@ -21,7 +21,13 @@ Pedida por Chema tras analizar casos públicos de inyección a agentes. Solo toc
 `src/risk.rs` (firmas y pruebas) y documentación; no choca con `detector.rs` de las PR #25-#27.
 Verificado: fmt, clippy `-D warnings`, `cargo test` completo y banco A/B frente a master (0
 regresiones, salida idéntica). Segundo paso hecho: el texto oculto que se quita en HTML, correo, EPUB
-DOCX, PDF y PPTX se puntúa (`Doc::hidden_text`, `hidden_command`). Pendiente: revisión por otro modelo.
+DOCX, PDF y PPTX se puntúa (`Doc::hidden_text`, `hidden_command`).
+Primera revisión de Codex: cambios necesarios (10 hallazgos, todos confirmados). Aplicados con una prueba
+cada uno: excepción de instaladores estrecha, prefiltro con espacios colapsados (`prefilter_text`),
+texto oculto partido por formato unido, corte de `StreamScanner` sin espacio, `agent_directive` y
+`agent_tamper` más estrechos, `output_concealment` a peso 2, `hidden_command` solo con peso ≥ 2,
+topes y estado del texto oculto en PDF, HTML y PPTX. Banco A/B: 0 regresiones; corpus: solo mejoras.
+Pendiente: segunda revisión de Codex sobre estos cambios.
 
 ## Prioridad actual
 

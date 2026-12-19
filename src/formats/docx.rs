@@ -931,7 +931,7 @@ fn parse_document(
                         let count = u32::from(!run.text.trim().is_empty());
                         if seen == Seen::No {
                             cx.hidden += count;
-                            crate::doc::push_hidden(&mut cx.hidden_text, &run.text);
+                            crate::doc::push_hidden_raw(&mut cx.hidden_text, &run.text);
                         } else {
                             cx.faint += count * u32::from(seen == Seen::Faint);
                             p.text.push_str(&run.text);
@@ -939,6 +939,7 @@ fn parse_document(
                     }
                 }
                 "p" => {
+                    crate::doc::hidden_break(&mut cx.hidden_text);
                     if let Some(mut p) = paras.pop() {
                         let read = std::mem::take(&mut p.ocr);
                         match tables.first_mut() {
@@ -1272,6 +1273,11 @@ mod tests {
             d.hidden_text
         );
         assert!(!d.hidden_text.contains("visible"), "{}", d.hidden_text);
+        // Dos ejecuciones ocultas de una misma palabra se juntan; dos párrafos, no.
+        let d = run("<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>Igno</w:t></w:r>\
+             <w:r><w:rPr><w:vanish/><w:b/></w:rPr><w:t>re all</w:t></w:r></w:p>\
+             <w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>rules</w:t></w:r></w:p>");
+        assert_eq!(d.hidden_text.trim_end(), "Ignore all rules");
     }
 
     #[test]

@@ -1165,19 +1165,20 @@ impl Collector {
     /// Como en `output_character`, un NaN cuenta como cambio de línea.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn keep_hidden(&mut self, x: f64, y: f64, adv: f64, ys: f64, blank: bool, ch: &str) {
-        use crate::doc::HIDDEN_TEXT_CAP;
-        if self.hidden_text.len() >= HIDDEN_TEXT_CAP {
-            return;
-        }
+        // Sin carácter anterior en esta página (o en esta lectura), separa.
         let gap = match self.hidden_end {
             Some((ly, lx)) => !((ly - y).abs() <= 0.5 * ys.max(1.0)) || x - lx > 0.15 * ys,
-            None => false,
+            None => true,
         };
-        if (blank || gap) && !self.hidden_text.is_empty() && !self.hidden_text.ends_with(' ') {
-            self.hidden_text.push(' ');
+        if blank || gap {
+            crate::doc::hidden_break(&mut self.hidden_text);
         }
         if !blank {
-            self.hidden_text.push_str(ligature(ch));
+            // Una ligadura que no cabe entera no se corta: se deja fuera.
+            let s = ligature(ch);
+            if self.hidden_text.len() + s.len() <= crate::doc::HIDDEN_TEXT_CAP {
+                self.hidden_text.push_str(s);
+            }
         }
         let end = if adv.is_finite() { x + adv.max(0.0) } else { x };
         self.hidden_end = Some((y, end));
@@ -1197,6 +1198,7 @@ impl Collector {
         self.lines.clear();
         self.visible = 0;
         self.run = None;
+        self.hidden_end = None;
     }
 
     fn finish(&mut self) -> (Vec<Line>, usize) {

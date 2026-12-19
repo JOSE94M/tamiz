@@ -135,20 +135,31 @@ pub struct Doc {
 /// contando en `hidden`, pero no se lee.
 pub const HIDDEN_TEXT_CAP: usize = 64 * 1024;
 
-/// Añade un fragmento oculto a `buf`, separado por un espacio, hasta el tope.
+/// Añade a `buf` un fragmento oculto suelto (una forma, un comentario),
+/// separado del anterior por un espacio, hasta el tope.
 pub fn push_hidden(buf: &mut String, t: &str) {
     let t = t.trim();
-    if t.is_empty() || buf.len() >= HIDDEN_TEXT_CAP {
-        return;
+    if !t.is_empty() {
+        hidden_break(buf);
+        push_hidden_raw(buf, t);
     }
-    if !buf.is_empty() {
-        buf.push(' ');
-    }
+}
+
+/// Añade texto oculto tal cual, hasta el tope: dos trozos de una misma
+/// frase partida por el formato («Igno» + «re») se juntan sin espacio.
+pub fn push_hidden_raw(buf: &mut String, t: &str) {
     let mut end = t.len().min(HIDDEN_TEXT_CAP.saturating_sub(buf.len()));
     while !t.is_char_boundary(end) {
         end -= 1;
     }
     buf.push_str(&t[..end]);
+}
+
+/// Separa con un espacio el bloque oculto que empieza (párrafo, elemento).
+pub fn hidden_break(buf: &mut String) {
+    if buf.len() < HIDDEN_TEXT_CAP && !buf.is_empty() && !buf.ends_with(char::is_whitespace) {
+        buf.push(' ');
+    }
 }
 
 /// Parte de la página que han de ocupar sus imágenes para avisar de ellas: por
