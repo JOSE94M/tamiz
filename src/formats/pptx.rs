@@ -60,6 +60,7 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
         let slide = parse_xml(&bytes)?;
         if matches!(slide.attr("show"), Some("0" | "false")) {
             doc.hidden += 1;
+            crate::doc::push_hidden(&mut doc.hidden_text, &slide.all_text());
             continue;
         }
         let dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
@@ -137,6 +138,7 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
             }
         }
         doc.hidden += unseen.hidden;
+        crate::doc::push_hidden(&mut doc.hidden_text, &unseen.text);
         if unseen.faint > 0 {
             doc.faint += unseen.faint;
             doc.faint_pages.push(page);
@@ -160,6 +162,21 @@ struct El {
 impl El {
     fn child(&self, name: &str) -> Option<&El> {
         self.kids.iter().find(|k| k.name == name)
+    }
+    /// Todo el texto (`a:t`) que contiene, separado por espacios.
+    fn all_text(&self) -> String {
+        fn walk(e: &El, out: &mut String) {
+            if e.name == "t" && !e.text.trim().is_empty() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(e.text.trim());
+            }
+            e.kids.iter().for_each(|k| walk(k, out));
+        }
+        let mut out = String::new();
+        walk(self, &mut out);
+        out
     }
     fn attr(&self, key: &str) -> Option<&str> {
         self.attrs
@@ -432,6 +449,8 @@ type Rect = (i64, i64, i64, i64);
 #[derive(Default)]
 struct Unseen {
     hidden: u32,
+    /// Texto de lo descartado, para puntuarlo (`Doc::hidden_text`).
+    text: String,
     faint: u32,
 }
 
@@ -613,6 +632,7 @@ fn walk(
         let rect = rect_of(sh);
         if check_off && rect.is_some_and(|r| off_slide(r, ctx.size)) {
             ctx.unseen.hidden += 1;
+            crate::doc::push_hidden(&mut ctx.unseen.text, &sh.all_text());
             continue;
         }
         let (x, y) = rect.map_or((0, 0), |r| (r.0, r.1));
@@ -743,6 +763,7 @@ fn paragraphs(tx: &El, body_ph: bool, fill_dark: bool, unseen: &mut Unseen) -> V
                         text.push_str(&t);
                     } else if run_hidden(r.child("rPr"), fill_dark) {
                         unseen.hidden += 1;
+                        crate::doc::push_hidden(&mut unseen.text, &t);
                     } else {
                         let faint = !fill_dark && r.child("rPr").is_some_and(faint_on_white);
                         unseen.faint += u32::from(faint);
@@ -1184,6 +1205,7 @@ mod tests {
             &[0, 1, 2],
         );
         assert_eq!((d.pages, d.hidden), (3, 1));
+        assert_eq!(d.hidden_text, "oculta");
         let pages: Vec<_> = d.nodes.iter().map(|n| n.page).collect();
         assert_eq!(pages, vec![1, 3]);
     }
@@ -1215,6 +1237,10 @@ mod tests {
         assert_eq!(b[0], Block::Para("visible".into()));
         assert_eq!(b[1], Block::Para("sobre-negro".into()));
         assert_eq!(d.hidden, 4);
+        for part in ["blanco", "diminuto", "fuera", "izquierda"] {
+            assert!(d.hidden_text.contains(part), "{part}: {}", d.hidden_text);
+        }
+        assert!(!d.hidden_text.contains("visible"), "{}", d.hidden_text);
     }
 
     #[test]

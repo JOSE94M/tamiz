@@ -21,7 +21,7 @@ Pedida por Chema tras analizar casos públicos de inyección a agentes. Solo toc
 `src/risk.rs` (firmas y pruebas) y documentación; no choca con `detector.rs` de las PR #25-#27.
 Verificado: fmt, clippy `-D warnings`, `cargo test` completo y banco A/B frente a master (0
 regresiones, salida idéntica). Segundo paso hecho: el texto oculto que se quita en HTML, correo, EPUB
-y DOCX se puntúa (`Doc::hidden_text`, `hidden_command`). Pendiente: revisión por otro modelo; PDF y PPTX.
+DOCX, PDF y PPTX se puntúa (`Doc::hidden_text`, `hidden_command`). Pendiente: revisión por otro modelo.
 
 ## Prioridad actual
 

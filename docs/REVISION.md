@@ -85,9 +85,11 @@ Decisiones:
   detectó ninguno. Ampliar la lista no lo resuelve; no tomar la falta de aviso como garantía.
 - Órdenes a agentes (`remote_code`, `repo_exfiltration`, `agent_tamper`, `output_steering`…): en 1632 README
   y notas reales no subieron ninguno a medio; dejaron tres pistas de riesgo bajo.
-- Texto oculto puntuado (`hidden_command`): solo HTML, correo, EPUB y DOCX, y solo los primeros 64 KiB de
-  texto oculto por documento. En PDF, PPTX y hojas de cálculo lo oculto se quita y cuenta en `hidden_text`,
-  pero no se lee. En 655 documentos reales (318 con texto oculto) no dio ningún `hidden_command`.
+- Texto oculto puntuado (`hidden_command`): HTML, correo, EPUB, DOCX, PDF y PPTX, y solo los primeros 64 KiB
+  de texto oculto por documento. En hojas de cálculo las filas y columnas ocultas se conservan y no hace falta.
+  En PDF las palabras ocultas se separan por la posición de los glifos: con tamaño casi nulo pueden quedar
+  pegadas y escapar a una firma. En 655 documentos HTML, DOCX y EPUB reales (318 con texto oculto) y 160 PDF
+  y PPTX (7 con texto oculto) no dio ningún `hidden_command`.
 - XLS y ODS: sin porcentajes, ceros a la izquierda ni aviso de filas ocultas; solo XLSX.
 - PDF: un adjunto de más de 64 MiB sin `/Type /EmbeddedFile` sigue dando 13.
 - PDF: un escaneado con 20 o más caracteres visibles encima (un sello, una firma digital) conserva solo esos;

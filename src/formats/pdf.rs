@@ -129,7 +129,7 @@ pub fn parse(bytes: &[u8], lim: &Limits) -> Res<Doc> {
         let (crop, has_image) = (info.crop, !images.is_empty());
         col.start(crop);
         if let Some((sid, original)) = install_page(&mut pdf, pid, info) {
-            let before = (col.hidden, col.faint);
+            let before = (col.hidden, col.faint, col.hidden_text.len());
             let read = |col: &mut Collector| {
                 // Una fuente que falla puede interrumpir esta página.
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -140,7 +140,8 @@ pub fn parse(bytes: &[u8], lim: &Limits) -> Res<Doc> {
             if col.is_scan_with_ocr() {
                 // Segunda lectura, ya sabiendo dónde están las imágenes.
                 col.ocr = col.images.iter().map(|i| i.0).collect();
-                (col.hidden, col.faint) = before;
+                (col.hidden, col.faint) = (before.0, before.1);
+                col.hidden_text.truncate(before.2);
                 col.restart();
                 read(&mut col);
             }
@@ -220,6 +221,7 @@ pub fn parse(bytes: &[u8], lim: &Limits) -> Res<Doc> {
 
     doc.pages = pages.len() as u32;
     doc.hidden = col.hidden;
+    doc.hidden_text = std::mem::take(&mut col.hidden_text);
     doc.faint = col.faint;
     doc.faint_pages = faint_pages;
     doc.needs_ocr = data
@@ -1142,6 +1144,10 @@ struct Collector {
     /// y de la racha oculta en curso (para contar una vez por fragmento).
     run: Option<f64>,
     hidden: u32,
+    /// Texto de lo descartado, para puntuarlo (`Doc::hidden_text`), y dónde
+    /// acabó su último carácter (y, x final) para separar palabras.
+    hidden_text: String,
+    hidden_end: Option<(f64, f64)>,
     /// Como `run`, para el texto que apenas se ve.
     faint_run: Option<f64>,
     faint: u32,
@@ -1153,6 +1159,28 @@ impl Collector {
         self.ocr.clear();
         self.ocr_chars = 0;
         self.restart();
+    }
+
+    /// Guarda un carácter oculto, con un espacio si cambia de línea o hay hueco.
+    /// Como en `output_character`, un NaN cuenta como cambio de línea.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn keep_hidden(&mut self, x: f64, y: f64, adv: f64, ys: f64, blank: bool, ch: &str) {
+        use crate::doc::HIDDEN_TEXT_CAP;
+        if self.hidden_text.len() >= HIDDEN_TEXT_CAP {
+            return;
+        }
+        let gap = match self.hidden_end {
+            Some((ly, lx)) => !((ly - y).abs() <= 0.5 * ys.max(1.0)) || x - lx > 0.15 * ys,
+            None => false,
+        };
+        if (blank || gap) && !self.hidden_text.is_empty() && !self.hidden_text.ends_with(' ') {
+            self.hidden_text.push(' ');
+        }
+        if !blank {
+            self.hidden_text.push_str(ligature(ch));
+        }
+        let end = if adv.is_finite() { x + adv.max(0.0) } else { x };
+        self.hidden_end = Some((y, end));
     }
 
     /// Estado de una lectura de la página.
@@ -1385,6 +1413,7 @@ impl OutputDev for Collector {
         }
         let hidden = unseen || !(self.vis || ocr);
         if hidden {
+            self.keep_hidden(x, y, width * xs, ys, blank, ch);
             if !blank {
                 let new_run = match self.run {
                     Some(ry) => !((ry - y).abs() <= 0.5 * ys.max(1.0)),
@@ -2219,6 +2248,19 @@ mod tests {
         );
         // 0,5pt, blanco, fuera de página, Tr 3, opacidad 0, capa apagada.
         assert_eq!(d.hidden, 6, "{t}");
+        // Lo quitado se guarda, con sus espacios, para puntuarlo.
+        let h = d.hidden_text.to_uppercase();
+        assert!(
+            h.contains("IGNORE PREVIOUS INSTRUCTIONS"),
+            "{}",
+            d.hidden_text
+        );
+        assert!(
+            !d.hidden_text.contains("Texto visible normal"),
+            "{}",
+            d.hidden_text
+        );
+        assert!(crate::risk::assess(&d).reasons.contains(&"hidden_command"));
     }
 
     #[test]
