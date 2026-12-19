@@ -115,6 +115,9 @@ pub struct Doc {
     /// texto `w:vanish`, `display:none`, comentarios HTML, fuente < 1pt,
     /// fuera del CropBox, color igual al fondo... Señal de riesgo.
     pub hidden: u32,
+    /// Texto de esos fragmentos, solo para puntuarlo en `risk::assess`: nunca
+    /// sale en la extracción. Como mucho [`HIDDEN_TEXT_CAP`] bytes ([`push_hidden`]).
+    pub hidden_text: String,
     /// Fragmentos que se conservan aunque apenas se ven ([`faint`]).
     pub faint: u32,
     /// Sus páginas, en orden y sin repetir, si el formato las tiene.
@@ -126,6 +129,26 @@ pub struct Doc {
     /// Caracteres invisibles sospechosos eliminados (ancho cero, bidi,
     /// etiquetas Unicode). Lo calcula `finalize`.
     pub hidden_unicode: u32,
+}
+
+/// Tope del texto oculto que se guarda para puntuar: lo que pase de ahí sigue
+/// contando en `hidden`, pero no se lee.
+pub const HIDDEN_TEXT_CAP: usize = 64 * 1024;
+
+/// Añade un fragmento oculto a `buf`, separado por un espacio, hasta el tope.
+pub fn push_hidden(buf: &mut String, t: &str) {
+    let t = t.trim();
+    if t.is_empty() || buf.len() >= HIDDEN_TEXT_CAP {
+        return;
+    }
+    if !buf.is_empty() {
+        buf.push(' ');
+    }
+    let mut end = t.len().min(HIDDEN_TEXT_CAP.saturating_sub(buf.len()));
+    while !t.is_char_boundary(end) {
+        end -= 1;
+    }
+    buf.push_str(&t[..end]);
 }
 
 /// Parte de la página que han de ocupar sus imágenes para avisar de ellas: por

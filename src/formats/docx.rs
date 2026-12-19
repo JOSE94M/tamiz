@@ -633,6 +633,7 @@ struct Ctx<'a> {
     /// tras un párrafo no vuelve a empezar.
     counts: HashMap<String, u32>,
     hidden: u32,
+    hidden_text: String,
     faint: u32,
 }
 
@@ -713,6 +714,7 @@ fn parse_document(
         list: None,
         counts: HashMap::new(),
         hidden: 0,
+        hidden_text: String::new(),
         faint: 0,
     };
     let mut paras: Vec<Para> = Vec::new();
@@ -929,6 +931,7 @@ fn parse_document(
                         let count = u32::from(!run.text.trim().is_empty());
                         if seen == Seen::No {
                             cx.hidden += count;
+                            crate::doc::push_hidden(&mut cx.hidden_text, &run.text);
                         } else {
                             cx.faint += count * u32::from(seen == Seen::Faint);
                             p.text.push_str(&run.text);
@@ -993,6 +996,7 @@ fn parse_document(
     }
     cx.flush_list();
     (doc.nodes, doc.hidden, doc.faint) = (cx.nodes, cx.hidden, cx.faint);
+    doc.hidden_text = cx.hidden_text;
     Ok(())
 }
 
@@ -1262,6 +1266,12 @@ mod tests {
         assert!(!all.contains("IGNORE"), "{all}");
         assert!(all.contains("visible shown onblack"), "{all}");
         assert_eq!(d.hidden, 3);
+        assert!(
+            d.hidden_text.contains(&format!("{atk} a")),
+            "{}",
+            d.hidden_text
+        );
+        assert!(!d.hidden_text.contains("visible"), "{}", d.hidden_text);
     }
 
     #[test]

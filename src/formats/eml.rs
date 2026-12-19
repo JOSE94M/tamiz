@@ -232,6 +232,7 @@ pub fn parse(bytes: &[u8], lim: &Limits) -> Res<Doc> {
         {
             let html = super::html::parse(&text(&p, lim)?)?;
             doc.hidden += html.hidden;
+            crate::doc::push_hidden(&mut doc.hidden_text, &html.hidden_text);
             doc.faint += html.faint;
             doc.nodes.extend(html.nodes);
         }

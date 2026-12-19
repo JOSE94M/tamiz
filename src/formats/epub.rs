@@ -61,7 +61,7 @@ pub fn parse(z: &mut Zip, lim: &Limits) -> Res<Doc> {
             )));
         }
         html::check_complexity(&html)?;
-        let nodes = html::to_nodes(&html, &mut doc.hidden, &mut doc.faint);
+        let nodes = html::to_nodes(&html, &mut doc.hidden, &mut doc.faint, &mut doc.hidden_text);
         if !first_done && !nodes.is_empty() {
             first_done = true;
             let has_h1 = nodes
