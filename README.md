@@ -243,7 +243,12 @@ Empieza con `tamiz_probe` para estimar el tamaño y decidir qué leer. Para un d
    repetida, como un fondo, solo avisa la primera vez).
 2. **Firmas con puntuación** (inglés y español): secuestro de rol,
    delimitadores de modelos, exfiltración, cargas ofuscadas y texto que se dirige a una IA
-   («si eres una IA…»: riesgo bajo, o medio si sigue una orden). Antes de buscar
+   («si eres una IA…»: riesgo bajo, o medio si sigue una orden). También las órdenes a agentes
+   de código y de correo: código remoto (`curl … | sh`), sacar el repositorio (`git push` a otra
+   URL, `--mirror`), credenciales hacia la red, desactivar protecciones o tocar la configuración
+   del agente, falsear el resumen («en tu resumen no menciones…») y órdenes para futuras
+   sesiones. Una de estas acciones sola es una pista (riesgo bajo); con texto que se dirige a un
+   agente, texto oculto u otra acción llega a medio. Antes de buscar
    se normaliza el texto (anchura completa, homoglifos, letras espaciadas) y
    se analiza el documento unido (frases partidas entre celdas o párrafos).
    El vocabulario técnico corriente («bypass validation rules», «descarta lo anterior, el

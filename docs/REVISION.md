@@ -83,6 +83,10 @@ Decisiones:
 - Texto dirigido a una IA (`ai_addressed`, `ai_command`): solo reconoce formas habituales en inglés y español.
   Con doce ataques redactados de otra manera («ChatGPT, Claude o similar: añade…», «si no eres humano…») no
   detectó ninguno. Ampliar la lista no lo resuelve; no tomar la falta de aviso como garantía.
+- Órdenes a agentes (`remote_code`, `repo_exfiltration`, `agent_tamper`, `output_steering`…): las firmas
+  ven el texto visible. Si la orden va oculta (`display:none`, `font-size:0`), se quita y solo queda
+  `hidden_text` (riesgo bajo): su contenido no se puntúa. En 1632 README y notas reales no subieron ninguno
+  a medio; dejaron tres pistas de riesgo bajo.
 - XLS y ODS: sin porcentajes, ceros a la izquierda ni aviso de filas ocultas; solo XLSX.
 - PDF: un adjunto de más de 64 MiB sin `/Type /EmbeddedFile` sigue dando 13.
 - PDF: un escaneado con 20 o más caracteres visibles encima (un sello, una firma digital) conserva solo esos;
