@@ -16,11 +16,11 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 
 ## R-39 · Firmas para agentes (2026-12-19, Claude)
 
-Rama local `codex/firmas-agentes` (worktree `../tamiz-firmas-agentes`), un commit sobre `master`,
-sin subir. Pedida por Chema tras analizar casos públicos de inyección a agentes. Solo toca
+Rama `codex/firmas-agentes` (worktree `../tamiz-firmas-agentes`), PR #29 en borrador contra `master`.
+Pedida por Chema tras analizar casos públicos de inyección a agentes. Solo toca
 `src/risk.rs` (firmas y pruebas) y documentación; no choca con `detector.rs` de las PR #25-#27.
 Verificado: fmt, clippy `-D warnings`, `cargo test` completo y banco A/B frente a master (0
-regresiones, salida idéntica). Pendiente: PR en borrador, revisión por otro modelo y puntuar el
+regresiones, salida idéntica). Pendiente: revisión por otro modelo y puntuar el
 texto oculto que se quita.
 
 ## Prioridad actual
