@@ -14,6 +14,15 @@ son archivos locales ajenos a la entrega. No hacer push a `master`.
 | Aceptación manual de R-11 | Hecha el 2026-12-10 en Claude Desktop 18.57950.2; evidencia en el [roadmap](ROADMAP.md) |
 | Fusión en `master` | Hecha el 2026-12-10 (`adf550a`), autorizada por el mantenedor y con CI verde en la rama |
 
+## R-39 · Firmas para agentes (2026-12-19, Claude)
+
+Rama local `codex/firmas-agentes` (worktree `../tamiz-firmas-agentes`), un commit sobre `master`,
+sin subir. Pedida por Chema tras analizar casos públicos de inyección a agentes. Solo toca
+`src/risk.rs` (firmas y pruebas) y documentación; no choca con `detector.rs` de las PR #25-#27.
+Verificado: fmt, clippy `-D warnings`, `cargo test` completo y banco A/B frente a master (0
+regresiones, salida idéntica). Pendiente: PR en borrador, revisión por otro modelo y puntuar el
+texto oculto que se quita.
+
 ## Prioridad actual
 
 R-15 (`tamiz web`, PR #6) y R-16 (`tamiz db`, SQLite de solo lectura sin SQL, PR #7) están cerradas y
